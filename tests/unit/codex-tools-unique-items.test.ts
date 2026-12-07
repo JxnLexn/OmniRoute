@@ -103,11 +103,9 @@ for (const [model, placement] of [
     assert.equal(result.response.status, 200);
     assert.ok(serialized);
     const outgoing = JSON.parse(serialized);
-    const outgoingTools =
-      placement === "tools"
-        ? outgoing.tools
-        : outgoing.input.find((item: { type: string }) => item.type === "additional_tools")?.tools;
-    assert.deepEqual(outgoingTools, [outboundTool, outboundNamespace]);
+    // LeonAPI promotes declarations into the top-level tool list before dispatch.
+    assert.deepEqual(outgoing.tools, [outboundTool, outboundNamespace]);
+    assert.ok(!outgoing.input.some((item: { type: string }) => item.type === "additional_tools"));
     assert.deepEqual(sourceParameters, snapshot);
   });
 }
