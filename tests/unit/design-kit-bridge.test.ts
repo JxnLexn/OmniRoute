@@ -106,10 +106,10 @@ test("the coral/indigo rgba() leftovers and the orphan legacy blocks are gone (#
   );
 });
 
-test("the graph-paper grid, the coral/indigo palette and the macOS font stack are gone", () => {
+test("the fork restores coral while retaining the current typography and grid-free layout", () => {
   assert.doesNotMatch(css, /body::before/);
   assert.doesNotMatch(css, /--grid-line|--grid-size|--section-alt/);
-  assert.doesNotMatch(css, /#e54d5e|#6366f1|#8b5cf6/);
+  assert.match(css, /--ci-color-accent: #e54d5e;/);
   assert.doesNotMatch(css, /"SF Pro Text"/);
   const theme = block("@theme inline {");
   assert.match(theme, /--font-sans:\s*var\(--ci-font-ui\);/);
@@ -200,87 +200,15 @@ test("the Button warning variant and Badge tones come from the kit, with no loca
   }
 });
 
-// `--color-accent` / `--color-primary` are the kit's lime (#d8ff00): white on it is ~1.1:1.
-// Solid token = `bg-accent` / `bg-primary` followed by whitespace, a quote or the end —
-// `bg-accent/10`, `bg-accent-light`, `bg-primary/20` are tints and stay out of scope.
-const SOLID_ACCENT = /(?<![\w/:-])bg-(?:accent|primary)(?=[\s"'`]|$)/;
-const WHITE_INK = /(?<![\w/:-])text-white(?=[\s"'`]|$)/;
-
-/**
- * True when one class literal can render a solid accent background with white ink.
- *
- * A template literal is judged per branch: the static part plus at most one string from
- * each `${…}`. Strings of the SAME expression are alternatives (`${c ? "a" : "b"}` renders
- * one of them), so they never combine; strings of DIFFERENT expressions can render together,
- * so every pair across two expressions is checked too (#18079). Two classes are enough for
- * a violation, so pairs cover every case without enumerating the full product.
- */
-function pairsAccentWithWhite(literal: string): boolean {
-  const units: string[] = [];
-  if (literal.startsWith("`") && literal.includes("${")) {
-    const stat = literal.replace(/\$\{[^}]*\}/g, " ");
-    const options = [...literal.matchAll(/\$\{[^}]*\}/g)].map(
-      (e) => e[0].match(/"[^"]*"|'[^']*'/g) ?? []
-    );
-    units.push(stat);
-    options.forEach((own, i) => {
-      for (const a of own) {
-        units.push(`${stat} ${a}`);
-        for (const other of options.slice(i + 1)) {
-          for (const b of other) units.push(`${stat} ${a} ${b}`);
-        }
-      }
-    });
-  } else units.push(literal);
-  return units.some((u) => SOLID_ACCENT.test(u) && WHITE_INK.test(u));
-}
-
-test("the accent-ink rule reads template branches, alone and across expressions", () => {
-  const flagged = [
-    '"bg-primary text-white"',
-    '`bg-accent ${big ? "text-white" : ""}`',
-    '`p-2 ${on ? "bg-primary" : "bg-muted"} ${loud ? "text-white" : "text-text-main"}`',
-    "`${a && \"bg-accent\"} gap-1 ${b && 'text-white'}`",
-  ];
-  const clean = [
-    '"bg-primary text-accent-foreground"',
-    '"bg-primary/10 text-white"',
-    '`${on ? "bg-primary text-accent-foreground" : "bg-red-500 text-white"}`',
-    '`p-2 ${on ? "bg-primary" : "text-white"}`',
-    '`${on ? "bg-accent" : ""} ${loud ? "text-text-main" : ""}`',
-  ];
-  for (const literal of flagged) assert.equal(pairsAccentWithWhite(literal), true, literal);
-  for (const literal of clean) assert.equal(pairsAccentWithWhite(literal), false, literal);
-});
-
-test("no class literal pairs a solid bg-accent/bg-primary with text-white (lime needs dark ink)", () => {
-  const LITERAL = /"[^"]*"|'[^'\n]*'|`[^`]*`/g;
-  const offenders: string[] = [];
-  const walk = (dir: string) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.name.endsWith(".tsx")) {
-        const src = fs.readFileSync(full, "utf8");
-        for (const m of src.matchAll(LITERAL)) {
-          if (pairsAccentWithWhite(m[0])) {
-            const line = src.slice(0, m.index).split("\n").length;
-            offenders.push(`${path.relative(ROOT, full)}:${line}`);
-          }
-        }
-      }
-    }
-  };
-  walk(path.join(ROOT, "src"));
-  assert.deepEqual(
-    offenders,
-    [],
-    "solid accent surface with white ink (use text-accent-foreground). If the literal is a " +
-      "template whose bg-accent/bg-primary sits in one `${cond ? … : …}` branch while text-white " +
-      "belongs to another background, this is a legitimate split: move the ink into each branch " +
-      "by hand instead of replacing it globally:\n" +
-      offenders.join("\n")
-  );
+test("fork controls and navigation use coral with readable foregrounds", () => {
+  const fork = block("html:root.ci-theme {");
+  const dark = block("html:root.ci-theme.dark {");
+  assert.match(fork, /--ci-color-accent: #e54d5e;/);
+  assert.match(fork, /--ci-color-control-active-bg: #e54d5e;/);
+  assert.match(fork, /--ci-color-control-active-fg: #ffffff;/);
+  assert.match(fork, /--ci-color-background: #f9f9fb;/);
+  assert.match(dark, /--ci-color-background: #0b0e14;/);
+  assert.match(dark, /--ci-sidebar-active-fg: #e54d5e;/);
 });
 
 test("STATUS_HEX mirrors the kit status palette (ReactFlow/SVG need hex)", async () => {
@@ -714,4 +642,11 @@ test("the primary Badge tone uses the kit accent ink in every look (F4)", () => 
     /\.ci-badge--tone-accent \{[^}]*color: var\(--ci-badge-accent-ink\);[^}]*background: var\(--ci-color-accent-surface-strong\);/
   );
   assert.doesNotMatch(css, /\.ci-badge\[data-tone="primary"\]/);
+});
+
+test("fork primary buttons retain the v3.8.52 gradient in either kit palette", () => {
+  const root = block("html:root.ci-theme {");
+  assert.match(root, /--ci-button-primary-bg: linear-gradient\(135deg, #e54d5e, #a855f7\);/);
+  assert.match(root, /--ci-button-primary-fg: #ffffff;/);
+  assert.match(root, /--ci-button-primary-hover: linear-gradient\(135deg, #c93d4e, #9333ea\);/);
 });

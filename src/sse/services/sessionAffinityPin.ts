@@ -226,6 +226,23 @@ export function extractSessionAffinityKey(
     normalizeSessionKey(record.prompt_cache_key, "prompt-cache");
   if (explicitKey) return explicitKey;
 
+  // Claude Code carries its chat id inside a JSON-encoded user_id. Account/device
+  // ids are not sessions. Prefer the explicit chat over a mutable/shared prompt.
+  if (
+    typeof metadata.user_id === "string" &&
+    metadata.user_id.length <= SESSION_KEY_MAX_INPUT_LEN
+  ) {
+    try {
+      const claudeSession = normalizeSessionKey(
+        asRecord(JSON.parse(metadata.user_id)).session_id,
+        "claude-session"
+      );
+      if (claudeSession) return claudeSession;
+    } catch {
+      // Opaque user ids and malformed JSON retain the existing prompt fallback.
+    }
+  }
+
   const inputText = getFirstInputText(body);
   if (!inputText) return null;
   return `input:sha256:${createHash("sha256").update(inputText).digest("hex")}`;
@@ -361,11 +378,25 @@ export async function selectSessionAffinityConnection<T extends SessionAffinityC
   connections: T[],
   ttlMs = 0,
   affinityRecord?: SessionAccountAffinityRecord | null,
-  pickNewPin = (pool: T[]): T | undefined => [...pool].sort(compareLruConnections)[0]
+  pickNewPin = (pool: T[]): T | undefined => [...pool].sort(compareLruConnections)[0],
+  readOnly = false
 ): Promise<T | null> {
   if (!sessionKey || connections.length === 0 || ttlMs <= 0) return null;
 
   const store = getSessionAffinityStore();
+  // Combo availability probes see one candidate at a time. A scoped miss is
+  // not evidence that the previously bound account is unavailable globally.
+  if (readOnly) {
+    const existing =
+      affinityRecord === undefined
+        ? await store.get(sessionKey, provider, ttlMs)
+        : liveAffinitySnapshot(affinityRecord);
+    return (
+      resolveSessionAffinityConnection(existing, connections, provider) ??
+      [...connections].sort(compareLruConnections)[0] ??
+      null
+    );
+  }
   if (store.driver === "sqlite") {
     // Keep the base selector's single await directly in this function. Awaiting
     // plan.commit would add a completion microtask even with synchronous storage.
@@ -488,6 +519,8 @@ export interface AffinityPinOptions {
  * carries the value over — see migration 124_generic_session_affinity_ttl.sql).
  */
 export interface AffinityPinSettings {
+  fallbackStrategy?: string;
+  providerStrategies?: Record<string, { fallbackStrategy?: string }>;
   sessionAffinityTtlMs?: number | null;
   codexSessionAffinityTtlMs?: number | null;
 }
@@ -496,12 +529,13 @@ export interface AffinityPinSettings {
  * Resolve the effective session-affinity TTL for any provider (#7274 — previously
  * hardcoded to codex only): an explicit per-request override wins, else the
  * persisted generic setting (falling back to the legacy codex-only key for
- * pre-migration callers), else 0 (disabled). Kept here so auth.ts can reuse it at
+ * pre-migration callers), else 30 minutes for the effective cache-aware account
+ * strategy, otherwise 0 (disabled). Kept here so auth.ts can reuse it at
  * both the pin-override site and the downstream `selectSessionAffinityConnection`
  * site with one call.
  */
 export function resolveSessionAffinityTtlMs(
-  _provider: string,
+  provider: string,
   options: AffinityPinOptions,
   settings: AffinityPinSettings
 ): number {
@@ -509,6 +543,12 @@ export function resolveSessionAffinityTtlMs(
   if (Number.isFinite(override) && override > 0) return override;
   const configured = Number(settings.sessionAffinityTtlMs ?? settings.codexSessionAffinityTtlMs);
   if (Number.isFinite(configured) && configured > 0) return configured;
+  // Explicitly choosing cache-aware enables the existing durable affinity store
+  // for this provider even when generic affinity is disabled. No global setting
+  // is changed; eligibility, identity checks and failure handling remain shared.
+  const strategy =
+    settings.providerStrategies?.[provider]?.fallbackStrategy || settings.fallbackStrategy;
+  if (strategy === "cache-aware") return 30 * 60 * 1000;
   return 0;
 }
 

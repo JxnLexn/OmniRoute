@@ -164,8 +164,10 @@ export async function resolveModelOrError(
   }
 
   const tierModifier = parseModelServiceTier(modelStr);
-  const modelInfo = await getModelInfoOrRetirementResponse(tierModifier?.model ?? modelStr);
+  const modelInfo = await getModelInfoOrRetirementResponse(tierModifier?.model ?? modelStr, body);
   if ("error" in modelInfo) return modelInfo;
+  if (modelInfo.errorType === "invalid_reasoning_effort")
+    return { error: errorResponse(HTTP_STATUS.BAD_REQUEST, modelInfo.errorMessage) };
   const sourceFormat = detectFormatFromEndpoint(body, endpointPath);
 
   if (

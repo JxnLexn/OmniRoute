@@ -1180,9 +1180,16 @@ async function handleAdmittedChat(
       );
       if (effortPlan?.kind === "error") return false;
       const antigravityEffort = effortPlan?.kind === "route" ? effortPlan : null;
-      const modelInfo = await getComboPreflightModelInfo(antigravityEffort?.address ?? modelString);
+      const modelInfo = await getComboPreflightModelInfo(
+        antigravityEffort?.address ?? modelString,
+        body
+      );
       if (!modelInfo) return false;
-      if (modelInfo?.errorType === "model_not_found") return "model_not_in_catalog";
+      if (
+        modelInfo.errorType === "model_not_found" ||
+        modelInfo.errorType === "invalid_reasoning_effort"
+      )
+        return "model_not_in_catalog";
       const provider = comboCheckProvider(
         modelString,
         modelInfo,
@@ -1213,8 +1220,10 @@ async function handleAdmittedChat(
         {
           ...availabilityForTarget(modelString),
           connectionRestrictionSources: restrictions.sources,
+          requireNativeReasoningCatalog: modelInfo.requireNativeReasoningCatalog === true,
           requireToolCalling: requiresQoderHttpTransport(body),
           sessionKey: sessionAffinityKey,
+          affinityReadOnly: true,
           preferredConnectionIds: apiKeyInfo?.preferredConnections ?? null,
           ...(target?.allowRateLimitedConnection ? { allowRateLimitedConnections: true } : {}),
           ...(target?.connectionId ? { forcedConnectionId: target.connectionId } : {}),
@@ -1243,6 +1252,7 @@ async function handleAdmittedChat(
     const perRequestAutoControls = resolveRequestAutoControls(request.headers);
     const relayOptions = {
       sessionId,
+      sessionAffinityKey,
       apiKeyId: apiKeyInfo?.id ?? null,
       ...(combo.strategy === "context-relay" ? { config: relayConfig } : {}),
       ...(bypassProviderQuotaPolicy ? { bypassProviderQuotaPolicy: true } : {}),
@@ -2023,6 +2033,8 @@ async function handleSingleModelChat(
           options: {
             ...availabilityOptions,
             connectionRestrictionSources: restrictions.sources,
+            requireNativeReasoningCatalog:
+              resolved.modelInfo.requireNativeReasoningCatalog === true,
             requireToolCalling: requiresQoderHttpTransport(body),
             sessionKey: museOwner ? null : occupancySessionKey,
             preferredConnectionIds: apiKeyInfo?.preferredConnections ?? null,

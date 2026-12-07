@@ -81,6 +81,11 @@ afterEach(() => {
 });
 
 describe("isolated routing editor", () => {
+  it("keeps per-key service mode controls available after the release merge", async () => {
+    setup();
+    expect(await screen.findByText("Codex service mode for this API key")).toBeTruthy();
+    expect(screen.getByLabelText("Service mode")).toBeTruthy();
+  });
   it("uses the full dashboard width without a centered maximum-width wrapper", async () => {
     setup();
     cleanup();

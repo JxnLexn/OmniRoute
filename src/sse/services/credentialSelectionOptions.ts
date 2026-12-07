@@ -32,6 +32,8 @@ export interface ModelAvailabilitySelectionHooks {
 }
 
 export interface CredentialSelectionOptions {
+  /** A derived native tier must be present in the selected account catalog. */
+  requireNativeReasoningCatalog?: boolean;
   serviceKind?: ConnectionMediaKind;
   modelAvailability?: ModelAvailabilitySelectionHooks;
   /** Provenance of the effective allowlist; does not alter authorization. */
@@ -52,6 +54,8 @@ export interface CredentialSelectionOptions {
   explicitConnectionPin?: boolean;
   excludeConnectionIds?: string[] | null;
   sessionKey?: string | null;
+  /** Candidate availability checks must not create, touch or replace session bindings. */
+  affinityReadOnly?: boolean;
   sessionAffinityTtlMs?: number | null;
   reserveOAuthSession?: boolean;
   lease?: CredentialLeaseSelectionContext;

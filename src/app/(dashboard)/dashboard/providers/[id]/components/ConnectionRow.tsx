@@ -3,12 +3,12 @@
 import Icon from "@/shared/components/Icon";
 
 import { buttonVariants } from "@omniroute/ui-kit/button";
+import ConnectionTestButton from "@/shared/components/ConnectionTestButton";
 import {
   ChatGptManageUsageButton,
   ChatGptUsageLimitNotice,
 } from "@/shared/components/ChatGptPlanUi";
 import { hasChatGptUsageLimit } from "@/shared/utils/chatgptPlanUi";
-import ConnectionTestButton from "@/shared/components/ConnectionTestButton";
 
 // Phase 1d extraction — Issue #3501
 // ConnectionRow (and its local helpers CooldownTimer, inferErrorType,
@@ -820,6 +820,7 @@ export default function ConnectionRow({
       </div>
       <div className="basis-full min-w-0 xl:basis-auto">
         <div className="flex w-full flex-wrap items-center justify-between gap-0.5 sm:gap-1 xl:justify-end [&>button]:grow-0">
+          {isChatGpt && <ChatGptManageUsageButton />}
           <ConnectionTestButton
             connectionId={connection.id}
             disabled={connection.isActive === false}

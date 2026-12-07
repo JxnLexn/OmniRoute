@@ -11,15 +11,13 @@ import ConnectionsHeaderToolbar from "@/app/(dashboard)/dashboard/providers/[id]
 const theme = vi.hoisted(() => ({ isDark: false }));
 vi.mock("@/shared/hooks/useTheme", () => ({ useTheme: () => theme }));
 vi.mock("@/shared/components", () => ({
+  DistributeProxiesButton: () => null,
+  Select: () => null,
+  Toggle: () => null,
   ActionBar: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   Button: ({ children, onClick }: { children: React.ReactNode; onClick?: () => void }) => (
     <button onClick={onClick}>{children}</button>
   ),
-  // The toolbar also imports these (Select since the release's Codex service-mode picker);
-  // they are not under test here.
-  DistributeProxiesButton: () => null,
-  Select: () => null,
-  Toggle: () => null,
 }));
 
 const t = (key: string) => key;
@@ -116,9 +114,7 @@ describe("ChatGPT sign-in branding", () => {
         if (providerId === "chatgpt") {
           expect(html).toContain("Sign in with ChatGPT");
           expect(html).toContain('aria-haspopup="dialog"');
-          // Official mark, inlined in the kit primary button (follows the button ink).
-          expect(html).toContain("data-chatgpt-logo");
-          expect(html).toContain("ci-button--default");
+          expect(html).toContain("chatgpt-logo-white.svg");
           expect(html).not.toContain(">addConnection<");
           expect(html).not.toContain(">add<");
         } else {

@@ -232,6 +232,7 @@ export const updateSettingsSchema = z.object({
   setupComplete: z.boolean().optional(),
   blockedProviders: z.array(z.string().max(100)).optional(),
   noAuthFallbackDisabledProviders: z.array(z.string().max(100)).optional(),
+  codexHideForcedReasoningModels: z.boolean().optional(),
   hidePaidModels: z.boolean().optional(),
   // #9418/#13562: catalog/auto-combo already consume both flags (open-sse
   // autoCombo + /v1/models catalog), but neither was ever added here — Zod
@@ -395,6 +396,9 @@ export const updateSettingsSchema = z.object({
       connections: z.record(z.string().max(100), z.boolean()).optional(),
     })
     .optional(),
+  claudeQuotaAutoPing: z
+    .object({ connections: z.record(z.string().max(100), z.boolean()).optional() })
+    .optional(),
   antigravityAutoPing: z
     .object({
       connections: z.record(z.string().max(100), z.boolean()).optional(),
@@ -526,6 +530,8 @@ export const updateSettingsSchema = z.object({
    * provider id. Independent of the model catalog's isHidden flag.
    * Ported from upstream decolua/9router#2371.
    */
+  antigravityHideForcedReasoningModels: z.boolean().optional(),
+  agyHideForcedReasoningModels: z.boolean().optional(),
   quotaVisibility: z
     .record(z.string().trim().min(1), z.object({ hidden: z.array(z.string()).max(500).optional() }))
     .optional(),

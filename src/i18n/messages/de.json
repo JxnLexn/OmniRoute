@@ -7908,7 +7908,11 @@
     "customJsonFieldInvalidJson": "Feld {name} muss gültiges JSON enthalten.",
     "customJsonTemplateInvalidJson": "Die Anfragevorlage muss gültiges JSON sein.",
     "customJsonConfigInvalid": "Ungültige benutzerdefinierte JSON-Konfiguration: {detail}",
-    "customJsonFieldsModeUnavailable": "Diese Vorlage sendet die Standardfelder model und messages nicht; bearbeiten Sie sie weiter als vollständiges JSON."
+    "customJsonFieldsModeUnavailable": "Diese Vorlage sendet die Standardfelder model und messages nicht; bearbeiten Sie sie weiter als vollständiges JSON.",
+    "hideFixedCodexReasoning": "Modelle mit fester Reasoning-Stufe ausblenden",
+    "codexVisibilityError": "Die Modellsichtbarkeit konnte nicht geladen oder gespeichert werden.",
+    "hideForcedReasoningModels": "Modelle mit fester Reasoning-Stufe ausblenden",
+    "forcedReasoningVisibilitySaveError": "Die Modellsichtbarkeit konnte nicht geladen oder gespeichert werden."
   },
   "settings": {
     "proxyTraffic": {
@@ -10238,7 +10242,14 @@
       "statsEmpty": "Noch keine Erkennungen.",
       "statsRequest": "Anfragen"
     },
-    "jev": "Jev"
+    "jev": "Jev",
+    "claudeAutoPingTitle": "Automatischer Claude-Kontingent-Ping",
+    "claudeAutoPingDesc": "Pro Claude-OAuth-Konto aktivierbar. Startet das nächste Fünf-Stunden-Fenster, sobald das vorherige abgelaufen ist.",
+    "claudeAutoPingWarning": "Jeder Ping verbraucht einen kleinen Teil des Claude-Kontingents.",
+    "claudeAutoPingSaveError": "Die Claude-Auto-Ping-Einstellung konnte nicht aktualisiert werden",
+    "claudeAutoPingToggleAria": "Automatischen Claude-Kontingent-Ping für {connection} umschalten",
+    "claudeWakeupsDesc": "Startet das Fünf-Stunden-Fenster zu gewählten Zeiten, wenn für das Konto gerade kein Fenster läuft. Jeder Ping verbraucht etwas Claude-Kontingent.",
+    "cacheAwareAccountDesc": "Hält Anfragen mit derselben Sitzungs- oder Cache-Kennung bei einem geeigneten Account. Verwendet die eingestellte Sitzungsbindung, sonst 30 Minuten. Bei Nichtverfügbarkeit wird ausgewichen; ohne Kennung gilt fill-first. Cache-Treffer beim Anbieter sind nicht garantiert."
   },
   "contextRtk": {
     "title": "RTK-Engine",
@@ -17555,5 +17566,30 @@
   "formValidation": {
     "required": "{field} ist erforderlich",
     "maxLength": "{field} kann höchstens {max, number} Zeichen haben (derzeit {count, number})"
+  },
+  "openaiBilling": {
+    "title": "Von OpenAI gemeldete Ausgaben",
+    "billingLink": "OpenAI Billing öffnen",
+    "scope": "Von OpenAI gemeldete API-Ausgaben der gesamten Organisation, einschließlich Nutzung außerhalb von OmniRoute. Dies ist nicht das verbleibende Guthaben.",
+    "noDoubleCounting": "Separate Ansicht zum Abgleich. Diese Beträge werden weder zu OmniRoute-Requestkosten, Budgets oder Analytics-Summen addiert noch pro Verbindung mehrfach gezählt.",
+    "period": "Abrechnungszeitraum (UTC)",
+    "month": "Aktueller Kalendermonat",
+    "sevenDays": "Letzte 7 Kalendertage",
+    "thirtyDays": "Letzte 30 Kalendertage",
+    "loading": "Gemeldete Ausgaben werden geladen…",
+    "loadError": "Die OpenAI-Abrechnungskonfiguration konnte nicht geladen werden.",
+    "notConfigured": "Optional: Eine Organisation mit einem Admin-API-Key verbinden, um ihre gemeldeten Ausgaben anzuzeigen. Der Billing-Link funktioniert auch ohne Key.",
+    "updated": "Abgerufen: {time}",
+    "unavailable": "Ausgaben nicht verfügbar. Admin-Key, Organisations-ID und Leseberechtigungen für Abrechnungsdaten prüfen. Das bedeutet nicht, dass keine Kosten angefallen sind.",
+    "remove": "Abrechnungszugriff entfernen",
+    "lag": "OpenAI meldet Kosten möglicherweise verzögert. Ergebnisse werden bis zu fünf Minuten zwischengespeichert. Zeiträume umfassen den heutigen Tag bis zum Abrufzeitpunkt.",
+    "configure": "Optionalen Abrechnungszugriff konfigurieren",
+    "keyHint": "Einen separaten Admin-API-Key nur mit der benötigten Leseberechtigung für Nutzungsdaten verwenden. Er wird verschlüsselt gespeichert und nie für Modellanfragen genutzt. Bei einer vorhandenen Organisation ersetzt Speichern deren Abrechnungs-Key.",
+    "organizationId": "OpenAI-Organisations-ID",
+    "adminKey": "Admin-API-Key",
+    "adminKeysLink": "OpenAI-Admin-Keys verwalten",
+    "saving": "Wird gespeichert…",
+    "save": "Abrechnungszugriff speichern",
+    "saveError": "Der Abrechnungszugriff konnte nicht gespeichert oder entfernt werden. Organisations-ID und Speicherverschlüsselung des Servers prüfen."
   }
 }

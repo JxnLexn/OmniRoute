@@ -97,6 +97,8 @@ import {
   getProviderCredentialsWithQuotaPreflight,
 } from "@/sse/services/auth";
 import { extractFacts } from "@/lib/memory/extraction";
+import { restoreXaiCustomToolItem } from "./xaiResponsesCustomTools.ts";
+import { FORMATS } from "../../translator/formats.ts";
 // The leaf body is unchanged from the barrel, so its closed-over values keep
 // the barrel's types. This alias only exists so the deps bag type-checks.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -792,6 +794,17 @@ export async function runNonStreamingResponse(deps: NonStreamingDeps) {
     const responsePayloadFormat = okLeg.responsePayloadFormat;
     const looksLikeSSE = okLeg.looksLikeSSE;
     let translatedResponse = okLeg.response;
+    if (clientResponseFormat === FORMATS.OPENAI_RESPONSES) {
+      for (const item of Array.isArray(translatedResponse?.output)
+        ? translatedResponse.output
+        : []) {
+        restoreXaiCustomToolItem(
+          item,
+          deps.xaiCustomToolNames ?? new Set(),
+          requestToolIdentityMap
+        );
+      }
+    }
     const memoryExtractionResponse = okLeg.responseForMemoryExtraction;
     reqLogger.logProviderResponse(
       200,

@@ -20,7 +20,9 @@ type AutoPingConnection = {
   displayName?: string | null;
 };
 
-type SettingsKey = (typeof QUOTA_AUTOPING_PROVIDERS)[QuotaAutoPingProvider]["settingsKey"];
+type SettingsKey =
+  (typeof QUOTA_AUTOPING_PROVIDERS)[QuotaAutoPingProvider]["settingsKey"] | "claudeQuotaAutoPing";
+type Provider = QuotaAutoPingProvider | "claude";
 
 function connectionLabel(conn: AutoPingConnection): string {
   return conn.displayName || conn.name || conn.email || conn.id;
@@ -31,7 +33,7 @@ async function readAutoPingSettings(response: Response) {
   return response.json();
 }
 
-function useAutoPingSettings(provider: QuotaAutoPingProvider, settingsKey: SettingsKey) {
+function useAutoPingSettings(provider: Provider, settingsKey: SettingsKey) {
   const [connections, setConnections] = useState<AutoPingConnection[]>([]);
   const [enabledMap, setEnabledMap] = useState<Record<string, boolean>>({});
   const [revision, setRevision] = useState<number>();
@@ -51,7 +53,7 @@ function useAutoPingSettings(provider: QuotaAutoPingProvider, settingsKey: Setti
           (connection: AutoPingConnection) =>
             connection.provider === provider &&
             connection.authType === "oauth" &&
-            (provider === "codex" || connection.isActive === true)
+            (provider !== "antigravity" || connection.isActive === true)
         );
         setConnections(oauthConnections);
         setEnabledMap(settingsData?.[settingsKey]?.connections || {});
@@ -124,7 +126,8 @@ function AutoPingStatus({
   if (status === "error") {
     return (
       <span role="alert" className="text-xs font-medium text-error flex items-center gap-1">
-        <Icon name="error" size={14} /> {t(`${settingsKey}SaveError`)}
+        <Icon name="error" size={14} />{" "}
+        {t(`${settingsKey === "claudeQuotaAutoPing" ? "claudeAutoPing" : settingsKey}SaveError`)}
       </span>
     );
   }
@@ -154,7 +157,10 @@ function AutoPingConnectionList({
             checked={enabledMap[conn.id] === true}
             onChange={(value) => onToggle(conn.id, value)}
             disabled={savingId !== null}
-            ariaLabel={t(`${settingsKey}ToggleAria`, { connection: connectionLabel(conn) })}
+            ariaLabel={t(
+              `${settingsKey === "claudeQuotaAutoPing" ? "claudeAutoPing" : settingsKey}ToggleAria`,
+              { connection: connectionLabel(conn) }
+            )}
           />
         </div>
       ))}
@@ -162,13 +168,10 @@ function AutoPingConnectionList({
   );
 }
 
-export default function CodexAutoPingTab({
-  provider = "codex",
-}: {
-  provider?: QuotaAutoPingProvider;
-}) {
+export default function CodexAutoPingTab({ provider = "codex" }: { provider?: Provider }) {
   const t = useTranslations("settings");
-  const { settingsKey } = QUOTA_AUTOPING_PROVIDERS[provider];
+  const settingsKey =
+    provider === "claude" ? "claudeQuotaAutoPing" : QUOTA_AUTOPING_PROVIDERS[provider].settingsKey;
   const { connections, enabledMap, loading, savingId, status, toggleConnection } =
     useAutoPingSettings(provider, settingsKey);
 
@@ -179,11 +182,15 @@ export default function CodexAutoPingTab({
       icon="bolt"
       title={
         <span className="flex items-center gap-1.5">
-          {t(`${settingsKey}Title`)}
-          <InfoTooltip text={t(`${settingsKey}Warning`)} />
+          {t(`${settingsKey === "claudeQuotaAutoPing" ? "claudeAutoPing" : settingsKey}Title`)}
+          <InfoTooltip
+            text={t(
+              `${settingsKey === "claudeQuotaAutoPing" ? "claudeAutoPing" : settingsKey}Warning`
+            )}
+          />
         </span>
       }
-      subtitle={t(`${settingsKey}Desc`)}
+      subtitle={t(`${settingsKey === "claudeQuotaAutoPing" ? "claudeAutoPing" : settingsKey}Desc`)}
       action={<AutoPingStatus status={status} settingsKey={settingsKey} />}
     >
       {loading ? (
@@ -199,9 +206,14 @@ export default function CodexAutoPingTab({
             settingsKey={settingsKey}
             onToggle={toggleConnection}
           />
-          {provider === "codex" && (
+          {provider !== "antigravity" && (
             <CodexWakeupsSection
-              accounts={connections.map((conn) => ({ id: conn.id, label: connectionLabel(conn) }))}
+              provider={provider}
+              accounts={connections.map((conn) => ({
+                id: conn.id,
+                label: connectionLabel(conn),
+                inactive: conn.isActive === false,
+              }))}
             />
           )}
         </>

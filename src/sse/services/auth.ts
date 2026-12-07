@@ -1161,7 +1161,11 @@ export async function getProviderCredentials(
     // Fetched early so the session-affinity-pin override (#5903) can consult
     // the TTL before forcedConnectionId narrows the connection pool.
     const settings = await getCachedSettings();
-    const sessionAffinityTtlMs = resolveSessionAffinityTtlMs(provider, options, settings);
+    const sessionAffinityTtlMs = resolveSessionAffinityTtlMs(
+      resolvedId || provider,
+      options,
+      settings
+    );
 
     // Fix #922: Check for aliases (nvidia/nvidia_nim) to ensure credentials are found
     const providersToSearch = await getProviderSearchPool(provider);
@@ -1496,7 +1500,8 @@ export async function getProviderCredentials(
     const advertisedModelsByConnection = await loadAdvertisedModelsForConnections(
       connections,
       requestedModel,
-      inventoryPoolConnections
+      inventoryPoolConnections,
+      options.requireNativeReasoningCatalog
     );
     // An account the operator pinned for this request (dashboard test) is their call: the inferred
     // per-account inventory must not veto it, or an entitlement Google under-reports is untestable.
@@ -1533,7 +1538,9 @@ export async function getProviderCredentials(
       }
       if (
         requestedModel &&
-        (((c.provider === "codex" || c.provider === "chatgpt") &&
+        (((options.requireNativeReasoningCatalog ||
+          c.provider === "codex" ||
+          c.provider === "chatgpt") &&
           advertisedModelsByConnection.get(c.id)?.size === 0) ||
           !isRequestedModelAdvertised(
             c.provider,
@@ -2140,11 +2147,13 @@ export async function getProviderCredentials(
             allOrderedConnections,
             sessionAffinityTtlMs,
             undefined,
-            pickNewSessionPin
+            pickNewSessionPin,
+            options.affinityReadOnly === true
           );
     if (affinityConnection) {
       connection = affinityConnection;
-      if (options.lease) commitSelectionSideEffects = affinityPlan?.commit;
+      if (options.lease && !options.affinityReadOnly)
+        commitSelectionSideEffects = affinityPlan?.commit;
       else syncSessionAffinityRuntimeFields(connectionsRaw, connection);
     } else if (options.sessionKey) {
       // A miss gets a new pin, so null means affinity is off or no candidate is left.

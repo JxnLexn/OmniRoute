@@ -82,6 +82,7 @@ import { isRegisteredFeatureFlagEnabled } from "../../utils/registeredFeatureFla
 import { isEmptyStreamSiblingRecoveryEnabled } from "../../services/streamRecovery.ts";
 import { getProviderCredentials } from "@/sse/services/auth";
 import { resolveCredentialGate } from "@/lib/streamingCredentialTransform";
+import { restoreXaiCustomToolStream } from "./xaiResponsesCustomTools.ts";
 import {
   runWithCodexResponseFence,
   inheritCodexResponseFence,
@@ -202,6 +203,11 @@ export async function runStreamingTail(deps: StreamingTailDeps) {
   providerResponse = inheritModelAvailabilityEvidence(
     providerResponse,
     inheritCodexResponseFence(providerResponse, jsonConversion.response)
+  );
+  providerResponse = restoreXaiCustomToolStream(
+    providerResponse,
+    deps.xaiCustomToolNames ?? new Set(),
+    requestToolIdentityMap
   );
   const streamReadinessPolicy = resolveStreamReadinessTimeout({
     baseTimeoutMs: STREAM_READINESS_TIMEOUT_MS,

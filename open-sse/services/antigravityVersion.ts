@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+const ANTIGRAVITY_IDE_DOWNLOAD_URL = "https://antigravity.google/download";
 const ANTIGRAVITY_IDE_RELEASE_FEED_URL =
   "https://antigravity-auto-updater-974169037036.us-central1.run.app/releases";
 const ANTIGRAVITY_CLI_RELEASE_URL =
@@ -13,7 +14,7 @@ export const ANTIGRAVITY_VERSION_FAILURE_BACKOFF_MS = 15 * 60 * 1000;
 // Version floor for the IDE fingerprint. Cloud Code's fetchAvailableModels only returns quota
 // buckets for newer models (e.g. Gemini 3.7 Flash) to IDE clients >= 2.5.5, and the public
 // updater feed can lag behind that, so the resolver never reports anything older than this.
-export const ANTIGRAVITY_IDE_FALLBACK_VERSION = "2.5.5";
+export const ANTIGRAVITY_IDE_FALLBACK_VERSION = "2.7.0";
 // CLI floor: the Google GitHub release at the time it was pinned (#20306). The live release
 // still wins whenever the lookup succeeds; this is only what a failed lookup reports.
 export const ANTIGRAVITY_CLI_FALLBACK_VERSION = "1.5.9";
@@ -146,7 +147,7 @@ async function fetchJsonWithTimeout(fetchImpl: FetchLike, url: string): Promise<
   try {
     const response = await fetchImpl(url, {
       headers: {
-        Accept: "application/json",
+        Accept: url === ANTIGRAVITY_IDE_DOWNLOAD_URL ? "text/html" : "application/json",
         "User-Agent": "OmniRoute-AntigravityVersion/1.0",
       },
       signal: controller.signal,
@@ -156,7 +157,8 @@ async function fetchJsonWithTimeout(fetchImpl: FetchLike, url: string): Promise<
       throw new Error(`Version source ${url} returned ${response.status}`);
     }
 
-    return JSON.parse(await readBoundedBody(response, controller.signal));
+    const text = await readBoundedBody(response, controller.signal);
+    return url === ANTIGRAVITY_IDE_DOWNLOAD_URL ? text : JSON.parse(text);
   } finally {
     clearTimeout(timeoutId);
   }
@@ -198,6 +200,14 @@ async function readBoundedBody(response: Response, signal: AbortSignal): Promise
 }
 
 function parseIdeReleaseFeed(payload: unknown): string | null {
+  if (typeof payload === "string") {
+    // The page also advertises App, CLI, extension and SDK releases. Only this
+    // explicitly named IDE marker identifies the version used on the IDE wire.
+    const match = payload.match(
+      /<[^>]+\bdata-ide-latest-version(?:\s*=\s*(?:"[^"]*"|'[^']*'))?\s*[^>]*>\s*v?(\d+\.\d+\.\d+)\s*<\//i
+    );
+    return match ? normalizeVersion(match[1]) : null;
+  }
   if (!Array.isArray(payload)) return null;
   return pickNewestVersion(...payload.map((entry) => (entry as { version?: unknown })?.version));
 }
@@ -218,7 +228,7 @@ async function resolveProductVersion(
   state: ProductVersionState,
   product: "ide" | "cli",
   fallbackVersion: string,
-  sourceUrl: string,
+  sourceUrl: string | readonly string[],
   parsePayload: VersionParser,
   fetchImpl: FetchLike
 ): Promise<string> {
@@ -244,11 +254,13 @@ async function resolveProductVersion(
   state.inFlight = (async () => {
     let resolved: string | null = null;
     let failure: unknown = null;
-    try {
-      resolved = parsePayload(await fetchJsonWithTimeout(fetchImpl, sourceUrl));
-    } catch (error) {
-      failure = error;
-      resolved = null;
+    for (const url of typeof sourceUrl === "string" ? [sourceUrl] : sourceUrl) {
+      try {
+        resolved = parsePayload(await fetchJsonWithTimeout(fetchImpl, url));
+        if (resolved) break;
+      } catch (error) {
+        failure = error;
+      }
     }
 
     const version =
@@ -280,7 +292,7 @@ export function resolveAntigravityIdeVersion(fetchImpl: FetchLike = fetch): Prom
     ideState,
     "ide",
     ANTIGRAVITY_IDE_FALLBACK_VERSION,
-    ANTIGRAVITY_IDE_RELEASE_FEED_URL,
+    [ANTIGRAVITY_IDE_DOWNLOAD_URL, ANTIGRAVITY_IDE_RELEASE_FEED_URL],
     parseIdeReleaseFeed,
     fetchImpl
   );

@@ -3,6 +3,7 @@ import type {
   HttpAttemptRejectionSlot,
 } from "../utils/providerHttpAttempts.ts";
 import { finalizeTranslatedRequest } from "./chatCore/translatedRequestFinalize.ts";
+import { normalizeXaiResponsesNamespaces } from "./chatCore/xaiResponsesNamespaces.ts";
 import { isPassiveCodex, adoptPassiveCodex } from "../services/tokenRefresh/passiveCodex.ts";
 import { isAntigravityRequestRefusal } from "../services/antigravity429Guard.ts";
 import { enforceResponsesToolHistory } from "../translator/helpers/responsesToolHistory.ts";
@@ -2682,6 +2683,7 @@ async function handleChatCoreInner({
   // Request tool metadata, Kiro/Claude tool dispatch fixes, the response tool-name map, the
   // upstream model id, the previous_response_id policy and the Codex effort guard: extracted to
   // chatCore/translatedRequestFinalize.ts (chatCore slice 2).
+  const xaiCustomToolNames = normalizeXaiResponsesNamespaces(translatedBody, provider, targetFormat);
   let finalizedRequest: ReturnType<typeof finalizeTranslatedRequest>;
   try {
     finalizedRequest = finalizeTranslatedRequest({
@@ -3712,6 +3714,7 @@ async function handleChatCoreInner({
       reportMalformed200,
       reqLogger,
       requestToolIdentityMap,
+      xaiCustomToolNames,
       retryAfterHeaderMaxMs,
       resolveReportedServiceTier,
       piiTokensMinted,
@@ -3829,6 +3832,7 @@ async function handleChatCoreInner({
     releaseTurnExecution,
     reqLogger,
     requestToolIdentityMap,
+    xaiCustomToolNames,
     resolveReportedServiceTier,
     semanticCacheEnabled,
     skillRequestId,

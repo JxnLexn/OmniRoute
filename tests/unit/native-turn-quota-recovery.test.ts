@@ -167,7 +167,6 @@ test("account availability without a model lock auto-resumes a plain turn on the
   assert.equal((await run()).status, 200);
   assert.deepEqual(selections, [model, alternate]);
 });
-
 test("persisted account cooldown plus exhausted sibling quota recovers without a new turn", async () => {
   clearAllModelLockouts();
   clearNativeCodexTurnPinsForTests();

@@ -17,12 +17,12 @@ type RefreshResult = {
   /** Absolute expiry, preferred over expiresIn when the provider returns one. */
   expiresAt?: string;
   error?: string;
-  status?: number;
   /**
    * Set when the provider has been retired upstream. The caller surfaces a
    * migration hint instead of asking the operator to re-authenticate in a loop
    * against something that no longer exists.
    */
+  status?: number;
   code?: string;
   reason?: string;
   migrateTo?: string;

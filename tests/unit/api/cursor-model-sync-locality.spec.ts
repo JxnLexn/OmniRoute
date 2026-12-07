@@ -27,6 +27,14 @@ vi.mock("node:child_process", async (importOriginal) => {
   return { ...actual, ...replacements, default: { ...actual, ...replacements } };
 });
 
+// Machine identity is not a Cursor CLI execution; keep this unrelated auth dependency deterministic.
+vi.mock("@/shared/utils/machineId", () => ({
+  getConsistentMachineId: async () => "fixture-machine-id",
+  getRawMachineId: async () => "fixture-machine-id",
+  resetMachineIdCache: () => {},
+  isBrowser: () => false,
+}));
+
 const providerBoundary = vi.hoisted(() => ({ fetch: vi.fn() }));
 vi.mock("@/shared/network/safeOutboundFetch", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/shared/network/safeOutboundFetch")>()),

@@ -1,3 +1,4 @@
+import { materializeNativeReasoningCombos } from "./combo/nativeReasoningTargets.ts";
 /**
  * Shared combo (model combo) handling with fallback support
  * Supports: priority, weighted, round-robin, random, least-used, cost-optimized,
@@ -818,6 +819,18 @@ export async function handleComboChat(
   const projected = projectComboChatOptions(requested, scheduleTime);
   if (projected instanceof Response) return projected;
   const { options, hasScheduleExclusions } = projected;
+  const [materializedCombo, ...materializedNested] = await materializeNativeReasoningCombos(
+    [
+      options.combo,
+      ...(Array.isArray(options.allCombos) ? options.allCombos : options.allCombos?.combos || []),
+    ],
+    options.body
+  );
+  options.combo = materializedCombo as typeof options.combo;
+  options.allCombos = Array.isArray(options.allCombos)
+    ? materializedNested
+    : { ...options.allCombos, combos: materializedNested };
+
   const comboInvocationId = (options.combo as { traceInvocationId?: unknown } | null | undefined)
     ?.traceInvocationId;
   const traceInvocationId =

@@ -1,3 +1,4 @@
+import { promoteResponsesAdditionalTools } from "../translator/request/openai-responses/additionalTools.ts";
 import {
   restoreReadableCompactionItem,
   isEmptyContextCompactionMarker,
@@ -125,6 +126,7 @@ function normalizeCodexResponsesInputItem(itemValue: unknown): unknown {
 }
 
 export function normalizeCodexResponsesInput(body: JsonRecord): void {
+  promoteResponsesAdditionalTools(body);
   if (body.input === undefined) return;
   const items = body.input === null ? [] : Array.isArray(body.input) ? body.input : [body.input];
   body.input = items

@@ -10,6 +10,18 @@
 
 export const RENAMED_MIGRATION_COMPATIBILITY = [
   {
+    fromVersion: "177",
+    fromName: "api_key_codex_service_mode",
+    toVersion: "205",
+    toName: "api_key_codex_service_mode",
+  },
+  {
+    fromVersion: "197",
+    fromName: "api_key_codex_service_mode",
+    toVersion: "205",
+    toName: "api_key_codex_service_mode",
+  },
+  {
     fromVersion: "022",
     fromName: "call_logs_summary_storage",
     toVersion: "025",

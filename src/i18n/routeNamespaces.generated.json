@@ -212,6 +212,7 @@
       "kiroSocialOAuthModal",
       "noAuthProvider",
       "oauthModal",
+      "openaiBilling",
       "providers",
       "proxyConfigModal",
       "proxyLog",
@@ -1439,7 +1440,8 @@
       "stats",
       "teamCosts",
       "traeAuthModal",
-      "trafficInspector"
+      "trafficInspector",
+      "openaiBilling"
     ],
     "quota": [
       "agentSkills",
