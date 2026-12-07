@@ -17,6 +17,7 @@
 
 import { test, describe, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { ANTIGRAVITY_IDE_FALLBACK_VERSION } from "../../open-sse/services/antigravityVersion.ts";
 
 import {
   ensureAntigravityProjectAssigned,
@@ -158,7 +159,11 @@ describe("ensureAntigravityProjectAssigned", () => {
 
     await ensureAntigravityProjectAssigned("ide-token", mockFetch);
 
-    assert.match(capturedHeaders?.get("User-Agent") || "", /^antigravity\/ide\/2\.5\.5 /);
+    assert.ok(
+      capturedHeaders
+        ?.get("User-Agent")
+        ?.startsWith(`antigravity/ide/${ANTIGRAVITY_IDE_FALLBACK_VERSION} `)
+    );
     assert.equal(capturedHeaders?.get("X-Goog-Api-Client"), null);
     assert.equal(capturedHeaders?.get("Client-Metadata"), null);
   });

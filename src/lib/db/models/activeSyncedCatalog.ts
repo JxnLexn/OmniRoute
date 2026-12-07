@@ -656,7 +656,10 @@ export async function getAllActiveSyncedModels(
           overrides,
         });
         if (models.length > 0) {
-          result[providerId] = withNativeReasoningFamilies(providerId, models);
+          // This projection already applied the release feature flag and per-account freshness.
+          result[providerId] = options.includeAntigravityClientEffortModels
+            ? models
+            : withNativeReasoningFamilies(providerId, models);
         }
       })
     );
