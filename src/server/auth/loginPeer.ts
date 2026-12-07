@@ -4,7 +4,10 @@
  * so they may end up in the audit log but never decide a lockout key or a locality gate.
  */
 import { classifyIpScope, type IpScope } from "@/lib/ipUtils";
-import { AUTHZ_HEADER_TRUSTED_CLIENT_IP } from "@/server/authz/headers";
+import {
+  AUTHZ_HEADER_TRUSTED_CLIENT_IP,
+  AUTHZ_HEADER_TRUSTED_PEER_IP,
+} from "@/server/authz/headers";
 import { classifyHostLocality } from "@/server/authz/routeGuard";
 import { getRequestPeerLocality } from "@/shared/utils/apiAuth";
 
@@ -18,7 +21,11 @@ const UNKNOWN_CLIENT_KEY = "__unknown_client__";
  */
 export function getLoginLockoutKey(request: Request, forwardedIp: string | null): string | null {
   if (!process.env.OMNIROUTE_PEER_STAMP_TOKEN) return forwardedIp;
-  return request.headers.get(AUTHZ_HEADER_TRUSTED_CLIENT_IP) || UNKNOWN_CLIENT_KEY;
+  return (
+    request.headers.get(AUTHZ_HEADER_TRUSTED_CLIENT_IP) ||
+    request.headers.get(AUTHZ_HEADER_TRUSTED_PEER_IP) ||
+    UNKNOWN_CLIENT_KEY
+  );
 }
 
 /** Origin tag for audit rows, from the stamped peer rather than a forwarded address. */
