@@ -1424,6 +1424,7 @@
       "miniPlayground",
       "noAuthProvider",
       "oauthModal",
+      "openaiBilling",
       "playground",
       "providerTest",
       "providers",
@@ -1440,8 +1441,7 @@
       "stats",
       "teamCosts",
       "traeAuthModal",
-      "trafficInspector",
-      "openaiBilling"
+      "trafficInspector"
     ],
     "quota": [
       "agentSkills",
