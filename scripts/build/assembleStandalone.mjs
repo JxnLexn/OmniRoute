@@ -374,6 +374,11 @@ export const EXTRA_MODULE_ENTRIES = [
     dest: ["responses-ws-proxy.mjs"],
   },
   {
+    label: "codex-agent-control-ws (server-ws.mjs dependency)",
+    src: ["scripts", "dev", "codex-agent-control-ws.mjs"],
+    dest: ["codex-agent-control-ws.mjs"],
+  },
+  {
     label: "realtime-ws-gateway (server-ws.mjs dependency)",
     src: ["scripts", "dev", "realtime-ws-gateway.mjs"],
     dest: ["realtime-ws-gateway.mjs"],
