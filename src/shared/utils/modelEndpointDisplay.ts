@@ -1,3 +1,7 @@
+import {
+  CODEX_LIVE_ENDPOINT,
+  isCodexLiveModel,
+} from "@omniroute/open-sse/config/codexLiveRegistry.ts";
 import { isRealtimeModel } from "@omniroute/open-sse/config/realtimeRegistry";
 
 import {
@@ -40,6 +44,8 @@ export function resolveModelEndpointDisplay(
   supportedEndpoints?: readonly string[],
   source?: string
 ): { endpoints: string[]; source: string | undefined } {
+  if (isCodexLiveModel(provider, modelId))
+    return { endpoints: [CODEX_LIVE_ENDPOINT], source: "inferred" };
   if (source !== "operator" && isRealtimeModel(provider, modelId))
     return { endpoints: ["realtime"], source: "inferred" };
   if (provider === "openai" && !isTrustedEndpointCapabilitySource(source)) {

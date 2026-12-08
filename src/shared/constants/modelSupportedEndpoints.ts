@@ -1,7 +1,10 @@
+import { CODEX_LIVE_ENDPOINT } from "@omniroute/open-sse/config/codexLiveRegistry.ts";
+
 export const MODEL_SUPPORTED_ENDPOINT_VALUES = [
   "chat",
   "responses",
   "realtime",
+  CODEX_LIVE_ENDPOINT,
   "embeddings",
   "rerank",
   "images",
@@ -61,7 +64,9 @@ export function classifyModelSupportedEndpoints(endpoints: readonly string[]): {
   // the request is {state, questions} and the response is typed answers with
   // calibrated probabilities (#13987).
   if (endpoints.includes("decisions")) return { type: "decisions" };
-  if (endpoints.includes("realtime")) return { type: "realtime" };
+  if (endpoints.includes("realtime") || endpoints.includes(CODEX_LIVE_ENDPOINT)) {
+    return { type: "realtime" };
+  }
   const primary = (
     [
       ["embeddings", "embedding"],

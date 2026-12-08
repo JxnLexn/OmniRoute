@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CODEX_LIVE_ENDPOINT } from "@omniroute/open-sse/config/codexLiveRegistry.ts";
 import { BYTEPLUS_ENDPOINT_MODES } from "@omniroute/open-sse/config/byteplus.ts";
 import {
   MODEL_SUPPORTED_ENDPOINT_VALUES,
@@ -292,6 +293,7 @@ export const providerModelMutationSchema = z.object({
     .enum([
       "chat-completions",
       "responses",
+      CODEX_LIVE_ENDPOINT,
       "embeddings",
       "rerank",
       "audio-transcriptions",
