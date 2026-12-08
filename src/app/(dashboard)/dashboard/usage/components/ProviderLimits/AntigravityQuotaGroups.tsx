@@ -224,7 +224,9 @@ export default function AntigravityQuotaGroups({
                 {group.displayName}
               </h4>
               {onHideGroup && (
-                <button
+                <Button
+                  variant="ghost"
+                  size="icon-2xs"
                   type="button"
                   className="text-text-muted hover:text-text-main"
                   title={`${hideLabel}: ${group.displayName}`}
@@ -235,7 +237,7 @@ export default function AntigravityQuotaGroups({
                   }}
                 >
                   <Icon name="visibility_off" size={16} />
-                </button>
+                </Button>
               )}
             </div>
             <div className="flex flex-col gap-2">

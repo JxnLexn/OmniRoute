@@ -3,6 +3,7 @@
 import { visibleCodexModels } from "@/shared/constants/codexVariantVisibility";
 import { useCodexVariantVisibility } from "../hooks/useCodexVariantVisibility";
 import Icon from "@/shared/components/Icon";
+import Checkbox from "@/shared/components/Checkbox";
 
 /**
  * ProviderModelsSection — Issue #3501 Phase 1m
@@ -203,8 +204,7 @@ export default function ProviderModelsSection({
   const models = visibility.hidden ? visibleCodexModels(unfilteredModels, true) : unfilteredModels;
   const codexFilter = providerId === "codex" && (
     <label className="flex items-center gap-2 text-sm">
-      <input
-        type="checkbox"
+      <Checkbox
         checked={visibility.hidden}
         disabled={visibility.disabled}
         onChange={(event) => void visibility.save(event.target.checked)}
@@ -282,8 +282,7 @@ export default function ProviderModelsSection({
     <>
       {forcedReasoningVisibility.supported && (
         <label className="flex items-center gap-2 text-sm text-text-muted">
-          <input
-            type="checkbox"
+          <Checkbox
             checked={forcedReasoningVisibility.hidden}
             disabled={forcedReasoningVisibility.disabled}
             onChange={(event) => void forcedReasoningVisibility.save(event.target.checked)}

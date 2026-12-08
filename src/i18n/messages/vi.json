@@ -6059,6 +6059,10 @@
     "stepProgress": "Tiến độ thiết lập"
   },
   "providers": {
+    "hideFixedCodexReasoning": "Ẩn các mô hình có mức suy luận cố định",
+    "codexVisibilityError": "Không thể tải hoặc lưu thiết lập hiển thị mô hình.",
+    "hideForcedReasoningModels": "Ẩn các mô hình có mức suy luận cố định",
+    "forcedReasoningVisibilitySaveError": "Không thể tải hoặc lưu thiết lập hiển thị mô hình.",
     "newSessionMaxConcurrentLabel": "Ngưỡng định tuyến phiên mới (tắt 0 = )",
     "newSessionMaxConcurrentInvalid": "Ngưỡng định tuyến phiên mới phải là số nguyên từ 0 đến {max}.",
     "openRouterRouting": {
@@ -7911,6 +7915,12 @@
     "customJsonFieldsModeUnavailable": "Mẫu này không gửi các trường mặc định model và messages; hãy tiếp tục chỉnh sửa dưới dạng JSON đầy đủ."
   },
   "settings": {
+    "claudeAutoPingTitle": "Tự động ping hạn mức Claude",
+    "claudeAutoPingDesc": "Bật cho từng tài khoản OAuth Claude để bắt đầu chu kỳ năm giờ mới sau khi chu kỳ trước kết thúc.",
+    "claudeAutoPingWarning": "Mỗi lần ping sử dụng một phần nhỏ hạn mức Claude.",
+    "claudeAutoPingSaveError": "Không thể cập nhật thiết lập tự động ping Claude.",
+    "claudeAutoPingToggleAria": "Bật hoặc tắt tự động ping hạn mức Claude cho {connection}",
+    "claudeWakeupsDesc": "Bắt đầu chu kỳ năm giờ vào các thời điểm đã chọn khi tài khoản chưa có chu kỳ đang hoạt động. Mỗi lần ping sử dụng một phần nhỏ hạn mức Claude.",
     "proxyTraffic": {
       "persistenceIncomplete": "Không thể lưu một phần lưu lượng trong tiến trình này. Các tổng đã lưu chưa đầy đủ; hãy kiểm tra thông tin chẩn đoán máy chủ.",
       "title": "Lưu lượng dữ liệu nội dung OmniRoute",

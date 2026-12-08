@@ -1,5 +1,6 @@
 "use client";
 
+import styles from "./ChatGptSignInButton.module.css";
 import type { ButtonHTMLAttributes } from "react";
 
 type Props = {
@@ -22,7 +23,8 @@ export default function ChatGptSignInButton({
   intent = "signin",
 }: Props) {
   const className =
-    "inline-flex min-h-11 max-w-full items-center justify-center gap-2.5 rounded-xl border border-black bg-black px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-neutral-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-current disabled:cursor-not-allowed disabled:opacity-50 dark:border-white dark:bg-white dark:text-black dark:hover:bg-neutral-200";
+    styles.brand +
+    " inline-flex min-h-11 max-w-full items-center justify-center gap-2.5 rounded-xl border px-5 py-2.5 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-current disabled:cursor-not-allowed disabled:opacity-50";
   const content = (
     <>
       {/* eslint-disable-next-line @next/next/no-img-element -- bundled official SVGs, no image optimization needed */}
@@ -31,7 +33,7 @@ export default function ChatGptSignInButton({
         alt=""
         width={21}
         height={21}
-        className="shrink-0 dark:hidden"
+        className={styles.lightLogo}
       />
       {/* eslint-disable-next-line @next/next/no-img-element -- matching official asset for the dark theme */}
       <img
@@ -39,7 +41,7 @@ export default function ChatGptSignInButton({
         alt=""
         width={21}
         height={21}
-        className="hidden shrink-0 dark:block"
+        className={styles.darkLogo}
       />
       <span>{intent === "continue" ? "Continue with ChatGPT" : "Sign in with ChatGPT"}</span>
     </>
@@ -54,6 +56,7 @@ export default function ChatGptSignInButton({
   const popup: ButtonHTMLAttributes<HTMLButtonElement>["aria-haspopup"] = opensDialog
     ? "dialog"
     : undefined;
+  // kit-exception: the authorization control uses the official OpenAI sign-in branding.
   return (
     <button
       type="button"

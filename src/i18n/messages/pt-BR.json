@@ -6059,6 +6059,10 @@
     "stepProgress": "Progresso da configuração"
   },
   "providers": {
+    "hideFixedCodexReasoning": "Ocultar modelos com níveis de raciocínio fixos",
+    "codexVisibilityError": "Não foi possível carregar ou salvar a visibilidade dos modelos.",
+    "hideForcedReasoningModels": "Ocultar modelos com níveis de raciocínio fixos",
+    "forcedReasoningVisibilitySaveError": "Não foi possível carregar ou salvar a visibilidade dos modelos.",
     "newSessionMaxConcurrentLabel": "Limite de roteamento de nova sessão (0 = off)",
     "newSessionMaxConcurrentInvalid": "O limite de roteamento de nova sessão deve ser um número inteiro de 0 a {max}.",
     "openRouterRouting": {
@@ -7911,6 +7915,12 @@
     "customJsonFieldsModeUnavailable": "Este modelo não envia os campos padrão model e messages; continue editando como JSON completo."
   },
   "settings": {
+    "claudeAutoPingTitle": "Ping automático da cota do Claude",
+    "claudeAutoPingDesc": "Ative por conta OAuth do Claude para iniciar a próxima janela de cinco horas após o fim da anterior.",
+    "claudeAutoPingWarning": "Cada ping consome uma pequena parte da cota do Claude.",
+    "claudeAutoPingSaveError": "Não foi possível atualizar a configuração de ping automático do Claude.",
+    "claudeAutoPingToggleAria": "Alternar o ping automático da cota do Claude para {connection}",
+    "claudeWakeupsDesc": "Inicie a janela de cinco horas nos horários selecionados quando a conta estiver sem uma janela ativa. Cada ping consome uma pequena parte da cota do Claude.",
     "proxyTraffic": {
       "persistenceIncomplete": "Parte do tráfego não pôde ser salva neste processo. Os totais persistidos estão incompletos; verifique os diagnósticos do servidor.",
       "title": "Tráfego de dados úteis do OmniRoute",

@@ -113,6 +113,8 @@ const EXPECTED: Record<InventoryKind, Record<string, number>> = {
     "src/app/api/v1/web/fetch/route.ts": 1,
     // #15703: Firecrawl Map endpoint, same quota-preflight credential lookup as web/fetch (class B).
     "src/app/api/v1/web/map/route.ts": 1,
+    // Gemini Decisions resolves credentials inside the API key connection scope.
+    "src/app/api/v1beta/decisions/route.ts": 1,
     // #11088/#11271: third site is the synced local-endpoint route — it resolves
     // credentials through getProviderCredentials with the connection allowlist
     // from resolveLocalSyncedEndpointRoute, and handles allRateLimited, so it is
@@ -159,6 +161,8 @@ const EXPECTED: Record<InventoryKind, Record<string, number>> = {
     "open-sse/services/compression/eval/executorModelClient.ts": 1,
     "src/lib/compression/judgeModelClient.ts": 1,
     "src/lib/services/quotaAutoPing.ts": 1,
+    // Scheduled wake-ups use the selected Claude account outside a chat turn.
+    "src/lib/services/claudeWakeups.ts": 1,
   },
   connection: {
     // The read-only auto-candidate inspector no longer re-resolves connections one by one
@@ -194,6 +198,8 @@ const EXPECTED: Record<InventoryKind, Record<string, number>> = {
     // persisted-cooldown gate's connection read moved here byte-identically
     // (readConnectionForCooldownGate), so this is the same site, renamed.
     "open-sse/services/combo/executeTargetGates.ts": 1,
+    // Reorders already permitted targets after checking the stored account identity.
+    "open-sse/services/combo/sessionAccountContinuity.ts": 1,
     // #15927: providerWildcard.ts no longer queries connections itself — the Alibaba
     // free-tier drained-model filter now reads through getCachedProviderPoolConnections()
     // (open-sse/services/providerConnectionPool.ts), which goes through the shared
@@ -447,6 +453,7 @@ const CLASSIFICATION: Record<InventoryKind, Record<string, BypassClass>> = {
     "open-sse/services/compression/eval/executorModelClient.ts": "B",
     "src/lib/compression/judgeModelClient.ts": "B",
     "src/lib/services/quotaAutoPing.ts": "B",
+    "src/lib/services/claudeWakeups.ts": "B",
   },
   connection: Object.fromEntries(
     Object.keys(EXPECTED.connection).map((file) => [

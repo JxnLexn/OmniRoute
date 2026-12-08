@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
+import Button from "./Button";
+import Input from "./Input";
+import Select from "./Select";
 import type { OpenAICosts, OpenAICostPeriod } from "@/lib/usage/openaiCosts";
 
 type Organization = { organizationId: string; costs: OpenAICosts | null; error?: string };
@@ -100,7 +103,7 @@ export default function OpenAIBillingPanel() {
       aria-label={t("title")}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-semibold text-text-main">{t("title")}</h2>
+        <h2 className="ci-heading text-text-main">{t("title")}</h2>
         <a
           className="text-sm text-primary underline"
           href="https://platform.openai.com/settings/organization/billing/overview"
@@ -112,24 +115,23 @@ export default function OpenAIBillingPanel() {
       </div>
       <p className="text-sm text-text-muted">{t("scope")}</p>
       <p className="text-xs text-text-muted">{t("noDoubleCounting")}</p>
-      <label className="flex flex-wrap items-center gap-2 text-sm">
-        {t("period")}
-        <select
-          className="rounded border border-border bg-surface p-2"
-          value={period}
-          onChange={(event) => {
-            const next = event.target.value as OpenAICostPeriod;
-            if (next !== period) {
-              resetResult();
-              setPeriod(next);
-            }
-          }}
-        >
-          <option value="month">{t("month")}</option>
-          <option value="7d">{t("sevenDays")}</option>
-          <option value="30d">{t("thirtyDays")}</option>
-        </select>
-      </label>
+      <Select
+        label={t("period")}
+        native
+        className="w-fit"
+        value={period}
+        onChange={(event) => {
+          const next = event.target.value as OpenAICostPeriod;
+          if (next !== period) {
+            resetResult();
+            setPeriod(next);
+          }
+        }}
+      >
+        <option value="month">{t("month")}</option>
+        <option value="7d">{t("sevenDays")}</option>
+        <option value="30d">{t("thirtyDays")}</option>
+      </Select>
       {loading ? (
         <p role="status">{t("loading")}</p>
       ) : error ? (
@@ -143,7 +145,7 @@ export default function OpenAIBillingPanel() {
               key={org.organizationId}
               className="rounded-lg border border-border p-3 space-y-2"
             >
-              <h3 className="break-all font-medium">{org.organizationId}</h3>
+              <h3 className="ci-heading break-all">{org.organizationId}</h3>
               {org.costs ? (
                 <>
                   <p className="text-xl font-semibold">{money.format(org.costs.totalUsd)}</p>
@@ -159,14 +161,15 @@ export default function OpenAIBillingPanel() {
                   {t("unavailable")}
                 </p>
               )}
-              <button
+              <Button
                 type="button"
                 disabled={saving}
                 onClick={() => void remove(org.organizationId)}
-                className="text-sm text-error underline"
+                variant="destructive-ghost"
+                size="sm"
               >
                 {t("remove")}
-              </button>
+              </Button>
             </article>
           ))}
         </div>
@@ -176,30 +179,26 @@ export default function OpenAIBillingPanel() {
         <summary className="cursor-pointer text-sm font-medium">{t("configure")}</summary>
         <form onSubmit={save} className="mt-3 flex flex-col gap-3 max-w-xl">
           <p className="text-sm text-text-muted">{t("keyHint")}</p>
-          <label className="text-sm">
-            {t("organizationId")}
-            <input
-              required
-              pattern="org-[A-Za-z0-9_-]+"
-              maxLength={124}
-              value={organizationId}
-              onChange={(event) => setOrganizationId(event.target.value)}
-              placeholder="org-…"
-              className="mt-1 w-full rounded border border-border bg-surface p-2"
-            />
-          </label>
-          <label className="text-sm">
-            {t("adminKey")}
-            <input
-              required
-              type="password"
-              autoComplete="new-password"
-              maxLength={1024}
-              value={adminKey}
-              onChange={(event) => setAdminKey(event.target.value)}
-              className="mt-1 w-full rounded border border-border bg-surface p-2"
-            />
-          </label>
+          <Input
+            label={t("organizationId")}
+            required
+            pattern="org-[A-Za-z0-9_-]+"
+            maxLength={124}
+            value={organizationId}
+            onChange={(event) => setOrganizationId(event.target.value)}
+            placeholder="org-…"
+            className="w-full"
+          />
+          <Input
+            label={t("adminKey")}
+            required
+            type="password"
+            autoComplete="new-password"
+            maxLength={1024}
+            value={adminKey}
+            onChange={(event) => setAdminKey(event.target.value)}
+            className="w-full"
+          />
           <a
             href="https://platform.openai.com/settings/organization/admin-keys"
             target="_blank"
@@ -208,13 +207,13 @@ export default function OpenAIBillingPanel() {
           >
             {t("adminKeysLink")} ↗
           </a>
-          <button
+          <Button
             type="submit"
             disabled={saving}
             className="rounded border border-border px-3 py-2 text-sm disabled:opacity-50"
           >
             {saving ? t("saving") : t("save")}
-          </button>
+          </Button>
         </form>
       </details>
       {saveError && (

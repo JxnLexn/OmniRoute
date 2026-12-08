@@ -1,0 +1,30 @@
+/* Official sign-in artwork and contrast in each dashboard theme. */
+.brand {
+  background-color: black;
+  color: white;
+  border-color: black;
+}
+.brand:hover {
+  background-color: #262626;
+}
+.lightLogo,
+.darkLogo {
+  flex-shrink: 0;
+}
+.darkLogo {
+  display: none;
+}
+:global(.dark) .brand {
+  background-color: white;
+  color: black;
+  border-color: white;
+}
+:global(.dark) .brand:hover {
+  background-color: #e5e5e5;
+}
+:global(.dark) .lightLogo {
+  display: none;
+}
+:global(.dark) .darkLogo {
+  display: block;
+}
