@@ -875,6 +875,13 @@ export async function registerNodejs(): Promise<void> {
   // same process as the Next routes so credentials and policies stay server-side.
   globalThis.__omniroutePrepareRealtimeSession = async (request: Request) =>
     (await import("@/server/realtime/prepareSession")).prepareRealtimeSession(request);
+  globalThis.__omniroutePrepareCodexAgentControl = async (request, handle) =>
+    (await import("@/server/realtime/prepareCodexAgentControl")).prepareCodexAgentControl(
+      request,
+      handle
+    );
+  globalThis.__omnirouteCloseCodexAgentCalls = async () =>
+    (await import("@/server/realtime/prepareCodexAgentControl")).closeCodexAgentCalls();
   // chatCore resolves DotHoosh model formats and limits through a registered lookup.
   await import("@/lib/providerModels/dothoosh");
 
