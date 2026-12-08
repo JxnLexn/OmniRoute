@@ -7,9 +7,13 @@
  */
 
 import {
+  isAntigravityGeminiCacheTarget,
+  isOpenCodeLane,
+  normalizeGeminiPromptCacheMode,
   providerSupportsCaching,
   providerUsesAutomaticPrefixCaching,
   type ConnectionCacheOverride,
+  type GeminiPromptCacheMode,
 } from "../../utils/cacheControlPolicy.ts";
 
 type JsonRecord = Record<string, unknown>;
@@ -18,7 +22,7 @@ export interface CachingDetectionContext {
   provider?: string | null;
   targetFormat?: string | null;
   model?: string | null;
-  geminiPromptCacheMode?: "off" | "implicit" | null;
+  geminiPromptCacheMode?: GeminiPromptCacheMode | null;
   connectionCacheOverride?: ConnectionCacheOverride | null;
 }
 
@@ -27,7 +31,7 @@ export interface CachingContext {
   provider: string | null;
   targetFormat: string | null;
   isCachingProvider: boolean;
-  /** True when the provider caches a prefix without cache_control markers (OpenAI, Codex, Azure).
+  /** True when the provider caches a prefix without cache_control markers.
    * It describes cache ELIGIBILITY only; it says nothing about an observed cache hit. */
   usesAutomaticPrefixCaching: boolean;
 }
@@ -98,27 +102,42 @@ export function detectCachingContext(
     inferProviderFromModel(context.model) ??
     inferProviderFromModel(bodyRecord.model);
   const targetFormat = normalizeString(context.targetFormat)?.toLowerCase() ?? null;
-  const isAntigravityTarget = provider === "antigravity" || provider === "agy";
-  const geminiPromptCacheMode = context.geminiPromptCacheMode === "implicit" ? "implicit" : "off";
+  const resolvedModel = context.model ?? normalizeString(bodyRecord.model);
+  const { connectionCacheOverride } = context;
+  const geminiPromptCacheMode = normalizeGeminiPromptCacheMode(context.geminiPromptCacheMode);
+  const usesAutomaticPrefixCaching = providerUsesAutomaticPrefixCaching(
+    provider,
+    connectionCacheOverride,
+    resolvedModel,
+    geminiPromptCacheMode
+  );
 
   return {
     hasCacheControl: hasCacheControl(body),
     provider,
     targetFormat,
     isCachingProvider:
-      isAntigravityTarget && geminiPromptCacheMode === "off"
-        ? false
-        : providerSupportsCaching(
-            provider,
-            targetFormat,
-            context.connectionCacheOverride,
-            context.model
-          ),
-    usesAutomaticPrefixCaching: providerUsesAutomaticPrefixCaching(
-      provider,
-      context.connectionCacheOverride
-    ),
+      (geminiPromptCacheMode === "implicit" ||
+        !isAntigravityGeminiCacheTarget(provider, resolvedModel)) &&
+      providerSupportsCaching(provider, targetFormat, connectionCacheOverride, resolvedModel),
+    usesAutomaticPrefixCaching,
   };
+}
+
+/**
+ * OpenCode's upstream automatic-prefix cache and retroactive history compression
+ * cannot safely run together: stacked lite/session-dedup steps may rewrite
+ * previously sent tool results, invalidating the prefix on the next turn.
+ * The chatCore live-zone path uses this signal to preserve cold prefixes verbatim
+ * and reuse them on subsequent turns while still processing new tool outputs.
+ * Explicit per-connection cache overrides remain authoritative.
+ */
+export function mustKeepOpenCodeHistoryVerbatim(
+  body: unknown,
+  context: CachingDetectionContext = {}
+): boolean {
+  const caching = detectCachingContext(body, context);
+  return caching.usesAutomaticPrefixCaching && isOpenCodeLane(caching.provider);
 }
 
 /**

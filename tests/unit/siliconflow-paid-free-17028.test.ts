@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   FREE_MODEL_BUDGETS,
   computeFreeModelTotals,
@@ -31,13 +32,46 @@ const formerlyMisclassifiedIds = [
 describe("#17028 SiliconFlow pay-as-you-go model protection", () => {
   it("retains honest release catalog counts and never counts SiliconFlow as statically uncapped", () => {
     const totals = computeFreeModelTotals();
-    // 471 → 484: #16325 added 13 onomeo free-catalog rows (one uncapped pool, not steady-monthly).
-    // 484 → 485: #16315 added the Token Harbor free route to its own uncapped pool.
-    // 485 → 484: #18418 drops NVIDIA's retired openai/gpt-oss-120b endpoint.
-    // 484 → 485: #18579 replaces the stale Token Harbor claude-haiku-5.5:free route with its two
-    // sourced :free routes (deepseek-v4.1-flash, mimo-v2.6-flash).
-    assert.equal(totals.modelCount, 485);
-    assert.equal(totals.poolCount, 34);
+    // The 484 inherited identities include 13 onomeo rows added by #16325.
+    // Measured 2026-10-28 inventory subtracts five
+    // priced Ollama grants, three retired offers, two AINative grants and ten OpenCode-only offers.
+    // Includes the release base NVIDIA Nemotron 3.5 identity rename.
+    // 464 → 465 on the v3.8.54 base: #16315/#18579 add two sourced Token Harbor :free routes,
+    // and #18418 drops NVIDIA's retired openai/gpt-oss-120b endpoint.
+    // 465 → 466: #18604 adds nvidia gpt-oss-20b (nvidia/openai/gpt-oss-20b, the sole delta).
+    // 466 → 465: #19334 drops ollama-cloud/qwen3.5:397b when Ollama's free tier ended.
+    // 465 → 466: November re-audit adds the current OpenRouter free id
+    // (openrouter/google/gemma-4-31b-it:free); retired rows stay as discontinued. Live recurring
+    // pools 34 → 26: the retired pools (mistral, nara, navy, llm7, bluesminds, arcee-free,
+    // huggingface, huggingchat) no longer count.
+    // 466 → 507: E1a adds sourced recurring quotas for seven existing providers.
+    // Added identities: Zylo 10 + Requesty 5 + Routeway 7 + Twigpine 1 + Onomeo 4 + DGrid 1 + Naga 13.
+    // Seven new recurring pools: 25 → 32.
+    // 507 → 542: E1b adds eight MegaNova, ten Free.ai, two Aion and fifteen Kenari identities.
+    // Ungated recurring pools: 32 → 35. Aion's token quota requires a verified card.
+    // 542 → 530: E2 adds three Doubao IDs, renames one DeepSeek ID, and removes 15 stale IDs.
+    // Recurring pools: 35 → 35. E2 changes signup credits and unmetered access only.
+    // 530 → 573: E1c adds 14 BytePlus, nine OpenRouter and 20 xKiro identities.
+    // Ungated recurring pools: 35 → 35. Nara's restored pool requires Telegram.
+    // 573 → 578: W03c adds one Cloudflare and four Navy identities; api-airforce has no free models.
+    // 578 → 636: W04 adds 47 Septor, six Gizmo, three Kiosapi and two Plugsky identities.
+    // Ungated recurring pools: 35 → 38. Gizmo adds no independent numeric quota.
+    // 636 → 638: W05 adds three AI Horde worker IDs and removes one stale identity.
+    // Ungated recurring pools: 37 → 31 after the W05 retirements.
+    // W05b: 638 → 638 identities. Spark Lite takes the place of Liquid's invalid ID
+    // in the count; NLP Cloud replaces its invalid ID with ChatDolphin.
+    // Hash c0e720012c63 → 2eb482505a0b. Ungated recurring pools: 31 → 27.
+    // W06 adds six Meldport and eight Lucidity identities: 638 → 652.
+    // Ungated recurring pools: 27 → 29. Synth is rate-limited without a daily cap.
+    // Pin identities as well as the total so unrelated replacement is visible.
+    const identities = FREE_MODEL_BUDGETS.map((row) => `${row.provider}/${row.modelId}`).sort();
+    assert.equal(new Set(identities).size, 652);
+    assert.equal(
+      createHash("sha256").update(identities.join("\n")).digest("hex"),
+      "4cb0173958793abcfb6b6743049d7853fd5370305017712217be8451dc392855"
+    );
+    assert.equal(totals.modelCount, 652);
+    assert.equal(totals.poolCount, 29);
     assert.equal(totals.uncappedProviders.includes("siliconflow"), false);
   });
 

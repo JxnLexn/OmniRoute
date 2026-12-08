@@ -1,3 +1,4 @@
+import { ANTIGRAVITY_IDE_FALLBACK_VERSION } from "../../open-sse/services/antigravityVersion.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -221,7 +222,10 @@ test("usage service covers Antigravity quota parsing, exclusions and forbidden a
     loadCodeAssistCall?.url,
     `${ANTIGRAVITY_BOOTSTRAP_BASE_URLS[0]}/v1internal:loadCodeAssist`
   );
-  assert.match(loadCodeAssistCall?.init.headers["User-Agent"], /^antigravity\/ide\/2\.5\.5 /);
+  assert.equal(
+    loadCodeAssistCall?.init.headers["User-Agent"]?.split(" ")[0],
+    `antigravity/ide/${ANTIGRAVITY_IDE_FALLBACK_VERSION}`
+  );
   assert.equal(loadCodeAssistCall?.init.headers["X-Goog-Api-Client"], undefined);
   assert.equal(loadCodeAssistCall?.init.headers["Client-Metadata"], undefined);
   assert.deepEqual(

@@ -1,4 +1,16 @@
+import { getHiddenChatModels } from "@/lib/hiddenChatModels";
+import { createHiddenModelLookup } from "@/lib/hiddenModelLookup";
+import {
+  resolveNativeReasoningFamily,
+  withNativeReasoningFamilies,
+  supportsNativeReasoningFamilies,
+  type NativeReasoningFamily,
+} from "@omniroute/open-sse/services/nativeReasoningFamilies.ts";
+import { getModelSpec } from "@/shared/constants/modelSpecs";
 // Re-export from open-sse with localDb integration
+import { isReservedComboName } from "@/lib/combos/autoNames";
+import { getStoredAutoComboByName, resolveStoredAutoCombo } from "@/lib/combos/storedAutoCombo";
+import { isBuiltInAutoRoute } from "@omniroute/open-sse/services/autoCombo/builtinCatalog";
 import { getModelAliases, getCustomModels } from "@/lib/db/models";
 import { getComboById, getComboByNameInsensitive } from "@/lib/db/combos";
 import { getCachedComboByName } from "@/lib/db/readCache";
@@ -7,6 +19,7 @@ import { getCachedProviderNodes, getCachedSettings } from "@/lib/db/readCache";
 import { getSyncedAutoAliases } from "@/lib/providerModels/syncedAutoAliases.ts";
 import { getActiveSyncedCatalog } from "@/lib/db/models/activeSyncedCatalog";
 import { getModelCompatOverrides } from "@/lib/db/models/compat";
+import type { SyncedAvailableModel } from "@/lib/db/models/synced";
 import { getNoAuthHydrationProviderIds } from "./noAuthProviderSiblings";
 import { inferGithubUnsyncedTargetFormat } from "./githubResponsesFallback";
 import {
@@ -19,11 +32,18 @@ import {
 } from "@omniroute/open-sse/services/model.ts";
 import { getLearnedReasoningEffortForModel } from "@omniroute/open-sse/services/learnedReasoningEffortCaps.ts";
 import { REGISTRY } from "@omniroute/open-sse/config/providerRegistry.ts";
+import { splitGpt62ReasoningSelector } from "@omniroute/open-sse/config/gpt62Models.ts";
+import { isUnverifiedCheaperInferenceBatchVariant } from "@omniroute/open-sse/config/providers/registry/cheaperinference/modelPolicy.ts";
 import { ANTIGRAVITY_MODEL_ALIASES } from "@omniroute/open-sse/config/antigravityModelAliases.ts";
+import {
+  claudeEffortLevelsFor,
+  shouldExposeClaudeEffortVariants,
+} from "@omniroute/open-sse/utils/claudeEffortVariants.ts";
 import { getRegisteredProviderEffortBaseModelId } from "@omniroute/open-sse/utils/registeredEffortVariants.ts";
 import { canGrandfatherProviderPrefix } from "@/lib/providers/providerPrefixCollision";
 import { getReservedProviderPrefixes } from "@/shared/constants/reservedProviderPrefixes";
 import { getProviderByAlias } from "@/shared/constants/providers";
+import { isDisableThinkingLevelVariantsEnabled } from "@/shared/utils/featureFlags";
 import {
   assertMicrosoftDesignerWebProviderAvailable,
   isMicrosoftDesignerWebProviderRetiredError,
@@ -109,14 +129,14 @@ export async function getCombinedModelAliases(): Promise<Record<string, unknown>
  *  - targetFormat: the optional per-model wire format override (#2905).
  */
 type RuntimeModelMeta = {
+  requireNativeReasoningCatalog?: boolean;
   apiFormat?: string;
   targetFormat?: string;
   supportsThinking?: boolean;
   alwaysThinking?: boolean;
   supportedThinkingEfforts?: string[];
   defaultThinkingEffort?: string;
-  // #7694: set when `modelId` carried a `-{effort}` suffix resolved against a synced
-  // model's own `supportedThinkingEfforts` (see `resolveSyncedModelIdAndEffort` below).
+  // Set when a `-{effort}` suffix resolves against declared or generated catalog tiers.
   // Threaded through to `handleChatCore` -> `applyDefaultReasoningEffort` so the suffix
   // becomes `reasoning_effort` only when the request itself carries no reasoning field.
   resolvedThinkingEffort?: string;
@@ -163,9 +183,12 @@ function resolveRegistryModelIdAndEffort(
     return { modelId, effort: null };
   }
 
+  const selector =
+    providerId === "openai" || providerId === "codex" ? splitGpt62ReasoningSelector(modelId) : null;
+  const lookupId = selector ? `${selector.baseModel}-${selector.effort}` : modelId;
   for (const candidate of registryModels) {
-    if (typeof candidate?.id !== "string" || !modelId.startsWith(candidate.id)) continue;
-    const attempt = splitSyncedEffortSuffix(modelId, effectiveKnownEfforts(candidate));
+    if (typeof candidate?.id !== "string" || !lookupId.startsWith(candidate.id)) continue;
+    const attempt = splitSyncedEffortSuffix(lookupId, effectiveKnownEfforts(candidate));
     if (attempt.effort && attempt.baseModel === candidate.id) {
       return { modelId: attempt.baseModel, effort: attempt.effort };
     }
@@ -364,6 +387,26 @@ function buildRuntimeModelMeta(
   return metadata;
 }
 
+function applyInferredTargetFormat(
+  metadata: RuntimeModelMeta,
+  syncedMatch: SyncedAvailableModel | undefined,
+  registryMatch: unknown,
+  providerId: string,
+  modelId: string
+): void {
+  const syncedDeclaresChatEndpoint =
+    Array.isArray(syncedMatch?.supportedEndpoints) &&
+    syncedMatch.supportedEndpoints.some(
+      (ep: unknown) =>
+        typeof ep === "string" &&
+        (ep === "chat" || ep.includes("chat/completions") || ep.includes("chat-completions"))
+    );
+  if (!metadata.targetFormat && !syncedDeclaresChatEndpoint && !registryMatch) {
+    const inferredTargetFormat = inferGithubUnsyncedTargetFormat(providerId, modelId);
+    if (inferredTargetFormat) metadata.targetFormat = inferredTargetFormat;
+  }
+}
+
 /**
  * #14393: some live/synced catalogs expose an upstream model id that itself
  * contains a "/" (e.g. logfare's "logfare/auto"). parseModel() unconditionally
@@ -400,14 +443,39 @@ function resolveSyncedMatch(
   return { match: undefined, modelId: resolvedModelId };
 }
 
+function resolveGeneratedClaudeEffortVariant(
+  providerId: string,
+  resolvedModelId: string,
+  syncedModels: SyncedAvailableModel[]
+): { baseModelId: string; level: string; liveBase: SyncedAvailableModel } | null {
+  const suffixStart = resolvedModelId.lastIndexOf("-");
+  if (suffixStart <= 0) return null;
+
+  const baseModelId = resolvedModelId.slice(0, suffixStart);
+  const level = resolvedModelId.slice(suffixStart + 1);
+  const liveBase = syncedModels.find((model) => model.id === baseModelId);
+  const bareBase = baseModelId.slice(baseModelId.lastIndexOf("/") + 1);
+  if (
+    liveBase &&
+    shouldExposeClaudeEffortVariants({ id: `${providerId}/${baseModelId}` }) &&
+    claudeEffortLevelsFor(providerId, bareBase).includes(level) &&
+    !isDisableThinkingLevelVariantsEnabled()
+  ) {
+    return { baseModelId, level, liveBase };
+  }
+  return null;
+}
+
 async function lookupModelMeta(
   providerId: string,
   modelId: string,
-  originalModelId?: string
+  originalModelId?: string,
+  requestBody?: Record<string, unknown>
 ): Promise<{
   modelId: string;
   metadata: RuntimeModelMeta;
   available: boolean;
+  reasoningError?: string;
 }> {
   try {
     const [customModels, liveCatalog, compatOverrides] = await Promise.all([
@@ -425,7 +493,37 @@ async function lookupModelMeta(
         getNoAuthHydrationProviderIds(providerId).flatMap((id) => getModelCompatOverrides(id))
       ),
     ]);
-    const syncedModels = liveCatalog.models;
+    const visibilityProvider = originalModelId?.startsWith("agy/") ? "agy" : providerId;
+    const isHidden =
+      requestBody !== undefined && supportsNativeReasoningFamilies(providerId)
+        ? createHiddenModelLookup(await getHiddenChatModels())
+        : null;
+    const syncedModels = isHidden
+      ? withNativeReasoningFamilies(providerId, liveCatalog.models, (id) =>
+          isHidden(visibilityProvider, id)
+        )
+      : liveCatalog.models;
+    const family = syncedModels.find(
+      (row) => row.id === modelId && row.catalogOrigin === "reasoning-family"
+    );
+    let nativeEffort: string | undefined;
+    if (family && requestBody !== undefined) {
+      const choice = resolveNativeReasoningFamily(
+        family as NativeReasoningFamily,
+        requestBody,
+        getModelSpec(`${providerId}/${modelId}`)?.defaultReasoningEffort ||
+          getModelSpec(modelId)?.defaultReasoningEffort
+      );
+      if (choice.error)
+        return {
+          modelId,
+          metadata: {},
+          available: false,
+          reasoningError: `Unsupported reasoning effort for ${modelId}. Available: ${family.supportedThinkingEfforts?.join(", ")}.`,
+        };
+      modelId = choice.model!;
+      nativeEffort = choice.effort;
+    }
 
     // A declared effort suffix folds even when the live catalog lists that
     // full id as its own SKU. An operator custom model of the same id still
@@ -452,7 +550,7 @@ async function lookupModelMeta(
     }
     // Custom models remain explicit operator overrides even when live discovery
     // is authoritative for the provider.
-    const customMatch = findCustomModelMeta(customModels, resolvedModelId);
+    let customMatch = findCustomModelMeta(customModels, resolvedModelId);
     const syncedResolution = resolveSyncedMatch(
       providerId,
       modelId,
@@ -461,42 +559,73 @@ async function lookupModelMeta(
       syncedModels
     );
     resolvedModelId = syncedResolution.modelId;
-    const syncedMatch = syncedResolution.match;
-    const registryMatch = findRegistryModel(providerId, resolvedModelId);
-    const compatOverrideMatch = Array.isArray(compatOverrides)
-      ? compatOverrides.find((m) => m.id === resolvedModelId || m.id === modelId)
-      : undefined;
+    let syncedMatch = syncedResolution.match;
     const effortBaseModelId = getRegisteredProviderEffortBaseModelId(providerId, modelId);
 
     const liveBackedEffortVariant =
       effortBaseModelId !== null && syncedModels.some((model) => model.id === effortBaseModelId);
 
-    const available =
+    let available =
       !liveCatalog.authoritative || Boolean(customMatch || syncedMatch || liveBackedEffortVariant);
 
+    // The catalog can generate Claude tiers even when the live row declares none.
+    // Only try those tiers after the existing literal and declared tier lookups miss.
+    const generatedVariant =
+      !available && !effort
+        ? resolveGeneratedClaudeEffortVariant(providerId, resolvedModelId, syncedModels)
+        : null;
+    if (generatedVariant) {
+      const { baseModelId, level, liveBase } = generatedVariant;
+      resolvedModelId = baseModelId;
+      effort = level;
+      syncedMatch = liveBase;
+      customMatch = findCustomModelMeta(customModels, baseModelId);
+      available = true;
+    }
+
+    const registryMatch = findRegistryModel(providerId, resolvedModelId);
+    const compatOverrideMatch = Array.isArray(compatOverrides)
+      ? compatOverrides.find((m) => m.id === resolvedModelId || m.id === modelId)
+      : undefined;
     const metadata = buildRuntimeModelMeta(
       customMatch,
       syncedMatch,
       registryMatch,
       compatOverrideMatch
     );
-    if (effort) metadata.resolvedThinkingEffort = effort;
-    const syncedDeclaresChatEndpoint =
-      Array.isArray(syncedMatch?.supportedEndpoints) &&
-      syncedMatch.supportedEndpoints.some(
-        (ep: unknown) =>
-          typeof ep === "string" &&
-          (ep === "chat" || ep.includes("chat/completions") || ep.includes("chat-completions"))
-      );
-    if (!metadata.targetFormat && !syncedDeclaresChatEndpoint && !registryMatch) {
-      const inferredTargetFormat = inferGithubUnsyncedTargetFormat(providerId, resolvedModelId);
-      if (inferredTargetFormat) metadata.targetFormat = inferredTargetFormat;
+    if (effort || nativeEffort) metadata.resolvedThinkingEffort = nativeEffort || effort;
+    if (
+      syncedModels.some(
+        (row) =>
+          row.catalogOrigin === "reasoning-family" &&
+          Object.values(row.nativeReasoningVariants || {}).includes(resolvedModelId)
+      )
+    ) {
+      metadata.requireNativeReasoningCatalog = true;
     }
+    applyInferredTargetFormat(metadata, syncedMatch, registryMatch, providerId, resolvedModelId);
 
-    return { modelId: resolvedModelId, metadata, available };
+    const chatAvailable = isChatAvailable(available, providerId, resolvedModelId, syncedMatch);
+    return { modelId: resolvedModelId, metadata, available: chatAvailable };
   } catch {
-    return { modelId, metadata: {}, available: true };
+    return { modelId, metadata: {}, available: isChatAvailable(true, providerId, modelId) };
   }
+}
+
+/** A batch-only Cheaper Inference id is not routable for chat (KEA-9952). */
+function isChatAvailable(
+  available: boolean,
+  providerId: string,
+  modelId: string,
+  syncedMatch?: { supportedInApi?: boolean } | null
+): boolean {
+  return (
+    available &&
+    !isUnverifiedCheaperInferenceBatchVariant(providerId, {
+      id: modelId,
+      supportedInApi: syncedMatch?.supportedInApi,
+    })
+  );
 }
 
 /**
@@ -535,7 +664,7 @@ function stripRedundantNodeRoutingSegments(model: string, routingIds: unknown[])
 /**
  * Get full model info (parse or resolve)
  */
-export async function getModelInfo(modelStr) {
+export async function getModelInfo(modelStr, requestBody?: Record<string, unknown>) {
   // Reject the raw common-provider identity before compatible-node lookup or
   // stripModelPrefix can erase/remap it. Ordinary bare model aliases remain
   // operator-owned; the two retired bare ids are intentionally blocked.
@@ -563,11 +692,19 @@ export async function getModelInfo(modelStr) {
 
     const providerId = String(info.provider);
     const requestedModelId = String(info.model);
-    const { modelId, metadata, available } = await lookupModelMeta(
+    const { modelId, metadata, available, reasoningError } = await lookupModelMeta(
       providerId,
       requestedModelId,
-      modelStr
+      modelStr,
+      requestBody
     );
+    if (reasoningError)
+      return {
+        provider: null,
+        model: requestedModelId,
+        errorType: "invalid_reasoning_effort",
+        errorMessage: reasoningError,
+      };
 
     if (!available) {
       return {
@@ -664,9 +801,12 @@ export async function getModelInfo(modelStr) {
   return await attachRuntimeModelMeta(await getModelInfoCore(modelStr, getCombinedModelAliases));
 }
 
-export async function getModelInfoOrRetirementResponse(modelId: string) {
+export async function getModelInfoOrRetirementResponse(
+  modelId: string,
+  requestBody?: Record<string, unknown>
+) {
   try {
-    return await getModelInfo(modelId);
+    return await getModelInfo(modelId, requestBody);
   } catch (error) {
     if (isMicrosoftDesignerWebProviderRetiredError(error)) {
       return { error: errorResponse(HTTP_STATUS.GONE, error.message) };
@@ -686,14 +826,20 @@ export async function getModelInfoOrRetirementResponse(modelId: string) {
   }
 }
 
+function hasComboModels(models: unknown): boolean {
+  return Array.isArray(models) && models.length > 0;
+}
+
 /**
  * Check if model is a combo and return the full combo object
  * @returns {Promise<Object|null>} Full combo object or null if not a combo
  */
 export async function getCombo(modelStr) {
+  if (typeof modelStr !== "string" || isBuiltInAutoRoute(modelStr)) return null;
+  if (isReservedComboName(modelStr)) return getStoredAutoComboByName(modelStr);
   // Try exact match first (supports combos actually named "combo/ANY")
   let combo = await getCachedComboByName(modelStr);
-  if (combo && Array.isArray(combo.models) && combo.models.length > 0) {
+  if (hasComboModels(combo?.models)) {
     return combo;
   }
 
@@ -701,7 +847,7 @@ export async function getCombo(modelStr) {
   if (modelStr.startsWith("combo/")) {
     const nameToSearch = modelStr.substring(6);
     combo = await getCachedComboByName(nameToSearch);
-    if (combo && Array.isArray(combo.models) && combo.models.length > 0) {
+    if (hasComboModels(combo?.models)) {
       return combo;
     }
   }
@@ -713,12 +859,12 @@ export async function getCombo(modelStr) {
   // a combo named "MASTER-LIGHT"). These two fallbacks only run after the exact
   // match fails, so they never re-route a combo that already resolves today.
   combo = await getComboById(modelStr);
-  if (combo && Array.isArray(combo.models) && combo.models.length > 0) {
+  if (hasComboModels(combo?.models)) {
     return combo;
   }
 
   combo = await getComboByNameInsensitive(modelStr);
-  if (combo && Array.isArray(combo.models) && combo.models.length > 0) {
+  if (hasComboModels(combo?.models)) {
     return combo;
   }
 
@@ -795,6 +941,8 @@ async function getComboByClientNamespacedName(modelStr: unknown) {
  * 3. null (no combo — single-model request)
  */
 export async function getComboForModel(modelStr) {
+  if (typeof modelStr !== "string") return null;
+  if (isReservedComboName(modelStr)) return resolveStoredAutoCombo(modelStr);
   // 1. Existing behavior — exact combo name match
   let combo = await getCombo(modelStr);
   if (combo) return combo;
@@ -803,6 +951,7 @@ export async function getComboForModel(modelStr) {
   // combo names such as "Claude [1m]" while allowing "Claude[500k]" to use "Claude".
   const baseModelStr = stripContextWindowSuffix(modelStr);
   if (baseModelStr && baseModelStr !== modelStr) {
+    if (isReservedComboName(baseModelStr)) return null;
     combo = await getCombo(baseModelStr);
     if (combo) return combo;
   }

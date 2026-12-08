@@ -32,10 +32,10 @@ test("standalone pages use the Keak lockup instead of the gradient hub glyph", (
   }
 });
 
-test("the logo wrappers import the kit brand module, not the package barrel", () => {
+test("the fork logo renders directly without loading the kit barrel", () => {
   // The barrel evaluates all kit modules (Radix, charts…) in every importer of the logo;
   // in vitest that alone pushed the Sidebar import past the 5 s test timeout.
   const src = read("src/shared/components/OmniRouteLogo.tsx");
-  assert.match(src, /from "@omniroute\/ui-kit\/keak-brand"/);
+  assert.match(src, /<svg\b/);
   assert.doesNotMatch(src, /from "@omniroute\/ui-kit"/);
 });

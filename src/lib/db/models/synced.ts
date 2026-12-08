@@ -1,4 +1,6 @@
 import { isRetiredGitHubCopilotModelId } from "@omniroute/open-sse/config/providers/registry/github/retiredModels.ts";
+import { readDotHooshFormats } from "@omniroute/open-sse/config/providers/registry/dothoosh/index.ts";
+import { isUnverifiedCheaperInferenceBatchVariant } from "@omniroute/open-sse/config/providers/registry/cheaperinference/modelPolicy.ts";
 import type { VertexModelMetadataProvenance } from "@/lib/providerModels/vertexModelMetadata";
 
 import { asRecord, toNonEmptyString } from "./shared";
@@ -13,7 +15,9 @@ export interface SyncedAvailableModel {
    * future persist-back of catalog rows must never launder registry rows into
    * the syncedAvailableModels snapshot.
    */
-  catalogOrigin?: "registry";
+  catalogOrigin?: "registry" | "reasoning-family";
+  /** Read-time virtual aliases; never persisted as upstream availability. */
+  nativeReasoningVariants?: Partial<Record<"low" | "medium" | "high" | "xhigh", string>>;
   /** Upstream picker visibility; does not restrict explicit inference requests. */
   visibility?: "hide" | "list";
   supportedInApi?: boolean;
@@ -21,6 +25,7 @@ export interface SyncedAvailableModel {
   apiFormat?: string;
   targetFormat?: string;
   upstreamProtocol?: string;
+  supportedFormats?: string[];
   supportedEndpoints?: string[];
   endpointCapabilitySource?: "declared" | "inferred" | "defaulted" | "operator";
   supportedThinkingEfforts?: string[];
@@ -50,6 +55,10 @@ export type SyncedAvailableModelInput = Omit<SyncedAvailableModel, "source"> & {
 
 function normalizeSyncedAvailableModel(model: unknown): SyncedAvailableModel | null {
   const record = asRecord(model);
+  // Read-time family aliases must never become evidence of native upstream availability.
+  if (record.catalogOrigin === "reasoning-family") return null;
+  // Virtual Antigravity aliases are projections, never evidence of a native catalog.
+  if (record.virtualModel === "antigravity-client-effort") return null;
   const id =
     toNonEmptyString(record.id) || toNonEmptyString(record.name) || toNonEmptyString(record.model);
   if (!id) return null;
@@ -68,6 +77,8 @@ function normalizeSyncedAvailableModel(model: unknown): SyncedAvailableModel | n
         )
       ).sort()
     : undefined;
+
+  const supportedFormats = readDotHooshFormats(record.supportedFormats);
 
   return {
     id,
@@ -95,6 +106,7 @@ function normalizeSyncedAvailableModel(model: unknown): SyncedAvailableModel | n
       ? { upstreamProtocol: toNonEmptyString(record.upstreamProtocol)! }
       : {}),
     ...(supportedEndpoints && supportedEndpoints.length > 0 ? { supportedEndpoints } : {}),
+    ...(supportedFormats.length > 0 ? { supportedFormats } : {}),
     ...(["declared", "inferred", "defaulted", "operator"].includes(
       String(record.endpointCapabilitySource)
     )
@@ -133,7 +145,9 @@ function normalizeSyncedAvailableModel(model: unknown): SyncedAvailableModel | n
     ...(typeof record.supportsTools === "boolean" ? { supportsTools: record.supportsTools } : {}),
     ...(typeof record.supportsVideo === "boolean" ? { supportsVideo: record.supportsVideo } : {}),
     ...(typeof record.isFree === "boolean" ? { isFree: record.isFree } : {}),
-    ...(record.supportsVision === true ? { supportsVision: true } : {}),
+    ...(typeof record.supportsVision === "boolean"
+      ? { supportsVision: record.supportsVision }
+      : {}),
     ...(typeof record.dimensions === "number" && record.dimensions > 0
       ? { dimensions: record.dimensions }
       : {}),
@@ -158,7 +172,11 @@ export function normalizeSyncedAvailableModels(
   const deduped = new Map<string, SyncedAvailableModel>();
   for (const model of models) {
     const normalized = normalizeSyncedAvailableModel(model);
-    if (normalized && !isRetiredGitHubCopilotModelId(providerId, normalized.id)) {
+    if (
+      normalized &&
+      !isRetiredGitHubCopilotModelId(providerId, normalized.id) &&
+      !isUnverifiedCheaperInferenceBatchVariant(providerId, normalized)
+    ) {
       deduped.set(normalized.id, normalized);
     }
   }

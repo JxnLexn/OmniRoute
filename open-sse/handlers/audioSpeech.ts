@@ -1,4 +1,6 @@
+import { applyOpenRouterRouting } from "../services/openRouterRouting.ts";
 import { CORS_HEADERS } from "../utils/cors.ts";
+import { trackOpenRouterSpeech } from "../utils/speechUsage.ts";
 import { stripTrailingSlashes } from "../utils/urlSanitize.ts";
 /**
  * Audio Speech Handler (TTS)
@@ -27,6 +29,10 @@ import { GttsUpstreamError, normalizeGttsLang, synthesizeGtts } from "../executo
 import { handleFishAudioSpeech } from "../executors/fishAudioTts.ts";
 import { handleDashscopeTtsSpeech } from "../executors/dashscopeTts.ts";
 import { errorResponse } from "../utils/error.ts";
+import {
+  ASSIGNED_PROXY_UNAVAILABLE,
+  runWithAssignedConnectionProxy,
+} from "../utils/assignedConnectionProxy.ts";
 import { handleGrokSpeech } from "./grokMedia.ts";
 import { resolveElevenLabsVoiceId } from "./elevenLabsVoiceMap.ts";
 import {
@@ -35,6 +41,13 @@ import {
   upstreamErrorResponse,
 } from "../utils/audioResponse.ts";
 import { handleSyntxSpeech } from "./syntxAudio.ts";
+import { handleRenderhourSpeech } from "./renderhourSpeech.ts";
+import {
+  UPSTREAM_MEDIA_LIMITS,
+  downloadUpstreamMedia,
+  upstreamAudioContentType,
+  upstreamMediaErrorText,
+} from "../utils/remoteMediaFetch.ts";
 import {
   getKieCallbackUrl,
   getKieErrorMessage,
@@ -124,6 +137,20 @@ function findKieAudioUrl(recordData: unknown): string | null {
   }
 
   return null;
+}
+
+// Kie returns the finished audio as a URL in its task result; download it with the
+// upstream-media policy instead of streaming whatever that URL answers.
+async function kieAudioResponse(url: string): Promise<Response> {
+  try {
+    const { buffer, contentType } = await downloadUpstreamMedia(url, UPSTREAM_MEDIA_LIMITS.audio);
+    return new Response(buffer, {
+      status: 200,
+      headers: { ...CORS_HEADERS, "Content-Type": upstreamAudioContentType(contentType) },
+    });
+  } catch (err) {
+    return errorResponse(502, `Failed to download Kie audio: ${upstreamMediaErrorText(err)}`);
+  }
 }
 
 /**
@@ -611,8 +638,7 @@ async function handleKieAudioSpeech(providerConfig, body, modelId, token) {
 
   const audioUrl = findKieAudioUrl(data);
   if (typeof audioUrl === "string" && audioUrl.length > 0) {
-    const audioRes = await fetch(audioUrl);
-    return audioStreamResponse(audioRes);
+    return kieAudioResponse(audioUrl);
   }
 
   return errorResponse(
@@ -639,8 +665,7 @@ async function pollKieAudioResult(baseUrl, modelId, taskId, token) {
     if (state === "success") {
       const url = findKieAudioUrl(data);
       if (url) {
-        const audioRes = await fetch(url);
-        return audioStreamResponse(audioRes);
+        return kieAudioResponse(url);
       }
       return errorResponse(502, "Kie audio task completed without audio URL");
     }
@@ -886,6 +911,23 @@ function googleSpeechStyleOptions(body: Record<string, unknown>): {
   };
 }
 
+async function handleAudioSpeechWithProxy(options: Parameters<typeof handleAudioSpeech>[0]) {
+  return runWithAssignedConnectionProxy(
+    options.credentials?.connectionId,
+    () => handleAudioSpeech(options),
+    () => audioErrorResponse(ASSIGNED_PROXY_UNAVAILABLE.status, ASSIGNED_PROXY_UNAVAILABLE.error)
+  );
+}
+
+export { handleAudioSpeechWithProxy as handleAudioSpeech };
+
+function isOpenRouterSpeech(config: { id: string; baseUrl: string }): boolean {
+  return (
+    config.id === "openrouter" ||
+    URL.parse(config.baseUrl)?.href === "https://openrouter.ai/api/v1/audio/speech"
+  );
+}
+
 /**
  * Handle audio speech (TTS) request
  *
@@ -895,7 +937,7 @@ function googleSpeechStyleOptions(body: Record<string, unknown>): {
  * @returns {Response}
  */
 /** @returns {Promise<unknown>} */
-export async function handleAudioSpeech({
+async function handleAudioSpeech({
   body,
   credentials,
   resolvedProvider = null,
@@ -1049,6 +1091,10 @@ export async function handleAudioSpeech({
       return handleTortoiseSpeech(providerConfig, body);
     }
 
+    if (providerConfig.format === "renderhour-tts") {
+      return handleRenderhourSpeech({ providerConfig, body, modelId, credentials });
+    }
+
     if (providerConfig.format === "syntx-audio") {
       return handleSyntxSpeech({
         model: modelId,
@@ -1058,26 +1104,38 @@ export async function handleAudioSpeech({
     }
 
     // Default: OpenAI-compatible JSON → audio stream proxy (also used by Qwen3)
+    let upstreamBody: Record<string, unknown> = {
+      model: modelId,
+      input: body.input,
+      voice: body.voice || providerConfig.defaultVoice || "alloy",
+      response_format: normalizeSpeechResponseFormat(body.response_format),
+      speed: body.speed || 1.0,
+      ...(typeof body.instructions === "string" && body.instructions
+        ? { instructions: body.instructions }
+        : {}),
+    };
+    if (isOpenRouterSpeech(providerConfig)) {
+      const routing = await applyOpenRouterRouting(
+        { ...upstreamBody, provider: body.provider },
+        "audio"
+      );
+      if ("error" in routing) return errorResponse(routing.status, routing.error);
+      upstreamBody = routing.body;
+    }
     const res = await fetch(providerConfig.baseUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         ...buildAuthHeaders(providerConfig, token),
       },
-      body: JSON.stringify({
-        model: modelId,
-        input: body.input,
-        voice: body.voice || providerConfig.defaultVoice || "alloy",
-        response_format: normalizeSpeechResponseFormat(body.response_format),
-        speed: body.speed || 1.0,
-      }),
+      body: JSON.stringify(upstreamBody),
     });
 
     if (!res.ok) {
       return upstreamErrorResponse(res, await res.text());
     }
 
-    return audioStreamResponse(res);
+    return trackOpenRouterSpeech(res, audioStreamResponse(res), providerConfig.baseUrl, token);
   } catch (err) {
     return audioErrorResponse(500, `Speech request failed: ${err.message}`);
   }

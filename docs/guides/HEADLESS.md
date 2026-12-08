@@ -76,6 +76,10 @@ headless mode too.
 | `models-dev-sync`           | models.dev capability sync (opt-in in settings)                        |
 | `live-dashboard-ws`         | Real-time dashboard WebSocket daemon (port 20132)                      |
 
+The `cloud-sync` bootstrap also starts the budget-reset, token-health and log-export jobs. In
+headless mode they do not run unless an authorized caller starts the bootstrap later with
+`GET /api/init` (`omniroute api system get-api-init`).
+
 Each skip is logged once at startup, for example:
 
 ```
@@ -119,7 +123,7 @@ That inline variable uses POSIX shell syntax. On Docker or under another process
 ### Security settings
 
 - `REQUIRE_API_KEY=true`: API-key enforcement on the client API routes is **off by default**
-  (`src/shared/constants/featureFlagDefinitions.ts`), so turn it on first. A feature flag saved in
+  (`src/shared/constants/featureFlags/REQUIRE_API_KEY.ts`), so turn it on first. A feature flag saved in
   the database takes precedence over the environment variable (`resolveFeatureFlag()` in
   `src/shared/utils/featureFlags.ts`), so on an existing data volume check the saved value too:
   `GET /api/settings/feature-flags` is available with the dashboard off.

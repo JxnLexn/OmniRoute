@@ -1,4 +1,6 @@
+import { z } from "zod";
 import { getAntigravityModelsDiscoveryUrls } from "@omniroute/open-sse/config/antigravityUpstream.ts";
+import { isCheaperInferenceBatchVariant } from "@omniroute/open-sse/config/providers/registry/cheaperinference/modelPolicy.ts";
 import {
   getGrokBuildModelsHeaders,
   GROK_BUILD_MODELS_URL,
@@ -23,6 +25,7 @@ import {
 } from "@omniroute/open-sse/config/providers/registry/kimi/coding/runtime.ts";
 import { ALIBABA_MODEL_STUDIO_MODELS } from "@omniroute/open-sse/config/providers/registry/alibaba/index.ts";
 import { QWEN_CLOUD_TEXT_MODELS } from "@omniroute/open-sse/config/providers/registry/qwen-cloud/index.ts";
+import { LLMTR_MODELS_URL } from "@omniroute/open-sse/config/providers/registry/llmtr/index.ts";
 import { filterAlibabaFreeEligibleModels } from "@omniroute/open-sse/services/alibabaFreeTierDiscovery.ts";
 import { shouldUseLiveAlibabaFreeModelDiscovery } from "@omniroute/open-sse/services/alibabaFreeTier.ts";
 import { isDashscopeTextModelId } from "@omniroute/open-sse/services/dashscopeTextModels.ts";
@@ -31,6 +34,7 @@ import { buildOpencodeBackgroundHeaders } from "@omniroute/open-sse/utils/openco
 import { CODEBUDDY_CN_USER_AGENT } from "@omniroute/open-sse/config/providerHeaderProfiles.ts";
 import { isFeatureFlagEnabled } from "@/shared/utils/featureFlags";
 import { applyConnectionCustomHeaders } from "./connectionCustomHeaders";
+import { asRecord, toNonEmptyString } from "./helpers";
 import {
   CLOUDFLARE_MODELS_SEARCH_URL,
   nextCloudflareModelsPageUrl,
@@ -131,6 +135,106 @@ export function parsePerplexitySonarModels(data: any): any[] {
     (model: any) => typeof model?.id === "string" && /^sonar(-|$)/.test(model.id)
   );
 }
+
+// EmpirioLabs AI's public /v1/models also lists image, video, speech and embedding
+// models. Each entry names the routes it serves in `supported_endpoints`, so keep
+// only the chat completions models and carry the catalog's context window, output
+// limit and image input, which the synced catalog would otherwise lack.
+const EMPIRIOLABS_CHAT_ENDPOINT = "POST /v1/chat/completions";
+
+export function parseEmpirioLabsChatModels(data: any): any[] {
+  const models = Array.isArray(data?.data) ? data.data : [];
+  return models
+    .filter(
+      (model: any) =>
+        typeof model?.id === "string" &&
+        model.id.length > 0 &&
+        Array.isArray(model.supported_endpoints) &&
+        model.supported_endpoints.includes(EMPIRIOLABS_CHAT_ENDPOINT)
+    )
+    .map((model: any) => ({
+      id: model.id,
+      name:
+        typeof model.display_name === "string" && model.display_name
+          ? model.display_name
+          : model.id,
+      ...(typeof model.context_window === "number" && model.context_window > 0
+        ? { contextLength: model.context_window }
+        : {}),
+      ...(typeof model.max_output_tokens === "number" && model.max_output_tokens > 0
+        ? { outputTokenLimit: model.max_output_tokens }
+        : {}),
+      ...(Array.isArray(model.input_modalities) && model.input_modalities.includes("image")
+        ? { supportsVision: true }
+        : {}),
+    }));
+}
+
+function parseLlmtrChatModels(data: unknown): Record<string, unknown>[] {
+  const { data: rows } = asRecord(data);
+  if (!Array.isArray(rows)) return [];
+
+  return rows.flatMap((row: unknown) => {
+    const model = asRecord(row);
+    const id = toNonEmptyString(model.id);
+    if (!id) return [];
+    const operations = model.supported_operations;
+    if (
+      Array.isArray(operations) &&
+      operations.length > 0 &&
+      !operations.includes("CHAT_COMPLETIONS")
+    ) {
+      return [];
+    }
+
+    // Discovery stores upstream IDs. Public listings add the routing prefix.
+    return [{ ...model, id, name: toNonEmptyString(model.name ?? model.display_name) ?? id }];
+  });
+}
+
+export function parseRegistryModelsResponse(data: unknown): unknown[] {
+  const response = data as { data?: unknown; models?: unknown } | null;
+  return Array.isArray(data)
+    ? data
+    : Array.isArray(response?.data)
+      ? response.data
+      : Array.isArray(response?.models)
+        ? response.models
+        : [];
+}
+
+const CHEAPER_INFERENCE_SYNC_ENDPOINTS = new Set([
+  "/v1/chat/completions",
+  "/v1/responses",
+  "/v1/messages",
+]);
+const cheaperInferenceModelsRowSchema = z.looseObject({
+  supported_endpoints: z.array(z.unknown()).optional(),
+});
+
+export function parseCheaperInferenceModels(data: unknown): unknown[] {
+  return parseRegistryModelsResponse(data).flatMap((model) => {
+    const parsed = cheaperInferenceModelsRowSchema.safeParse(model);
+    if (!parsed.success) return [];
+    const row = parsed.data;
+    if (
+      row.supported_endpoints &&
+      !row.supported_endpoints.some(
+        (endpoint) =>
+          typeof endpoint === "string" &&
+          CHEAPER_INFERENCE_SYNC_ENDPOINTS.has(endpoint.trim().replace(/^[A-Za-z]+\s+/, ""))
+      )
+    ) {
+      return [];
+    }
+    const id =
+      toNonEmptyString(row.id) || toNonEmptyString(row.name) || toNonEmptyString(row.model);
+    return id && isCheaperInferenceBatchVariant("cheaperinference", id)
+      ? [{ ...row, supportedInApi: true }]
+      : [model];
+  });
+}
+
 export type ProviderModelsHeaderContext = {
   id?: string;
   authType?: string;
@@ -843,6 +947,20 @@ export const PROVIDER_MODELS_CONFIG: Record<string, ProviderModelsConfigEntry> =
     authPrefix: "Bearer ",
     parseResponse: (data) => data.data || data.models || [],
   },
+  empiriolabs: {
+    url: "https://api.empiriolabs.ai/v1/models",
+    method: "GET",
+    headers: { "Content-Type": "application/json" },
+    authHeader: "Authorization",
+    authPrefix: "Bearer ",
+    parseResponse: parseEmpirioLabsChatModels,
+  },
+  llmtr: {
+    url: LLMTR_MODELS_URL,
+    method: "GET",
+    headers: {},
+    parseResponse: parseLlmtrChatModels,
+  },
   openference: {
     url: "https://api.openference.com/v1/models",
     method: "GET",
@@ -928,6 +1046,14 @@ export const PROVIDER_MODELS_CONFIG: Record<string, ProviderModelsConfigEntry> =
   },
   kilocode: {
     url: "https://api.kilo.ai/api/openrouter/models",
+    method: "GET",
+    headers: { "Content-Type": "application/json" },
+    authHeader: "Authorization",
+    authPrefix: "Bearer ",
+    parseResponse: (data) => data.data || data.models || [],
+  },
+  megabrain: {
+    url: "https://api.getmegabrain.com/api/openrouter/models",
     method: "GET",
     headers: { "Content-Type": "application/json" },
     authHeader: "Authorization",

@@ -4,7 +4,7 @@
 //
 // Rule semantics:
 //   - `provider` (optional) limits the rule to a single provider id.
-//   - `match` is a RegExp tested against the model id OR a predicate (model -> boolean).
+//   - `match` is a RegExp tested against the model id or a predicate on the model and body.
 //   - `drop` is the list of param keys to remove when the rule fires.
 //   - `dropIfNull` removes a key only when its value is literally `null`, leaving
 //     real values untouched. For upstreams that reject `null` on an optional
@@ -15,17 +15,20 @@
 //   - `maxOutputCap` clamps the same keys down to a fixed endpoint-imposed ceiling
 //     (independent of the model's own advertised ceiling). When both are present on
 //     the same rule, the lower of the two wins.
+//   - `dropOutputConfigFields` removes keys nested under `output_config`, keeping the
+//     rest of the object and dropping `output_config` only when it ends up empty.
 //
 // A param is removed only when it is present (!== undefined). The helper never
 // introduces new keys and never throws on null/undefined bodies — call sites
 // can chain it without extra guards.
 
+import { hasOpenRouterRoutingConstraint } from "../config/openRouterRouting.ts";
 import { getParamFilterConfig, ModelParamFilter, ProviderParamFilter } from "@/lib/db/paramFilters";
 import { getProviderModel } from "../config/providerModels.ts";
 
 type StripRule = {
   provider?: string;
-  match: RegExp | ((model: string) => boolean);
+  match: RegExp | ((model: string, body: Record<string, unknown>) => boolean);
   drop?: string[];
   dropIfNull?: string[];
   clampToModelMaxOutput?: boolean;
@@ -35,6 +38,7 @@ type StripRule = {
   // budget_tokens). Only applies when `thinking` is an object whose current
   // `type` matches the key.
   mapThinkingType?: Record<string, string>;
+  dropOutputConfigFields?: string[];
 };
 
 const MAX_OUTPUT_TOKEN_KEYS = ["max_tokens", "max_completion_tokens", "max_output_tokens"] as const;
@@ -108,6 +112,8 @@ const STRIP_RULES: StripRule[] = [
   // support for this field (providerSupportsCaching already treats nvidia as
   // non-cache-capable) — safe to drop provider-wide, not model-specific. #7617.
   { provider: "nvidia", match: /.*/, drop: ["prompt_cache_key"] },
+  // NVIDIA Chat Completions takes `messages` and rejects a top-level `text` field.
+  { provider: "nvidia", match: (_model, body) => Array.isArray(body.messages), drop: ["text"] },
   // VolcEngine Ark caps the Kimi coding-plan endpoint at max_tokens <= 32768
   // server-side ("integer above maximum value, expected a value <= 32768"),
   // independent of the model's own catalog ceiling. Confirmed against two
@@ -200,10 +206,17 @@ const STRIP_RULES: StripRule[] = [
   // single model id, since AgentRouter's static catalog carries no glm-*
   // entries (passthroughModels: true lets arbitrary GLM ids through). #13696.
   { provider: "agentrouter", match: /glm-/i, mapThinkingType: { adaptive: "enabled" } },
+  // OpenCode Go's Claude lane (/v1/messages) is a strict Anthropic proxy that rejects
+  // `output_config.task_budget` with 400 "Extra inputs are not permitted" even when the
+  // task-budgets beta travels with it. `output_config.effort` stays: the adaptive-thinking
+  // Claude models there need it. Non-Claude opencode-go ids accept the field.
+  { provider: "opencode-go", match: /claude/i, dropOutputConfigFields: ["task_budget"] },
+  // OpenCode Go's GPT models reject temperature on /responses but accept top_p.
+  { provider: "opencode-go", match: /(?:^|\/)gpt-[^/]+$/i, drop: ["temperature"] },
 ];
 
-function matches(rule: StripRule, model: string): boolean {
-  return typeof rule.match === "function" ? rule.match(model) : rule.match.test(model);
+function matches(rule: StripRule, model: string, body: Record<string, unknown>): boolean {
+  return typeof rule.match === "function" ? rule.match(model, body) : rule.match.test(model);
 }
 
 /**
@@ -260,6 +273,23 @@ function applyThinkingTypeMap(rule: StripRule, body: Record<string, unknown>): v
 }
 
 /**
+ * When a rule requests it, drop keys nested under `body.output_config`. The object is
+ * replaced rather than mutated (the caller's original stays intact), and removed
+ * altogether only when nothing is left in it.
+ */
+function applyOutputConfigFieldDrops(rule: StripRule, body: Record<string, unknown>): void {
+  if (!rule.dropOutputConfigFields?.length) return;
+  const outputConfig = body.output_config;
+  if (!outputConfig || typeof outputConfig !== "object" || Array.isArray(outputConfig)) return;
+  const fields = rule.dropOutputConfigFields;
+  const record = outputConfig as Record<string, unknown>;
+  if (!fields.some((key) => record[key] !== undefined)) return;
+  const kept = Object.fromEntries(Object.entries(record).filter(([key]) => !fields.includes(key)));
+  if (Object.keys(kept).length > 0) body.output_config = kept;
+  else delete body.output_config;
+}
+
+/**
  * Remove unsupported params from `body` in place. Returns the same reference
  * (or `body` unchanged when it is not a plain object / model is empty).
  */
@@ -277,7 +307,7 @@ export function stripUnsupportedParams<T>(
   // Phase 1: Hardcoded rules (unchanged)
   for (const rule of STRIP_RULES) {
     if (rule.provider && rule.provider !== provider) continue;
-    if (!matches(rule, model)) continue;
+    if (!matches(rule, model, rec)) continue;
     for (const key of rule.drop ?? []) {
       if (rec[key] !== undefined) delete rec[key];
     }
@@ -286,6 +316,7 @@ export function stripUnsupportedParams<T>(
     }
     applyMaxOutputClamp(rule, provider, model, rec);
     applyThinkingTypeMap(rule, rec);
+    applyOutputConfigFieldDrops(rule, rec);
   }
 
   // Phase 2: Config-driven rules from DB
@@ -374,6 +405,9 @@ export function applyConfigFilters(
 
   const modelCfg = config.models?.[model ?? ""];
   applyModelLevelFilters(body, snapshot, modelCfg);
+  if (provider === "openrouter" && hasOpenRouterRoutingConstraint(snapshot.provider)) {
+    body.provider = snapshot.provider;
+  }
 }
 
 // Exported for unit tests only — do not import from production code.

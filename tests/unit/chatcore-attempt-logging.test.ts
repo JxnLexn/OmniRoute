@@ -15,7 +15,8 @@ const testDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "omni-attempt-logging-
 process.env.DATA_DIR = testDataDir;
 
 const coreDb = await import("../../src/lib/db/core.ts");
-const { getCallLogById, getCallLogs } = await import("../../src/lib/usage/callLogs.ts");
+const { getCallLogById, getCallLogs, waitForCallLogSaves } =
+  await import("../../src/lib/usage/callLogs.ts");
 const { persistAttemptLogs } = await import("../../open-sse/handlers/chatCore/attemptLogging.ts");
 const { getAuditLog } = await import("../../src/lib/compliance/index.ts");
 
@@ -90,6 +91,64 @@ before(async () => {
 after(() => {
   coreDb.resetDbInstance();
   fs.rmSync(testDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+test("chatCore resolves omitted and null Gemini settings to off and honors an explicit implicit", async (t) => {
+  const { handleChatCore } = await import("../../open-sse/handlers/chatCore.ts");
+  const { AntigravityExecutor } = await import("../../open-sse/executors/antigravity.ts");
+  const model = "gemini-4-hydrogen-high";
+  t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("unexpected network access");
+  });
+  const execute = t.mock.method(AntigravityExecutor.prototype, "execute", async ({ body }) => ({
+    response: new Response(
+      JSON.stringify({
+        response: {
+          candidates: [
+            { content: { role: "model", parts: [{ text: "OK" }] }, finishReason: "STOP" },
+          ],
+          usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 2, totalTokenCount: 14 },
+        },
+      }),
+      { headers: { "Content-Type": "application/json" } }
+    ),
+    url: "https://example.invalid/gemini-test",
+    headers: {},
+    transformedBody: body,
+  }));
+  for (const [name, cachedSettings, expectedMode] of [
+    ["omitted", {}, "off"],
+    ["null", { geminiPromptCacheMode: null }, "off"],
+    ["implicit", { geminiPromptCacheMode: "implicit" }, "implicit"],
+  ] as const) {
+    await t.test(name, async () => {
+      const correlationId = `gemini-cache-mode-${name}`;
+      const body = {
+        model,
+        messages: [{ role: "user", content: `Verify Gemini cache mode ${name}` }],
+        stream: false,
+      };
+      const result = await handleChatCore({
+        body,
+        modelInfo: { provider: "antigravity", model },
+        credentials: { accessToken: "fixture-access-token", projectId: "fixture-project" },
+        cachedSettings,
+        correlationId,
+        log: { debug() {}, info() {}, warn() {}, error() {} },
+        clientRawRequest: {
+          endpoint: "/v1/chat/completions",
+          body: structuredClone(body),
+          headers: new Headers({ accept: "application/json" }),
+        },
+      } as Parameters<typeof handleChatCore>[0]);
+      assert.equal(result.response.status, 200, name);
+      await result.response.text();
+      const row = await pollForCallLog(correlationId);
+      assert.ok(row, name);
+      assert.equal(getOmniRouteMeta(row.responseBody)?.geminiPromptCache?.mode, expectedMode, name);
+    });
+  }
+  assert.equal(execute.mock.callCount(), 3);
 });
 
 test("persists a call log row with the mapped fields (default cacheSource=upstream)", async () => {
@@ -314,4 +373,84 @@ test("combo attempts that share pendingRequestId both land, keyed independently 
   assert.notEqual(row2.id, row.id);
   assert.equal(row2.correlationId, traceId2);
   assert.equal(row2.comboStepId, "my-combo-model-3");
+});
+
+test("no-log attempt skips traversing request and response bodies while retaining usage counters", async () => {
+  const traceId = "no-log-heap-protection";
+  const body: Record<string, unknown> = {};
+  Object.defineProperty(body, "expensive", {
+    enumerable: true,
+    get() {
+      throw new Error("no-log body must not be cloned");
+    },
+  });
+  // Below the provider-warning walk's depth cap, which reads the live response on
+  // every attempt, and within the log clone's depth cap, so only a clone reaches it.
+  const expensive: Record<string, unknown> = {};
+  Object.defineProperty(expensive, "expensive", {
+    enumerable: true,
+    get() {
+      throw new Error("no-log response must not be cloned");
+    },
+  });
+  let nested = expensive;
+  for (let level = 0; level < 8; level += 1) nested = { nested };
+  const responseBody = { choices: [], nested };
+  persistAttemptLogs(
+    { status: 200, tokens: { input: 125_000, output: 2 }, responseBody },
+    baseCtx({ pendingRequestId: traceId, body, noLogEnabled: true })
+  );
+  assert.equal(await waitForCallLogSaves(CALL_LOG_SETTLE_TIMEOUT_MS), true);
+  const rows = await getCallLogs({ correlationId: traceId, limit: 5 });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.status, 200);
+  assert.equal(rows[0]?.detailState, "none");
+  assert.equal(rows[0]?.tokens.in, 125_000);
+});
+
+test("no-log responses preserve scalar reasoning observations without storing response bodies", async () => {
+  for (const [suffix, responseBody, expectedSource, expectedChars] of [
+    [
+      "content",
+      { choices: [{ message: { reasoning_content: "private thoughts" } }] },
+      "content",
+      16,
+    ],
+    [
+      "encrypted",
+      { output: [{ type: "reasoning", encrypted_content: "private opaque blob" }] },
+      "encrypted",
+      null,
+    ],
+    ["think", { choices: [{ message: { content: "<think>private</think>answer" } }] }, "think", 7],
+  ] as const) {
+    const id = `no-log-reasoning-${suffix}`;
+    persistAttemptLogs(
+      { status: 200, tokens: { input: 4, output: 2 }, responseBody },
+      baseCtx({ pendingRequestId: id, noLogEnabled: true })
+    );
+    assert.equal(await waitForCallLogSaves(CALL_LOG_SETTLE_TIMEOUT_MS), true);
+    const rows = await getCallLogs({ correlationId: id, limit: 5 });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.detailState, "none");
+    assert.equal(rows[0]?.hasResponseBody, false);
+    assert.equal(rows[0]?.reasoningSource, expectedSource);
+    assert.equal(rows[0]?.reasoningChars, expectedChars);
+  }
+});
+
+test("no-log reasoning capture survives a live response with more items than a spread can take", async () => {
+  // The no-log capture reads the live body, which has no 1000-item tail cap.
+  const output: unknown[] = new Array(200_000).fill({ type: "message" });
+  output.push({ type: "reasoning", encrypted_content: "private opaque blob" });
+  const traceId = "no-log-reasoning-wide-output";
+  persistAttemptLogs(
+    { status: 200, tokens: { input: 4, output: 2 }, responseBody: { output } },
+    baseCtx({ pendingRequestId: traceId, noLogEnabled: true })
+  );
+  assert.equal(await waitForCallLogSaves(CALL_LOG_SETTLE_TIMEOUT_MS), true);
+  const rows = await getCallLogs({ correlationId: traceId, limit: 5 });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.hasResponseBody, false);
+  assert.equal(rows[0]?.reasoningSource, "encrypted");
 });

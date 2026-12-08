@@ -10,12 +10,17 @@
  */
 import { OMNIROUTE_RESPONSE_HEADERS } from "@/shared/constants/headers";
 import { buildStreamingResponseHeaders as defaultBuildStreaming } from "./responseHeaders.ts";
+import {
+  shouldStripAnthropicAccountHeaders,
+  type AnthropicAccountHeaderPolicyKeyInfo,
+} from "./upstreamAccountHeaders.ts";
 
 export function assembleStreamingResponseHeaders(
   args: {
     providerHeaders: Headers;
     provider: string | null | undefined;
     model: string | null | undefined;
+    contextWindow?: number;
     pendingRequestId: string;
     compressionResponseMeta?: string | null | undefined;
     comboStrategy?: string | null | undefined;
@@ -27,6 +32,9 @@ export function assembleStreamingResponseHeaders(
     isCombo?: boolean;
     requestedConnectionId?: string | null;
     selectedConnectionId?: string | null;
+    // The requesting key's upstream anthropic-ratelimit-* / anthropic-organization-id
+    // header policy (see upstreamAccountHeaders.ts). Omitted = forward as before.
+    apiKeyInfo?: AnthropicAccountHeaderPolicyKeyInfo | null;
   },
   buildStreamingResponseHeaders: typeof defaultBuildStreaming = defaultBuildStreaming
 ): Record<string, string> {
@@ -34,6 +42,7 @@ export function assembleStreamingResponseHeaders(
     ...buildStreamingResponseHeaders(args.providerHeaders, {
       provider: args.provider,
       model: args.model,
+      contextWindow: args.contextWindow,
       cacheHit: false,
       latencyMs: 0,
       usage: null,
@@ -43,6 +52,10 @@ export function assembleStreamingResponseHeaders(
       isCombo: args.isCombo,
       requestedConnectionId: args.requestedConnectionId,
       selectedConnectionId: args.selectedConnectionId,
+      stripAnthropicAccountHeaders: shouldStripAnthropicAccountHeaders(
+        args.apiKeyInfo,
+        args.provider
+      ),
     }),
     "x-omniroute-request-id": args.pendingRequestId,
   };

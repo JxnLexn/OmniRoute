@@ -21,9 +21,19 @@ export function restoreXaiCustomToolItem(
   identities: ReadonlyMap<string, NamespaceIdentity> | null
 ): void {
   const item = record(value);
-  if (item.type !== "function_call" || typeof item.name !== "string" || !names.has(item.name))
-    return;
-  const identity = identities?.get(item.name);
+  if (item.type !== "function_call" || typeof item.name !== "string") return;
+  // The non-streaming translator can already have restored the namespace.
+  let wireName = item.name;
+  if (typeof item.namespace === "string") {
+    const qualified = [...(identities ?? [])].find(
+      ([wire, identity]) =>
+        names.has(wire) && identity.name === item.name && identity.namespace === item.namespace
+    );
+    if (!qualified) return;
+    wireName = qualified[0];
+  }
+  if (!names.has(wireName)) return;
+  const identity = identities?.get(wireName);
   item.type = "custom_tool_call";
   item.input = unwrapInput(item.arguments);
   delete item.arguments;

@@ -3,10 +3,13 @@
 import { getDbInstance } from "../core";
 import {
   MODEL_COMPAT_PROTOCOL_KEYS,
+  isThinkingReplayMode,
   type ModelCompatProtocolKey,
+  type ThinkingReplayMode,
 } from "@/shared/constants/modelCompat";
 import { isForbiddenUpstreamHeaderName } from "@/shared/constants/upstreamHeaders";
 import { isHiddenForModality } from "@/shared/utils/modelVisibility";
+import type { ModelRequestDefaults } from "@omniroute/open-sse/config/modelRequestDefaults";
 import { getKeyValue } from "./shared";
 import { finishModelCatalogWriteWithBackup } from "./modelCatalogWriteSignals";
 
@@ -16,7 +19,7 @@ const MODEL_COMPAT_NAMESPACE = "modelCompatOverrides";
 export { MODEL_COMPAT_PROTOCOL_KEYS, type ModelCompatProtocolKey };
 
 export type ModelCompatPerProtocol = {
-  normalizeToolCallId?: boolean;
+  normalizeToolCallId?: boolean | null;
   preserveOpenAIDeveloperRole?: boolean;
   preserveVideoUrl?: boolean;
   /** Merged into upstream HTTP requests for this model (after default auth headers). */
@@ -128,6 +131,10 @@ export type ModelCompatOverride = {
   apiFormat?: string;
   targetFormat?: string;
   supportsVision?: boolean;
+  /** Thinking-replay contract for this node's upstream — "redacted" | "text" | "none"
+   *  (see open-sse/translator/helpers/thinkingReplayMode.ts). */
+  thinkingReplay?: ThinkingReplayMode;
+  requestDefaults?: ModelRequestDefaults;
 };
 
 /** Nested provider → model map of explicit model-compat vision overrides. */
@@ -283,7 +290,21 @@ export type ModelCompatPatch = {
   apiFormat?: string | null;
   targetFormat?: string | null;
   supportsVision?: boolean | null;
+  thinkingReplay?: ThinkingReplayMode | null;
+  requestDefaults?: ModelRequestDefaults | null;
 };
+
+function applyRequestSettingsPatch(next: ModelCompatOverride, patch: ModelCompatPatch): void {
+  if (patch.thinkingReplay === null) delete next.thinkingReplay;
+  else if (isThinkingReplayMode(patch.thinkingReplay)) next.thinkingReplay = patch.thinkingReplay;
+
+  if (patch.requestDefaults === undefined) return;
+  if (patch.requestDefaults && Object.keys(patch.requestDefaults).length > 0) {
+    next.requestDefaults = patch.requestDefaults;
+  } else {
+    delete next.requestDefaults;
+  }
+}
 
 export function compatByProtocolHasEntries(map: CompatByProtocolMap | undefined): boolean {
   if (!map || typeof map !== "object") return false;
@@ -293,6 +314,17 @@ export function compatByProtocolHasEntries(map: CompatByProtocolMap | undefined)
   });
 }
 
+/**
+ * Merge compatibility flags for a model into the provider's compat overrides list.
+ * Preserves explicit boolean false values so overrides can explicitly disable defaults
+ * (e.g. normalizeToolCallId: false on Mistral), and preserves the compat row even when
+ * normalizeToolCallId: false is its only property. Passing null for an override unsets
+ * it, reverting to default.
+ *
+ * @param providerId - Target provider identifier.
+ * @param modelId - Target model identifier.
+ * @param patch - Partial compatibility flags patch to merge.
+ */
 export function mergeModelCompatOverride(
   providerId: string,
   modelId: string,
@@ -302,9 +334,13 @@ export function mergeModelCompatOverride(
   const idx = list.findIndex((e) => e.id === modelId);
   const prev = idx >= 0 ? { ...list[idx] } : { id: modelId };
   const next: ModelCompatOverride = { ...prev, id: modelId };
+  applyRequestSettingsPatch(next, patch);
   if ("normalizeToolCallId" in patch) {
-    if (patch.normalizeToolCallId) next.normalizeToolCallId = true;
-    else delete next.normalizeToolCallId;
+    if (patch.normalizeToolCallId === null) {
+      delete next.normalizeToolCallId;
+    } else {
+      next.normalizeToolCallId = Boolean(patch.normalizeToolCallId);
+    }
   }
   if ("preserveOpenAIDeveloperRole" in patch) {
     if (patch.preserveOpenAIDeveloperRole === null) {
@@ -335,6 +371,10 @@ export function mergeModelCompatOverride(
     }
   }
   const filtered = list.filter((e) => e.id !== modelId);
+  const hasNormalizeToolCallIdFlag = Object.prototype.hasOwnProperty.call(
+    next,
+    "normalizeToolCallId"
+  );
   const hasPreserveFlag = Object.prototype.hasOwnProperty.call(next, "preserveOpenAIDeveloperRole");
   const hasVideoUrlFlag = Object.prototype.hasOwnProperty.call(next, "preserveVideoUrl");
   const hasTopUpstream = next.upstreamHeaders && Object.keys(next.upstreamHeaders).length > 0;
@@ -382,13 +422,17 @@ export function mergeModelCompatOverride(
   const hasApiFormat = Object.prototype.hasOwnProperty.call(next, "apiFormat");
   const hasTargetFormat = Object.prototype.hasOwnProperty.call(next, "targetFormat");
   const hasVisionFlag = Object.prototype.hasOwnProperty.call(next, "supportsVision");
+  const hasRequestSettings = ["thinkingReplay", "requestDefaults"].some((key) =>
+    Object.hasOwn(next, key)
+  );
   if (
-    next.normalizeToolCallId ||
+    hasNormalizeToolCallIdFlag ||
     hasPreserveFlag ||
     hasVideoUrlFlag ||
     hasHiddenFlag ||
     hasApiFormat ||
     hasTargetFormat ||
+    hasRequestSettings ||
     hasVisionFlag ||
     compatByProtocolHasEntries(next.compatByProtocol) ||
     hasTopUpstream

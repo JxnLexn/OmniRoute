@@ -10,6 +10,7 @@ import {
   ensureAntigravityProjectAssigned,
   ANTIGRAVITY_REQUIRES_MANUAL_PROJECT,
 } from "@omniroute/open-sse/services/antigravityProjectBootstrap.ts";
+import { recordAntigravityVerificationUrl } from "@omniroute/open-sse/handlers/chatCore/antigravityVerificationState.ts";
 import { isGeoBlockedError } from "@omniroute/open-sse/services/errorClassifier.ts";
 
 // Real model-surface probe for antigravity/agy. The previous probe only hit the
@@ -23,7 +24,7 @@ import { isGeoBlockedError } from "@omniroute/open-sse/services/errorClassifier.
 // Mirrors AntigravityExecutor.buildUrl/buildHeaders so the probe exercises the
 // exact same surface as real requests.
 async function buildAntigravityProbe(
-  connection: { providerSpecificData?: unknown },
+  connection: { id?: string; provider?: string; providerSpecificData?: unknown },
   accessToken: string
 ) {
   const profile = getAntigravityClientProfile(connection as never);
@@ -47,7 +48,18 @@ async function buildAntigravityProbe(
         accessToken,
         fetch,
         profile,
-        AbortSignal.timeout(8000)
+        AbortSignal.timeout(8000),
+        async (upstreamErrorBody) => {
+          if (!connection.id) return;
+          await recordAntigravityVerificationUrl({
+            provider: connection.provider,
+            connectionId: connection.id,
+            upstreamErrorBody,
+            message: "",
+          }).catch(() => {
+            console.warn("[OAuthTest] Could not store the antigravity age verification link");
+          });
+        }
       );
       if (discoveredProjectId && discoveredProjectId !== ANTIGRAVITY_REQUIRES_MANUAL_PROJECT) {
         projectId = discoveredProjectId;
@@ -170,6 +182,14 @@ export function classifyOAuthProbeInconclusive(
 }
 
 export const OAUTH_TEST_CONFIG: Record<string, OAuthTestConfigEntry> = {
+  chatgpt: {
+    // Sign in with ChatGPT (#15201): testOAuthConnection() runs the live-catalog probe
+    // (chatgptTest.ts) first, which reports expired/revoked registrations precisely. This
+    // entry is the registered capability and the fallback contract: token present and not
+    // expired, refreshable through the refresh token.
+    checkExpiry: true,
+    refreshable: true,
+  },
   claude: {
     // Claude doesn't have userinfo, we verify token exists and not expired
     checkExpiry: true,
@@ -324,6 +344,15 @@ export const OAUTH_TEST_CONFIG: Record<string, OAuthTestConfigEntry> = {
     checkExpiry: true,
     refreshable: false,
   },
+  "copilot-m365-web": {
+    // "Sign in with Microsoft" stores this provider as an OAuth connection.
+    // Copilot answers over a SignalR WebSocket and has no side-effect-free HTTP
+    // probe, so validate the access token's expiry and renew an expired one
+    // through the tenant's token endpoint: a successful renewal proves the
+    // refresh token is still good. Every chat request proves connectivity.
+    checkExpiry: true,
+    refreshable: true,
+  },
   "grok-cli": {
     // #7610: was entirely absent from OAUTH_TEST_CONFIG, so "Test Connection"
     // always fell through to the generic "Provider test not supported" branch
@@ -366,5 +395,21 @@ export const OAUTH_TEST_CONFIG: Record<string, OAuthTestConfigEntry> = {
     authPrefix: "Bearer ",
     refreshable: true,
     acceptStatuses: [402],
+  },
+  // RenderHour: the account's balance is a free authenticated read (credits and dollars).
+  renderhour: {
+    url: "https://renderhour.com/v1/balance",
+    method: "GET",
+    authHeader: "Authorization",
+    authPrefix: "Bearer ",
+    refreshable: true,
+  },
+  // MegaBrain: the plan's usage limits are a free authenticated read that accepts both the
+  // device-code token and an mb-v1 API key (its public /models route needs no auth).
+  megabrain: {
+    url: "https://api.getmegabrain.com/api/profile/limits",
+    method: "GET",
+    authHeader: "Authorization",
+    authPrefix: "Bearer ",
   },
 };

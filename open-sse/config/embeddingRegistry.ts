@@ -64,6 +64,17 @@ export interface EmbeddingProvider {
    * ready-to-use endpoint.
    */
   nativeInvokeProtocol?: NativeInvokeEmbeddingProtocol;
+  /**
+   * Credential field holding the bearer token, read from the credentials and then
+   * from `providerSpecificData` before `apiKey`/`accessToken`. GitHub Copilot
+   * rejects the raw OAuth token on its embeddings endpoint and needs the
+   * exchange-derived `copilotToken` instead.
+   */
+  tokenField?: "copilotToken";
+  /** Upstream identity headers sent with every request (the Copilot IDE headers). */
+  identityHeaders?: "github-copilot";
+  /** Wrap a bare string `input` into a one-element array (Copilot answers 400 on a string). */
+  requiresArrayInput?: boolean;
 }
 
 export interface EmbeddingProviderNodeRow {
@@ -183,6 +194,14 @@ export const EMBEDDING_PROVIDERS: Record<string, EmbeddingProvider> = {
     models: [{ id: "Qwen/Qwen3-Embedding-8B", name: "Qwen3 Embedding 8B", dimensions: 4096 }],
   },
 
+  hcnsec: {
+    id: "hcnsec",
+    baseUrl: "https://api.hcnsec.cn/v1/embeddings",
+    authType: "apikey",
+    authHeader: "bearer",
+    models: [{ id: "Qwen3-Embedding-8B", name: "Qwen3 Embedding 8B" }],
+  },
+
   openai: {
     id: "openai",
     baseUrl: "https://api.openai.com/v1/embeddings",
@@ -192,6 +211,25 @@ export const EMBEDDING_PROVIDERS: Record<string, EmbeddingProvider> = {
       { id: "text-embedding-3-small", name: "Text Embedding 3 Small", dimensions: 1536 },
       { id: "text-embedding-3-large", name: "Text Embedding 3 Large", dimensions: 3072 },
       { id: "text-embedding-ada-002", name: "Text Embedding Ada 002", dimensions: 1536 },
+    ],
+  },
+
+  // GitHub Copilot serves embeddings on the same host as its chat API. The
+  // request needs the exchanged copilotToken (refreshed by
+  // src/lib/embeddings/copilotToken.ts) and the chat executor's identity headers.
+  // Copilot's catalog serves text-embedding-3-small and ada-002 only:
+  // text-embedding-3-large answers 400 model_not_supported.
+  github: {
+    id: "github",
+    baseUrl: "https://api.githubcopilot.com/embeddings",
+    authType: "oauth",
+    authHeader: "bearer",
+    tokenField: "copilotToken",
+    identityHeaders: "github-copilot",
+    requiresArrayInput: true,
+    models: [
+      { id: "text-embedding-3-small", name: "Text Embedding 3 Small (GitHub)", dimensions: 1536 },
+      { id: "text-embedding-ada-002", name: "Text Embedding Ada 002 (GitHub)", dimensions: 1536 },
     ],
   },
 
@@ -223,6 +261,26 @@ export const EMBEDDING_PROVIDERS: Record<string, EmbeddingProvider> = {
     authType: "apikey",
     authHeader: "bearer",
     models: [{ id: "mistral-embed", name: "Mistral Embed", dimensions: 1024 }],
+  },
+
+  "cloudflare-ai": {
+    id: "cloudflare-ai",
+    baseUrl: "https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/v1/embeddings",
+    authType: "apikey",
+    authHeader: "bearer",
+    models: [
+      { id: "@cf/baai/bge-base-en-v1.5", name: "BGE Base EN v1.5", dimensions: 768 },
+      { id: "@cf/baai/bge-large-en-v1.5", name: "BGE Large EN v1.5", dimensions: 1024 },
+      { id: "@cf/baai/bge-m3", name: "BGE-M3", dimensions: 1024 },
+    ],
+  },
+
+  deapi: {
+    id: "deapi",
+    baseUrl: "https://oai.deapi.ai/v1/embeddings",
+    authType: "apikey",
+    authHeader: "bearer",
+    models: [{ id: "Bge_M3_FP16", name: "BGE-M3 (deAPI)", dimensions: 1024 }],
   },
 
   together: {
@@ -490,7 +548,8 @@ export const EMBEDDING_PROVIDERS: Record<string, EmbeddingProvider> = {
     id: "ollama-local",
     baseUrl: "http://localhost:11434/v1/embeddings",
     authType: "none",
-    authHeader: "none",
+    // Key optional (reverse proxy in front of Ollama): sent as bearer only when configured.
+    authHeader: "bearer",
     models: [
       { id: "embeddinggemma", name: "EmbeddingGemma" },
       { id: "nomic-embed-text", name: "Nomic Embed Text" },
@@ -547,9 +606,27 @@ export const EMBEDDING_PROVIDERS: Record<string, EmbeddingProvider> = {
     authHeader: "bearer",
     models: [{ id: "qwen3-embedding", name: "Qwen3 Embedding", dimensions: 4096 }],
   },
+
+  digitalocean: {
+    id: "digitalocean",
+    baseUrl: "https://inference.do-ai.run/v1/embeddings",
+    authType: "apikey",
+    authHeader: "bearer",
+    models: [{ id: "qwen3-embedding-0.6b", name: "Qwen3 Embedding 0.6B" }],
+  },
+
+  // ParalonCloud — OpenAI-compatible /v1/embeddings behind the chat API key.
+  paraloncloud: {
+    id: "paraloncloud",
+    baseUrl: "https://paraloncloud.com/v1/embeddings",
+    authType: "apikey",
+    authHeader: "bearer",
+    models: [{ id: "multilingual-e5-small", name: "Multilingual E5 Small", dimensions: 384 }],
+  },
 };
 
 const EMBEDDING_PROVIDER_ALIASES: Record<string, string> = {
+  cf: "cloudflare-ai",
   jina: "jina-ai",
   voyage: "voyage-ai",
   // The dashboard stores LM Studio connections under the hyphenated provider
@@ -559,6 +636,8 @@ const EMBEDDING_PROVIDER_ALIASES: Record<string, string> = {
   "lm-studio": "lmstudio",
   llamacpp: "llama-cpp",
   "llama.cpp": "llama-cpp",
+  paralon: "paraloncloud",
+  gh: "github",
 };
 
 /** Family name used by clients; Jina's public SKU is omni-small. */
@@ -628,6 +707,14 @@ function parsePrefixedEmbeddingModel(
   const dynamicExact = dynamicProviders?.find((provider) => provider.id === rawProvider);
   if (dynamicExact) {
     return { provider: rawProvider, model: modelStr.slice(slashIdx + 1) };
+  }
+
+  // The provider-scoped models endpoint exposes Workers AI's native model IDs.
+  if (
+    rawProvider === "@cf" &&
+    EMBEDDING_PROVIDERS["cloudflare-ai"].models.some((model) => model.id === modelStr)
+  ) {
+    return { provider: "cloudflare-ai", model: modelStr };
   }
 
   const resolvedProvider = resolveEmbeddingProviderId(rawProvider);

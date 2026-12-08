@@ -164,6 +164,10 @@ const EMBEDDED_DEFAULTS = {
   ],
   // GitHub Copilot CLI — github oauth app id (public, device flow)
   github_copilot_id: [38, 27, 95, 71, 16, 90, 69, 67, 4, 29, 72, 22, 90, 91, 12, 0, 75, 19, 8, 87],
+  // Radar star verification — public GitHub OAuth app id for device login.
+  radar_star_github_id: [
+    32, 27, 92, 90, 30, 6, 37, 38, 20, 64, 73, 5, 24, 29, 28, 33, 92, 30, 87, 1,
+  ],
   // Grok Build CLI (xAI) — public oauth client id (import-token flow)
   grok_id: [
     13, 92, 15, 89, 66, 91, 76, 70, 72, 29, 71, 70, 3, 65, 93, 84, 72, 23, 28, 87, 92, 88, 15, 95,
@@ -172,6 +176,11 @@ const EMBEDDED_DEFAULTS = {
   // Openference OAuth — public PKCE client id. The plaintext equals the first
   // nine bytes of MASK, so its XOR-masked representation is nine zero bytes.
   openference_id: [0, 0, 0, 0, 0, 0, 0, 0, 0],
+  // RenderHour OAuth — public PKCE client id (no secret), built into renderhour.com
+  renderhour_id: [29, 5, 13, 54, 29, 2, 27, 29, 23, 66, 5, 1, 7],
+  // MiniMax Code — public oauth client id, the name of the profile directory
+  // the MiniMax Code CLI stores its credential in.
+  minimax_id: [2, 14, 1, 13, 23, 66, 5, 1, 7, 65, 25, 22],
   // Trae Cloud IDE — public oauth client id
   trae_id: [10, 3, 95, 6, 10, 22, 66, 3, 11, 90, 72, 31, 91, 2],
   // Microsoft 365 Copilot web (m365.cloud.microsoft) — public SPA client id

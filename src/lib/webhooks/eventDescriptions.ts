@@ -4,6 +4,9 @@ export type WebhookEvent =
   | "quota.exceeded"
   | "proxy.set_aside"
   | "proxy.pool.exhausted"
+  | "provider.reset_redeemed"
+  | "provider.exhausted"
+  | "token.refresh_failed"
   | "test.ping";
 
 export const WEBHOOK_EVENT_VALUES = [
@@ -12,6 +15,9 @@ export const WEBHOOK_EVENT_VALUES = [
   "quota.exceeded",
   "proxy.set_aside",
   "proxy.pool.exhausted",
+  "provider.reset_redeemed",
+  "provider.exhausted",
+  "token.refresh_failed",
   "test.ping",
 ] as const;
 
@@ -75,6 +81,37 @@ export const EVENT_DESCRIPTIONS: Record<WebhookEvent, EventDescription> = {
       setAsideCount: 3,
       fallback: "fail-closed-serve",
     },
+  },
+  "provider.reset_redeemed": {
+    label: "Banked Reset Redeemed",
+    emoji: "🔄",
+    description:
+      "Triggered when auto-apply banked resets successfully redeems a reset credit or the Claude weekly session reset for an account.",
+    exampleData: {
+      connectionId: "conn-a",
+      provider: "codex",
+      creditType: "codexCredits",
+      mode: "eager",
+      trigger: "walled-session",
+    },
+  },
+  "provider.exhausted": {
+    label: "Provider Exhausted",
+    emoji: "🛑",
+    description:
+      "Triggered when every account of a provider is cooling down, so the provider cannot serve requests. At most once per provider every 10 minutes.",
+    exampleData: {
+      provider: "openai",
+      connectionsCount: 3,
+      retryAfter: "2026-11-08T12:40:00.000Z",
+    },
+  },
+  "token.refresh_failed": {
+    label: "Token Refresh Failed",
+    emoji: "🔐",
+    description:
+      "An OAuth token refresh failed for a provider connection. Requires explicit subscription.",
+    exampleData: { provider: "claude", connectionId: "conn-a", errorClass: "refresh_failed" },
   },
   "test.ping": {
     label: "Test Ping",

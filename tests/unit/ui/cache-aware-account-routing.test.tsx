@@ -4,7 +4,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import ProviderAccountRoutingCard from "../../../src/app/(dashboard)/dashboard/settings/components/ProviderAccountRoutingCard";
 vi.mock("next-intl", () => ({ useTranslations: () => (key: string) => key }));
 vi.mock("@/shared/components", () => ({
-  Input: () => null,
+  Card: { Section: ({ children }: React.PropsWithChildren) => <section>{children}</section> },
+  NumberInput: () => null,
   Select: ({
     label,
     value,

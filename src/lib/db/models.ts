@@ -5,10 +5,16 @@
  */
 
 import { isRetiredGitHubCopilotModelId } from "@omniroute/open-sse/config/providers/registry/github/retiredModels.ts";
+import {
+  isCheaperInferenceBatchVariant,
+  isUnverifiedCheaperInferenceBatchVariant,
+} from "@omniroute/open-sse/config/providers/registry/cheaperinference/modelPolicy.ts";
 
 import { getDbInstance } from "./core";
+import { withCodexConnectionWrite, StaleCodexOperationError } from "./codexConnectionFences";
 import { isSyncedAtFresh } from "./models/syncedCatalogFreshness";
 import { getProviderConnectionsCount, touchConnectionSyncedModelsAt } from "./providers";
+import { getModelAliases } from "./models/aliases";
 import { type JsonRecord, getKeyValue } from "./models/shared";
 import {
   normalizeSyncedAvailableModels,
@@ -60,6 +66,14 @@ export {
 export { getMitmAlias, setMitmAliasAll } from "./models/mitmAlias";
 export type { SyncedAvailableModel } from "./models/synced";
 export {
+  admitConnectionModels,
+  admitSyncedModelsByConnection,
+  getActiveConnectionAdmissionRefs,
+  unionAdmittedModels,
+  type AdmittedSyncedModels,
+  type ConnectionAdmissionRef,
+} from "./models/freeOnlyAdmission";
+export {
   getCustomModelVisionOverride,
   listCustomModelVisionOverrides,
   buildCustomModelVisionOverrides,
@@ -90,6 +104,17 @@ function notifyQuotaCombosForProvider(providerId: string): void {
   })();
 }
 
+function parseCustomModels(providerId: string, value: string) {
+  const models = JSON.parse(value);
+  if ((providerId !== "cheaperinference" && providerId !== "cinf") || !Array.isArray(models)) {
+    return models;
+  }
+  return models.filter(
+    (model) =>
+      typeof model?.id !== "string" || !isUnverifiedCheaperInferenceBatchVariant(providerId, model)
+  );
+}
+
 export async function getCustomModels(providerId?: string) {
   const db = getDbInstance();
   if (providerId) {
@@ -97,18 +122,9 @@ export async function getCustomModels(providerId?: string) {
       .prepare("SELECT value FROM key_value WHERE namespace = 'customModels' AND key = ?")
       .get(providerId);
     const value = getKeyValue(row).value;
-    return value ? JSON.parse(value) : [];
+    return value ? parseCustomModels(providerId, value) : [];
   }
-  const rows = db
-    .prepare("SELECT key, value FROM key_value WHERE namespace = 'customModels'")
-    .all();
-  const result: Record<string, unknown> = {};
-  for (const row of rows) {
-    const { key, value } = getKeyValue(row);
-    if (!key || value === null) continue;
-    result[key] = JSON.parse(value);
-  }
-  return result;
+  return getAllCustomModels();
 }
 
 export async function getAllCustomModels() {
@@ -120,9 +136,37 @@ export async function getAllCustomModels() {
   for (const row of rows) {
     const { key, value } = getKeyValue(row);
     if (!key || value === null) continue;
-    result[key] = JSON.parse(value);
+    result[key] = parseCustomModels(key, value);
   }
   return result;
+}
+
+/** Aliases offered as model choices must obey the same discovery policy as the catalog. */
+export async function getSelectableModelAliases() {
+  const aliases = await getModelAliases();
+  const batchAliases = new Map<string, string>();
+  for (const [alias, value] of Object.entries(aliases)) {
+    if (typeof value !== "string") continue;
+    const target = value.trim();
+    const slash = target.indexOf("/");
+    if (slash < 0) continue;
+    const modelId = target.slice(slash + 1);
+    if (isCheaperInferenceBatchVariant(target.slice(0, slash), modelId)) {
+      batchAliases.set(alias, modelId);
+    }
+  }
+  if (batchAliases.size === 0) return aliases;
+
+  const byConnection = await getSyncedAvailableModelsByConnection("cheaperinference");
+  const supportedIds = new Set(
+    Object.values(byConnection)
+      .flat()
+      .map((model) => model.id)
+  );
+  for (const [alias, modelId] of batchAliases) {
+    if (!supportedIds.has(modelId)) delete aliases[alias];
+  }
+  return aliases;
 }
 
 export async function addCustomModel(
@@ -612,12 +656,14 @@ export async function replaceSyncedAvailableModelsForConnection(
 ): Promise<SyncedAvailableModel[]> {
   const key = `${providerId}:${connectionId}`;
   const normalizedModels = normalizeSyncedAvailableModels(models, providerId);
-  persistCanonicalSyncedAvailableModels(key, normalizedModels, normalizeSyncedAvailableModels);
+  const applied = withCodexConnectionWrite(connectionId, () => {
+    persistCanonicalSyncedAvailableModels(key, normalizedModels, normalizeSyncedAvailableModels);
+    // Catalog and sync timestamp belong to one operation/owner and commit together.
+    if (connectionId) touchConnectionSyncedModelsAt(connectionId);
+    return true;
+  });
+  if (!applied) throw new StaleCodexOperationError();
   notifyQuotaCombosForProvider(providerId);
-  // #12849: stamp the sync time on every successful sync — even a re-sync that
-  // returns an unchanged list proves the catalog is still current, so staleness
-  // gating in getActiveSyncedCatalog must not treat it as aging regardless.
-  if (connectionId) await touchConnectionSyncedModelsAt(connectionId);
   // Return the full unioned list for the provider
   return getSyncedAvailableModels(providerId);
 }
@@ -964,37 +1010,59 @@ function getCustomModelRow(providerId: string, modelId: string): JsonRecord | nu
   }
 }
 
+type NormalizeFlagSource = {
+  normalizeToolCallId?: unknown;
+  compatByProtocol?: CompatByProtocolMap;
+};
+
+/**
+ * Explicit normalizeToolCallId set on a custom-model row or compat override, if any:
+ * the per-protocol slice wins over the top-level flag; `undefined` means "not set".
+ */
+function readExplicitNormalizeToolCallId(
+  row: NormalizeFlagSource | null | undefined,
+  protocol: string | null
+): boolean | undefined {
+  if (!row) return undefined;
+  const pc = protocol ? row.compatByProtocol?.[protocol as keyof CompatByProtocolMap] : undefined;
+  if (pc && Object.prototype.hasOwnProperty.call(pc, "normalizeToolCallId")) {
+    return Boolean(pc.normalizeToolCallId);
+  }
+  if (Object.prototype.hasOwnProperty.call(row, "normalizeToolCallId")) {
+    return Boolean(row.normalizeToolCallId);
+  }
+  return undefined;
+}
+
 /**
  * Whether the given provider/model has "normalize tool call id" (9-char Mistral-style) enabled.
  * Custom model row wins; otherwise {@link getModelCompatOverrides}.
  * When `sourceFormat` is one of `openai` | `openai-responses` | `claude`, per-protocol
- * `compatByProtocol[sourceFormat].normalizeToolCallId` overrides the legacy top-level flag.
+ * `compatByProtocol[sourceFormat].normalizeToolCallId` overrides legacy top-level flag.
+ * If neither custom model nor compat override sets an explicit value, defaults to true for
+ * provider "mistral" (whose API enforces 9-character alphanumeric IDs) and false for all other providers.
+ *
+ * @param providerId - Target provider identifier (e.g. "mistral", "openai").
+ * @param modelId - Target model identifier.
+ * @param sourceFormat - Client source format key (e.g. "openai", "claude").
+ * @returns Whether tool call ID normalization to 9-char alphanumeric format is enabled.
  */
 export function getModelNormalizeToolCallId(
   providerId: string,
   modelId: string,
   sourceFormat?: string | null
 ): boolean {
-  const m = getCustomModelRow(providerId, modelId);
   const protocol = sourceFormat && isCompatProtocolKey(sourceFormat) ? sourceFormat : null;
+  const m = getCustomModelRow(providerId, modelId) as NormalizeFlagSource | null;
+  const fromCustom = readExplicitNormalizeToolCallId(m, protocol);
+  if (fromCustom !== undefined) return fromCustom;
 
-  if (m) {
-    if (protocol) {
-      const pc = (m.compatByProtocol as CompatByProtocolMap | undefined)?.[protocol];
-      if (pc && Object.prototype.hasOwnProperty.call(pc, "normalizeToolCallId")) {
-        return Boolean(pc.normalizeToolCallId);
-      }
-    }
-    return Boolean(m.normalizeToolCallId);
-  }
-  const co = readCompatList(providerId).find((e) => e.id === modelId);
-  if (protocol && co?.compatByProtocol?.[protocol]) {
-    const pc = co.compatByProtocol[protocol]!;
-    if (Object.prototype.hasOwnProperty.call(pc, "normalizeToolCallId")) {
-      return Boolean(pc.normalizeToolCallId);
-    }
-  }
-  return Boolean(co?.normalizeToolCallId);
+  const co = readCompatList(providerId).find((e) => e.id === modelId) as
+    NormalizeFlagSource | undefined;
+  const fromOverride = readExplicitNormalizeToolCallId(co, protocol);
+  if (fromOverride !== undefined) return fromOverride;
+
+  return providerId === "mistral";
 }
 
 /**

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Progress } from "@omniroute/ui-kit/progress";
 import { formatCountdown, getBarColor, getQuotaVisibilityKey } from "./utils";
 import { getAntigravityQuotaFamily } from "@omniroute/open-sse/services/antigravityQuotaFamily";
 import Button from "@/shared/components/Button";
@@ -127,28 +128,36 @@ function formatModelName(model: string): string {
     .join(" ");
 }
 
-function QuotaWindowRow({ label, window }: { label: string; window?: QuotaWindow }) {
+function QuotaWindowRow({
+  label,
+  window,
+  now,
+}: {
+  label: string;
+  window?: QuotaWindow;
+  now?: number;
+}) {
   if (!window) {
-    return <p className="text-[11px] text-text-muted">{label}: unavailable from upstream</p>;
+    return <p className="text-xs text-text-muted">{label}: unavailable from upstream</p>;
   }
 
   const remaining = Math.max(0, Math.min(100, Number(window.remainingPercentage) || 0));
-  const countdown = formatCountdown(window.resetAt || null);
+  const countdown = formatCountdown(window.resetAt || null, now);
   return (
     <div className="flex flex-col gap-1">
-      <div className="flex justify-between text-[11px] text-text-main">
+      <div className="flex justify-between text-2xs text-text-main">
         <span>{label}</span>
         <span className="font-medium">{Math.round(remaining)}% left</span>
       </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-bg-muted">
-        <div
-          className="h-full rounded-full transition-all"
-          style={{ width: `${remaining}%`, backgroundColor: getBarColor(remaining).bar }}
-        />
-      </div>
-      {countdown ? (
-        <span className="text-[10px] text-text-muted">Resets in {countdown}</span>
-      ) : null}
+      <Progress
+        semantics="meter"
+        value={remaining}
+        size="sm"
+        color={getBarColor(remaining).bar}
+        animate={false}
+        aria-label={label}
+      />
+      {countdown ? <span className="text-3xs text-text-muted">Resets in {countdown}</span> : null}
     </div>
   );
 }
@@ -185,11 +194,13 @@ export function antigravityQuotaBelongsToGroup(
 
 export default function AntigravityQuotaGroups({
   groups,
+  now,
   hiddenKeys = [],
   onHideGroup,
   hideLabel = "Hide this quota row",
 }: {
   groups: QuotaGroup[];
+  now?: number;
   hiddenKeys?: string[];
   onHideGroup?: (group: QuotaGroup) => void;
   hideLabel?: string;
@@ -209,11 +220,15 @@ export default function AntigravityQuotaGroups({
             className="rounded-md border border-border/60 bg-bg-subtle/40 p-2"
           >
             <div className="mb-2 flex items-center justify-between gap-2">
-              <h4 className="text-xs font-semibold text-text-main">{group.displayName}</h4>
+              <h4 className="ci-heading" data-size="xs">
+                {group.displayName}
+              </h4>
               {onHideGroup && (
-                <button
+                <Button
+                  variant="ghost"
+                  size="icon-2xs"
                   type="button"
-                  className="text-text-muted hover:text-text-main"
+                  tone="muted"
                   title={`${hideLabel}: ${group.displayName}`}
                   aria-label={`${hideLabel}: ${group.displayName}`}
                   onClick={(event) => {
@@ -222,14 +237,14 @@ export default function AntigravityQuotaGroups({
                   }}
                 >
                   <Icon name="visibility_off" size={16} />
-                </button>
+                </Button>
               )}
             </div>
             <div className="flex flex-col gap-2">
-              <QuotaWindowRow label="5 hour" window={group.windows?.session} />
-              <QuotaWindowRow label="Weekly" window={group.windows?.weekly} />
+              <QuotaWindowRow label="5 hour" window={group.windows?.session} now={now} />
+              <QuotaWindowRow label="Weekly" window={group.windows?.weekly} now={now} />
             </div>
-            <div className="mt-2 border-t border-border/40 pt-2 text-[11px] text-text-muted">
+            <div className="mt-2 border-t border-border/40 pt-2 text-2xs text-text-muted">
               <p>Models available: {models.length}</p>
               {visibleModels.map((model) => (
                 <p key={model} className="truncate text-text-main" title={model}>

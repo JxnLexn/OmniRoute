@@ -1,6 +1,9 @@
 "use client";
 
+import { visibleCodexModels } from "@/shared/constants/codexVariantVisibility";
+import { useCodexVariantVisibility } from "../hooks/useCodexVariantVisibility";
 import Icon from "@/shared/components/Icon";
+import Checkbox from "@/shared/components/Checkbox";
 
 /**
  * ProviderModelsSection — Issue #3501 Phase 1m
@@ -14,6 +17,8 @@ import Icon from "@/shared/components/Icon";
  */
 
 import { useState } from "react";
+import { useForcedReasoningVisibility } from "../hooks/useForcedReasoningVisibility";
+import { filterForcedReasoningModels } from "@omniroute/open-sse/services/nativeReasoningFamilies";
 import { ActionBar, AutoGrid, Button } from "@/shared/components";
 import { matchesModelCatalogQuery } from "@/shared/utils/modelCatalogSearch";
 import { isFreeModel, sortModelsFreeFirst } from "@/shared/utils/freeModels";
@@ -25,6 +30,7 @@ import {
 import ModelRow, { ModelVisibilityToolbar } from "./ModelRow";
 import PassthroughModelsSection from "./PassthroughModelsSection";
 import CompatibleModelsSection from "./CompatibleModelsSection";
+import { useProviderContextOverrides } from "../hooks/useProviderContextOverrides";
 import type { ModelCompatSavePatch } from "../hooks/useModelVisibilityHandlers";
 
 export interface ProviderModelsSectionProps {
@@ -141,7 +147,7 @@ export default function ProviderModelsSection({
   isManagedAvailableModelsProvider,
   compatibleSupportsModelImport,
   allowModelImport,
-  models,
+  models: unfilteredModels,
   modelMeta,
   modelAliases,
   comboUsage,
@@ -193,8 +199,33 @@ export default function ProviderModelsSection({
   getUpstreamHeadersRecordForModel,
   t,
 }: ProviderModelsSectionProps) {
+  const forcedReasoningVisibility = useForcedReasoningVisibility(providerId);
+  const visibility = useCodexVariantVisibility(providerId);
+  const models = visibility.hidden ? visibleCodexModels(unfilteredModels, true) : unfilteredModels;
+  const codexFilter = providerId === "codex" && (
+    <label className="flex items-center gap-2 text-sm">
+      <Checkbox
+        checked={visibility.hidden}
+        disabled={visibility.disabled}
+        onChange={(event) => void visibility.save(event.target.checked)}
+      />
+      {providerText(t, "hideFixedCodexReasoning", "Hide models with fixed reasoning levels")}
+      {visibility.error && (
+        <span role="alert">
+          {providerText(t, "codexVisibilityError", "Could not load or save model visibility.")}
+        </span>
+      )}
+    </label>
+  );
   const [freeFilter, setFreeFilter] = useState<"all" | "free" | "paid">("all");
   const [sortFreeFirst, setSortFreeFirst] = useState(false);
+  // Catalog rows only: the compatible/passthrough branches mount their own copy of
+  // the hook, so skip the duplicate fetch here. The key is the CANONICAL provider
+  // id — the one the capability resolver reads model_context_overrides by and the
+  // PUT guard validates — not the storage alias.
+  const isCatalogBranch = !isManagedAvailableModelsProvider && !providerInfo?.passthroughModels;
+  const { contextOverrides, savingContextModelId, saveContextWindowOverride } =
+    useProviderContextOverrides(providerId, t, { enabled: isCatalogBranch });
   const canConfigureAutoFetchModels = connections.some(
     (connection) => connection.isActive !== false && typeof connection.id === "string"
   );
@@ -205,7 +236,7 @@ export default function ProviderModelsSection({
       onClick={handleToggleAutoFetchModels}
       disabled={togglingAutoFetchModels}
       aria-pressed={isAutoFetchModelsEnabled}
-      className="text-[12px]"
+      className="text-xs"
       title={providerText(
         t,
         "autoFetchModelsTooltip",
@@ -229,7 +260,7 @@ export default function ProviderModelsSection({
       onClick={handleToggleAutoSync}
       disabled={togglingAutoSync}
       aria-pressed={isAutoSyncEnabled}
-      className="text-[12px]"
+      className="text-xs"
       title={t("autoSyncTooltip")}
     >
       <Icon
@@ -247,6 +278,29 @@ export default function ProviderModelsSection({
     </>
   );
 
+  const forcedReasoningControls = (
+    <>
+      {forcedReasoningVisibility.supported && (
+        <label className="flex items-center gap-2 text-sm text-text-muted">
+          <Checkbox
+            checked={forcedReasoningVisibility.hidden}
+            disabled={forcedReasoningVisibility.disabled}
+            onChange={(event) => void forcedReasoningVisibility.save(event.target.checked)}
+          />
+          {providerText(t, "hideForcedReasoningModels", "Hide models with fixed reasoning levels")}
+        </label>
+      )}
+      {forcedReasoningVisibility.error && (
+        <span role="alert" className="text-sm text-error">
+          {providerText(
+            t,
+            "forcedReasoningVisibilitySaveError",
+            "Could not load or save model visibility."
+          )}
+        </span>
+      )}
+    </>
+  );
   const clearAllButton = (modelMeta.customModels.length > 0 ||
     providerAliasEntries.length > 0 ||
     syncedAvailableModels.length > 0 ||
@@ -258,7 +312,7 @@ export default function ProviderModelsSection({
       onClick={handleClearAllModels}
       disabled={clearingModels}
       title={t("clearAllModels")}
-      className="text-[12px]"
+      className="text-xs"
     >
       <span>{t("clearAllModels")}</span>
     </Button>
@@ -288,6 +342,8 @@ export default function ProviderModelsSection({
         <ActionBar align="start" className="mb-4">
           {modelDiscoveryControls}
           {clearAllButton}
+          {codexFilter}
+          {forcedReasoningControls}
         </ActionBar>
         <CompatibleModelsSection
           providerStorageAlias={providerStorageAlias}
@@ -369,6 +425,8 @@ export default function ProviderModelsSection({
           )}
           {modelDiscoveryControls}
           {clearAllButton}
+          {codexFilter}
+          {forcedReasoningControls}
           {allowModelImport && !canImportModels && (
             <span className="text-xs text-text-muted">{t("addConnectionToImport")}</span>
           )}
@@ -417,7 +475,7 @@ export default function ProviderModelsSection({
   }
 
   const importButton =
-    allowModelImport || clearAllButton ? (
+    allowModelImport || clearAllButton || codexFilter || forcedReasoningVisibility.supported ? (
       <ActionBar align="start" className="mb-4">
         {allowModelImport && (
           <Button
@@ -432,6 +490,8 @@ export default function ProviderModelsSection({
         )}
         {allowModelImport && modelDiscoveryControls}
         {clearAllButton}
+        {codexFilter}
+        {forcedReasoningControls}
         {allowModelImport && !canImportModels && (
           <span className="text-xs text-text-muted">{t("addConnectionToImport")}</span>
         )}
@@ -460,9 +520,22 @@ export default function ProviderModelsSection({
     {}
   );
 
-  const modelsWithVisibility = models.map((model) => ({
+  const familyVariants = (id: string): string[] => {
+    const family = syncedAvailableModels.find(
+      (row) => row.id === id && row.catalogOrigin === "reasoning-family"
+    );
+    return family ? (Object.values(family.nativeReasoningVariants || {}) as string[]) : [];
+  };
+  const modelsWithVisibility = filterForcedReasoningModels(
+    providerId,
+    models,
+    forcedReasoningVisibility.hidden,
+    syncedAvailableModels
+  ).map((model) => ({
     ...model,
-    isHidden: effectiveModelHidden(model.id),
+    isHidden:
+      effectiveModelHidden(model.id) ||
+      (familyVariants(model.id).length > 0 && familyVariants(model.id).every(effectiveModelHidden)),
     isFree: isFreeModel(providerId, { id: model.id, isFree: (model as any).isFree }),
   }));
   const filteredModels = modelsWithVisibility.filter((model) => {
@@ -574,12 +647,21 @@ export default function ProviderModelsSection({
               saveModelCompatFlags={saveModelCompatFlags}
               compatDisabled={compatSavingModelId === model.id}
               onToggleHidden={(modelId, hidden) =>
-                handleToggleModelHidden(providerId, modelId, hidden)
+                familyVariants(modelId).length
+                  ? handleBulkToggleModelHidden(
+                      providerId,
+                      [modelId, ...familyVariants(modelId)],
+                      hidden
+                    )
+                  : handleToggleModelHidden(providerId, modelId, hidden)
               }
               togglingHidden={togglingModelId === model.id}
               onTestModel={onTestModel}
               testStatus={modelTestStatus[model.id] || null}
               testingModel={testingModelId === model.id}
+              contextWindowOverride={contextOverrides[model.id] ?? null}
+              onSaveContextWindowOverride={saveContextWindowOverride}
+              savingContextOverride={savingContextModelId === model.id}
             />
           );
         })}

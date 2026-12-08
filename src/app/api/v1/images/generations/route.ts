@@ -1,3 +1,4 @@
+import { getFalCompatibilityPreparer } from "@/lib/fal/compatibility";
 import { handleImageGeneration } from "@omniroute/open-sse/handlers/imageGeneration.ts";
 import { getRequestedModelEndpointMismatch } from "@/lib/providerModels/modelEndpointGuard";
 import { withInjectionGuard } from "@/middleware/promptInjectionGuard";
@@ -17,9 +18,12 @@ import {
   unavailableResponse,
 } from "@omniroute/open-sse/utils/error.ts";
 import { HTTP_STATUS } from "@omniroute/open-sse/config/constants.ts";
+import { QODER_IMAGE_PAT_REQUIRED } from "@omniroute/open-sse/services/qoderCapabilities.ts";
 import { isAllRateLimitedCredentials } from "@/app/api/v1/_shared/rateLimit";
 import * as log from "@/sse/utils/logger";
 import { toJsonErrorPayload } from "@/shared/utils/upstreamError";
+import { usesNativeRequiredApiKeyTransport } from "@/shared/utils/requiredApiKeyContext";
+import { authorizeRequiredApiKeyStream } from "@/shared/utils/requiredApiKeyTransport";
 import { enforceApiKeyPolicy } from "@/shared/utils/apiKeyPolicy";
 import {
   createComboTargetKeyGate,
@@ -37,6 +41,7 @@ import { getComboByName } from "@/lib/db/combos";
 import { getAllCustomModels } from "@/lib/db/models";
 import { resolveProxyForConnection } from "@/lib/db/settings";
 import { resolveImageRouteModel } from "@/lib/images/imageRouteModel";
+import { preferCodexNativeImageModel } from "@/lib/images/codexNativeImageModel";
 import {
   isMicrosoftDesignerWebProviderRetiredError,
   isMicrosoftDesignerWebRetiredProviderId,
@@ -48,13 +53,16 @@ import {
 } from "@/lib/providerModels/syncedEndpointRouting";
 import { runWithProxyContext } from "@omniroute/open-sse/utils/proxyFetch.ts";
 import { attachOmniRouteMetaHeaders } from "@/domain/omnirouteResponseMeta";
-import { calculateModalCost } from "@/lib/usage/costCalculator";
-import { recordModalCallCost } from "@/domain/costRules";
 import { generateRequestId } from "@/shared/utils/requestId";
 import { getSpecialtyModelsResponse } from "@/app/api/v1/_shared/specialtyCatalog";
 import { enforceClientApiRouteAuth } from "@/shared/utils/clientApiRouteAuth";
-import { runImageRequestWithAccounting } from "@/lib/usage/imageRequestAccounting";
+import {
+  imageRequestBill,
+  runImageRequestWithAccounting,
+} from "@/lib/usage/imageRequestAccounting";
 import { executeImageWithCredentialFallback } from "@/sse/services/imageCredentialRetry";
+import { updateProviderCredentials } from "@/sse/services/tokenRefresh";
+import { imageQuotaPreflightOptions } from "@/sse/services/imageQuotaSelectionPolicy";
 import { AUTHZ_HEADER_PEER_LOCALITY } from "@/server/authz/headers";
 import {
   assertCommonChatGptWebModelAvailable,
@@ -62,7 +70,10 @@ import {
   isCommonChatGptWebRetirementError,
 } from "@/shared/constants/chatgptWebRetirement";
 import { PLAYGROUND_IMAGE_STREAM_HEADER } from "@/shared/utils/playgroundImageStream";
-import { createPlaygroundImageStreamResponse } from "@/lib/playground/imageGenerationStream";
+import {
+  createAuthorizedImageStreamResponse,
+  createPlaygroundImageStreamResponse,
+} from "@/lib/playground/imageGenerationStream";
 import { getImageLongJobOptions } from "@/lib/images/imageGenerationLongJobs";
 import { isImageGenerationLongJobsEnabled } from "@/shared/utils/featureFlags";
 
@@ -185,10 +196,13 @@ async function postHandler(request, context) {
     const combo = await getComboByName(body.model as string);
     if (combo) {
       const { executeImageCombo } = await import("@omniroute/open-sse/services/imageCombo");
+      const transportRejection = await authorizeRequiredApiKeyStream(request.signal);
+      if (transportRejection) return transportRejection;
       return executeImageCombo(
         body.model as string,
         body,
         {
+          prepareFalInput: getFalCompatibilityPreparer(),
           request,
           policy,
           keyScope: {
@@ -220,6 +234,10 @@ async function postHandler(request, context) {
     }
     throw error;
   }
+
+  // Bare ids such as `gpt-image-2` stay on their default provider unless the
+  // operator turned on Codex native images. Prefixed ids are not rewritten.
+  body.model = await preferCodexNativeImageModel(body.model);
 
   // Parse model to get provider
   let { provider, model: requestedModel } = parseImageModel(body.model);
@@ -267,6 +285,12 @@ async function postHandler(request, context) {
   // Check provider config for auth bypass
   const providerConfig = getImageProvider(provider);
   const imageModelEntry = getImageModelEntry(body.model);
+  if (imageModelEntry?.editOnly) {
+    return errorResponse(
+      HTTP_STATUS.BAD_REQUEST,
+      `Model ${body.model} only supports image edits with a reference image`
+    );
+  }
   const inputModalities = imageModelEntry?.inputModalities || ["text"];
   const requiresPrompt = inputModalities.includes("text");
   // imageRequired is an explicit registry override for models that list "text" among
@@ -300,9 +324,12 @@ async function postHandler(request, context) {
       provider,
       null,
       allowedConnections,
-      requestedModel
+      requestedModel,
+      imageQuotaPreflightOptions(provider)
     );
     if (!credentials) {
+      if (provider === "qoder")
+        return errorResponse(HTTP_STATUS.FORBIDDEN, QODER_IMAGE_PAT_REQUIRED);
       return errorResponse(
         HTTP_STATUS.BAD_REQUEST,
         `No credentials for image provider: ${provider}`
@@ -324,7 +351,8 @@ async function postHandler(request, context) {
       provider,
       null,
       narrowConnectionScope(allowedConnections, syncedEndpointRoute?.connectionIds ?? null),
-      requestedModel
+      requestedModel,
+      { serviceKind: "image" }
     );
     if (!credentials) {
       return errorResponse(
@@ -354,7 +382,8 @@ async function postHandler(request, context) {
       provider,
       null,
       allowedConnections,
-      requestedModel
+      requestedModel,
+      { serviceKind: "image" }
     );
     const keylessRejection = await keylessProviderRejection(
       provider,
@@ -368,6 +397,8 @@ async function postHandler(request, context) {
     }
   }
 
+  const transportRejection = await authorizeRequiredApiKeyStream(request.signal);
+  if (transportRejection) return transportRejection;
   const execution = await executeImageWithCredentialFallback({
     provider,
     requestedModel,
@@ -395,6 +426,7 @@ async function postHandler(request, context) {
           },
           () =>
             handleImageGeneration({
+              prepareFalInput: getFalCompatibilityPreparer(),
               body,
               credentials: attemptCredentials,
               log,
@@ -402,6 +434,18 @@ async function postHandler(request, context) {
               signal: request.signal,
               // #16260 — IMAGE_GENERATION_LONG_JOBS (default off): null keeps the default path.
               longJobs: getImageLongJobOptions(),
+              // Providers that refresh OAuth credentials mid-request persist them like chat does.
+              onCredentialsRefreshed: attemptCredentials?.connectionId
+                ? async (next: Record<string, unknown>) => {
+                    await updateProviderCredentials(attemptCredentials.connectionId, {
+                      accessToken: next.accessToken,
+                      refreshToken: next.refreshToken,
+                      expiresIn: next.expiresIn,
+                      expiresAt: next.expiresAt,
+                      providerSpecificData: next.providerSpecificData,
+                    });
+                  }
+                : undefined,
               clientHeaders: publicBaseUrlHeaders(request.headers),
               // Trusted "loopback"|"lan"|"remote" verdict stamped by the authz
               // pipeline from the real TCP peer (never the spoofable Host
@@ -431,19 +475,18 @@ async function postHandler(request, context) {
 
   if (result.success) {
     await clearRecoveredProviderState(credentials);
-    // Bill the images actually delivered: a provider that returns fewer than the
-    // requested `n` must not be charged for the missing ones (#16398 follow-up).
-    const n = (result as { data?: { data?: unknown[] } }).data?.data?.length || 1;
-    const costUsd = await calculateModalCost("image", provider, body.model, { n });
-    recordModalCallCost(policy.apiKeyInfo?.id, { provider, model: body.model, costUsd });
+    const bill = imageRequestBill(result);
+    const costUsd = bill?.costUsd ?? null;
     const headers = new Headers({ "Content-Type": "application/json" });
     attachOmniRouteMetaHeaders(headers, {
       provider,
       model: body.model,
       costUsd,
       latencyMs: Date.now() - startTime,
-      requestId: generateRequestId(),
+      requestId: bill?.requestId || generateRequestId(),
     });
+    if (costUsd === null) headers.delete("X-OmniRoute-Response-Cost");
+    headers.set("X-OmniRoute-Cost-Status", costUsd === null ? "unknown" : "known");
     return new Response(JSON.stringify((result as { data: unknown }).data), {
       status: 200,
       headers,
@@ -472,7 +515,9 @@ export function POST(request: Request, context?: unknown) {
     request.headers.get(PLAYGROUND_IMAGE_STREAM_HEADER) === "1" &&
     isImageGenerationLongJobsEnabled()
   ) {
-    return createPlaygroundImageStreamResponse(request, context, guardedPost);
+    return usesNativeRequiredApiKeyTransport()
+      ? createAuthorizedImageStreamResponse(request, context, guardedPost)
+      : createPlaygroundImageStreamResponse(request, context, guardedPost);
   }
   return guardedPost(request, context);
 }

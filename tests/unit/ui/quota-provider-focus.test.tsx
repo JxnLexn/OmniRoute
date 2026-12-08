@@ -2,6 +2,10 @@ import React from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import QuotaPage from "../../../src/app/(dashboard)/dashboard/quota/page";
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
 vi.mock("@/shared/components", () => ({ CardSkeleton: () => <div>Loading</div> }));
 vi.mock("../../../src/app/(dashboard)/dashboard/usage/components/ProviderLimits", () => ({
   default: () => <div>Provider limits</div>,

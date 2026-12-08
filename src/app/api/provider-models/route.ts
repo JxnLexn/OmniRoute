@@ -38,10 +38,54 @@ import {
 import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
 import { getRegisteredEndpointAdapterStatuses } from "@/lib/providerModels/endpointAdapterAvailability";
 import { isHiddenForModality } from "@/shared/utils/modelVisibility";
+import { clearHealthCheckHiddenMarks } from "@/lib/db/modelHealthAutoHidden";
 export const dynamic = "force-dynamic";
 import { providerModelMutationSchema } from "@/shared/validation/schemas";
 import { isValidationFailure, validateBody } from "@/shared/validation/helpers";
 import { normalizeNodeModelId } from "@/lib/providerModels/modelIdNormalization";
+import { getCachedProviderNodes } from "@/lib/db/readCache";
+import { resolveChatCoreTargetFormat } from "@omniroute/open-sse/handlers/chatCore/targetFormat";
+import { describeModelRequestDefaults } from "@omniroute/open-sse/services/modelRequestDefaults";
+import { getOpenAICompatibleType } from "@omniroute/open-sse/services/provider";
+import { getModelSpec } from "@/shared/constants/modelSpecs";
+
+async function readModelRequestDefaultsProfile(provider: string, modelId: string) {
+  const storedId = await normalizeNodeModelId(provider, modelId);
+  const [models, nodes] = await Promise.all([getCustomModels(provider), getCachedProviderNodes()]);
+  const custom = Array.isArray(models) ? models.find((row) => row.id === storedId) : undefined;
+  const override = getModelCompatOverrides(provider).find((row) => row.id === storedId);
+  const providerNode = nodes.find((node) => node?.id === provider);
+  const apiFormat = custom?.apiFormat ?? override?.apiFormat;
+  const nodeApiType = isOpenAICompatibleProvider(provider)
+    ? getOpenAICompatibleType(provider, providerNode)
+    : null;
+  if (
+    (apiFormat && !["chat-completions", "responses"].includes(apiFormat)) ||
+    (nodeApiType && !["chat", "responses"].includes(nodeApiType))
+  ) {
+    return describeModelRequestDefaults(
+      provider,
+      storedId,
+      "",
+      undefined,
+      override?.requestDefaults
+    );
+  }
+  const { targetFormat } = resolveChatCoreTargetFormat({
+    provider,
+    resolvedModel: storedId,
+    apiFormat,
+    customModelTargetFormat: custom?.targetFormat ?? override?.targetFormat,
+    providerSpecificData: providerNode,
+  });
+  return describeModelRequestDefaults(
+    provider,
+    storedId,
+    targetFormat,
+    getModelSpec(storedId),
+    override?.requestDefaults
+  );
+}
 
 function normalizeRequestedModelIds(
   searchParams: URLSearchParams,
@@ -94,6 +138,11 @@ async function setHiddenByStoredIds(
     if (!updatedModel) {
       mergeModelCompatOverride(provider, modelId, { isHidden, modality });
     }
+    // #11777: a manual hide/unhide makes the user the owner of the visibility state,
+    // so the scheduled health check must never restore this model on its own. Clear
+    // the mark per completed write: if a later model in the batch throws, the ones
+    // already written keep their user ownership.
+    clearHealthCheckHiddenMarks(provider, [requestedId, modelId]);
   }
   return Array.from(new Set([...modelIds, ...normalizedIds]));
 }
@@ -127,6 +176,17 @@ export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
     const provider = searchParams.get("provider");
+    const requestDefaultsFor = searchParams.get("requestDefaultsFor");
+    if (requestDefaultsFor !== null) {
+      const query = validateBody(
+        providerModelMutationSchema.pick({ provider: true, modelId: true }),
+        { provider, modelId: requestDefaultsFor }
+      );
+      if (isValidationFailure(query)) return Response.json({ error: query.error }, { status: 400 });
+      return Response.json(
+        await readModelRequestDefaultsProfile(query.data.provider, query.data.modelId)
+      );
+    }
 
     const models = provider ? await getCustomModels(provider) : await getAllCustomModels();
     const modelCompatOverrides = provider ? getModelCompatOverrides(provider) : [];
@@ -200,8 +260,25 @@ export async function GET(request) {
 }
 
 /**
+ * Stores the manual context-window override sent at ADD time and echoes it on the
+ * added model. Without an override the response body is unchanged.
+ */
+function withAddTimeContextOverride<T extends object>(
+  provider: string,
+  modelId: string,
+  model: T,
+  contextWindowOverride: number | null | undefined
+) {
+  if (contextWindowOverride == null) return { model };
+  setModelContextOverride(provider, modelId, contextWindowOverride, "manual");
+  return {
+    model: { ...model, contextWindowOverride, contextWindowOverrideSource: "manual" as const },
+  };
+}
+
+/**
  * POST /api/provider-models
- * Body: { provider, modelId, modelName? }
+ * Body: { provider, modelId, modelName?, contextWindowOverride? }
  */
 export async function POST(request) {
   const authError = await requireManagementAuth(request);
@@ -242,6 +319,10 @@ export async function POST(request) {
       dimensions,
       supportedInputTypes,
       modelType,
+      // Manual context-window override set at ADD time — same Feature-5004 table
+      // the PUT path (#4125) writes, so the chatCore guard sees the real window
+      // from the first request instead of DEFAULT_LIMITS.default (128k).
+      contextWindowOverride,
     } = validation.data;
 
     // Store the bare upstream id: a pasted/imported id can arrive already
@@ -274,7 +355,10 @@ export async function POST(request) {
         ...(endpointCapabilitySource ? { endpointCapabilitySource } : {}),
       }
     );
-    return Response.json({ model });
+
+    return Response.json(
+      withAddTimeContextOverride(provider, storedModelId, model, contextWindowOverride)
+    );
   } catch (error) {
     console.error("Error adding provider model:", error);
     return Response.json(
@@ -287,6 +371,7 @@ export async function POST(request) {
 /**
  * PUT /api/provider-models
  * Body: { provider, modelId, modelName?, apiFormat?, supportedEndpoints? }
+ * A body with only `contextWindowOverride` next to provider/modelId never creates a custom-model row.
  */
 export async function PUT(request) {
   const authError = await requireManagementAuth(request);
@@ -322,6 +407,8 @@ export async function PUT(request) {
       contextWindowOverride,
       maxOutputTokenOverride,
       supportsVision,
+      thinkingReplay,
+      requestDefaults,
       generationConfig,
       isFree,
     } = validation.data;
@@ -370,8 +457,28 @@ export async function PUT(request) {
       }
     }
 
+    // A body with only context or model request settings edits overlay records
+    // alone (`model_context_overrides`,
+    // the modelCompatOverrides entry). It must not upsert a customModels row:
+    // that would turn a native/synced catalog model into a "custom" one
+    // (/v1/models overlay, apiFormat flip, availability under a live catalog).
+    const contextOnly =
+      ["contextWindowOverride", "thinkingReplay", "requestDefaults"].some((key) => key in raw) &&
+      Object.keys(raw).every((k) =>
+        [
+          "provider",
+          "modelId",
+          "contextWindowOverride",
+          "thinkingReplay",
+          "requestDefaults",
+        ].includes(k)
+      );
+    const requestSettings = { thinkingReplay, requestDefaults };
+    const hasRequestSettings = Object.values(requestSettings).some((value) => value !== undefined);
+
     const model = await updateCustomModel(provider, storedModelId, updates, {
-      createIfMissing: maxOutputTokenOverride === undefined || Object.keys(updates).length > 0,
+      createIfMissing:
+        !contextOnly && (maxOutputTokenOverride === undefined || Object.keys(updates).length > 0),
     });
     clearLegacyVisionOverride(provider, modelId, updates);
 
@@ -396,6 +503,8 @@ export async function PUT(request) {
             "apiFormat",
             "targetFormat",
             "supportsVision",
+            "thinkingReplay",
+            "requestDefaults",
           ].includes(k)
         ) &&
         ("normalizeToolCallId" in raw ||
@@ -406,7 +515,8 @@ export async function PUT(request) {
           "maxOutputTokenOverride" in raw ||
           "apiFormat" in raw ||
           "targetFormat" in raw ||
-          "supportsVision" in raw);
+          "supportsVision" in raw ||
+          hasRequestSettings);
       if (compatOnly) {
         const knownProvider =
           !!provider &&
@@ -422,7 +532,7 @@ export async function PUT(request) {
             { status: 400 }
           );
         }
-        const patch: ModelCompatPatch = {};
+        const patch: ModelCompatPatch = hasRequestSettings ? requestSettings : {};
         if ("normalizeToolCallId" in raw && typeof normalizeToolCallId === "boolean") {
           patch.normalizeToolCallId = normalizeToolCallId;
         }
@@ -469,6 +579,11 @@ export async function PUT(request) {
         { error: { message: "Model not found", type: "not_found" } },
         { status: 404 }
       );
+    }
+
+    // Model request settings live in the compat overlay for custom rows too.
+    if (hasRequestSettings) {
+      mergeModelCompatOverride(provider, storedModelId, requestSettings);
     }
 
     return Response.json({

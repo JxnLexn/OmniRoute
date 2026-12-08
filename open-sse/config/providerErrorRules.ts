@@ -17,6 +17,7 @@
  */
 
 import type { ConfiguredErrorReason } from "./errorConfig.ts";
+import { extractJsonErrorFields } from "../utils/tencentEnvelope.ts";
 
 export type ProviderErrorRule = {
   id: string;
@@ -46,6 +47,19 @@ export type ProviderErrorRuleMatch = {
   scope: "model" | "provider" | "connection";
   /** Optional explicit cooldown; falls back to the existing per-reason defaults. */
   cooldownMs?: number;
+  /**
+   * Set by the operator catch-all default when it carries no explicit `reason`, so the
+   * reason was only inferred from the HTTP status. `classifyError()` then lets the
+   * error-text classification win, as it does without a default.
+   */
+  reasonFromStatus?: true;
+  /**
+   * Set when the match came from the operator catch-all default. `checkFallbackError()`
+   * then uses the LONGER of `cooldownMs` and the provider's own retry hint
+   * (Retry-After / x-ratelimit-reset / body hint), so the default never cuts a real
+   * upstream reset short. Explicit rules keep their exact `cooldownMs`.
+   */
+  fromOperatorDefault?: true;
 };
 
 /**
@@ -57,17 +71,80 @@ export type ProviderErrorRuleMatch = {
  * a RegExp — so an operator-supplied pattern can never introduce a ReDoS on the
  * error-classification hot path. Bounded to <= 50 rules total by the settings
  * schema. An operator rule is consulted BEFORE the built-in `providerRuleRegistry`
- * and wins on the first status+substring match for a provider.
+ * and wins on the first match for a provider — AND over its populated fields
+ * (`status` omitted = any status; `match` omitted = any body).
  */
 export type OperatorProviderErrorRule = {
-  status: number;
-  match: string;
+  /** Omitted = any status. At least one of `status` / `match` is required (schema-enforced). */
+  status?: number;
+  /** Omitted/empty = any body. When both are set, BOTH must match (AND). */
+  match?: string;
   scope: "model" | "provider" | "connection";
   reason?: ConfiguredErrorReason;
   cooldownMs?: number;
 };
 
+/**
+ * Operator-declared per-provider catch-all, applied only when neither an
+ * operator rule nor a built-in catalog rule matched. Opt-in: absent = the
+ * pre-existing behavior. Limited to `CATCH_ALL_STATUSES` so request-shape 4xx
+ * errors (400/404/409/413/422) and bare 401 auth failures keep their own paths.
+ */
+export type OperatorProviderErrorDefault = {
+  cooldownMs: number;
+  scope?: "model" | "provider" | "connection";
+  reason?: ConfiguredErrorReason;
+};
+
 let operatorProviderErrorRules: Record<string, OperatorProviderErrorRule[]> = {};
+let operatorProviderErrorDefaults: Record<string, OperatorProviderErrorDefault> = {};
+
+/** Inject the operator catch-all defaults (same lifecycle as `setOperatorProviderErrorRules`). */
+export function setOperatorProviderErrorDefaults(
+  defaults: Record<string, OperatorProviderErrorDefault> | undefined | null
+): void {
+  operatorProviderErrorDefaults = {};
+  if (!defaults) return;
+  for (const [provider, value] of Object.entries(defaults)) {
+    if (value && typeof value.cooldownMs === "number" && value.cooldownMs > 0) {
+      operatorProviderErrorDefaults[provider.toLowerCase()] = value;
+    }
+  }
+}
+
+/** True when an operator rule's populated fields all match (AND over status + substring). */
+function operatorRuleMatches(rule: OperatorProviderErrorRule, status: number, lowered: string) {
+  if (rule.status === undefined && !rule.match) return false;
+  if (rule.status !== undefined && rule.status !== status) return false;
+  return !rule.match || lowered.includes(rule.match.toLowerCase());
+}
+
+const CATCH_ALL_STATUSES = new Set([402, 403, 408, 429]);
+
+/** Status-derived reason for a catch-all hit — mirrors classifyError's status fallback. */
+function catchAllReason(status: number): ConfiguredErrorReason {
+  if (status === 402) return "quota_exhausted";
+  if (status === 403) return "auth_error";
+  if (status === 429) return "rate_limit_exceeded";
+  if (status === 503 || status === 529) return "model_capacity";
+  return "server_error";
+}
+
+function matchOperatorDefault(
+  key: string,
+  status: number,
+  defaults: Record<string, OperatorProviderErrorDefault>
+): ProviderErrorRuleMatch | null {
+  const fallback = defaults[key];
+  if (!fallback || !(CATCH_ALL_STATUSES.has(status) || status >= 500)) return null;
+  return {
+    reason: fallback.reason ?? catchAllReason(status),
+    scope: fallback.scope ?? "connection",
+    cooldownMs: fallback.cooldownMs,
+    fromOperatorDefault: true,
+    ...(fallback.reason ? {} : { reasonFromStatus: true as const }),
+  };
+}
 
 /**
  * Inject operator-declared rules. Called from the runtime-settings applier
@@ -331,6 +408,64 @@ function buildAgentrouterRules(): ProviderErrorRule[] {
 // Code 11128 is overloaded: "first message is not system prompt" is request-scoped and
 // keeps the generic zero-cooldown 400, so the rule matches the text, never the code.
 const CODEBUDDY_INTL_RULE_FAMILY = ["codebuddy-intl", "cbai"];
+const CODEBUDDY_CN_RULE_FAMILY = ["codebuddy-cn", "cbcn"];
+const CODEBUDDY_RULE_FAMILY = new Set([...CODEBUDDY_CN_RULE_FAMILY, ...CODEBUDDY_INTL_RULE_FAMILY]);
+
+const CODEBUDDY_RESTRICTIONS = [
+  {
+    codes: ["11158", "model_not_in_plan"],
+    text: /model_not_in_plan|当前账号类型暂不支持该模型|your account type does not support this model|is not allowed for user type/i,
+    result: { reason: "model_capacity", scope: "model", cooldownMs: 120_000 },
+  },
+  {
+    codes: ["11140"],
+    text: /account has been restricted due to unusual activity|账号存在异常行为/i,
+    result: { reason: "rate_limit_exceeded", scope: "connection", cooldownMs: 1_800_000 },
+  },
+  {
+    codes: ["14018"],
+    text: /credits exhausted|额度已用尽/i,
+    result: { reason: "quota_exhausted", scope: "connection", cooldownMs: 120_000 },
+  },
+] satisfies Array<{
+  codes: string[];
+  text: RegExp;
+  result: ProviderErrorRuleMatch;
+}>;
+
+export function normalizeCodeBuddyErrorCode(
+  provider: string | null | undefined,
+  code: unknown
+): unknown {
+  if (typeof code !== "number" || !provider || !CODEBUDDY_RULE_FAMILY.has(provider.toLowerCase())) {
+    return code;
+  }
+  const normalized = String(code);
+  return CODEBUDDY_RESTRICTIONS.some((rule) => rule.codes.includes(normalized)) ? normalized : code;
+}
+
+function parseCodeBuddyError(body: unknown): unknown {
+  if (typeof body !== "string" || !body.trimStart().startsWith("{")) return body;
+  try {
+    return JSON.parse(body) as unknown;
+  } catch {
+    return body;
+  }
+}
+
+const codeBuddyRestrictionRule: ProviderErrorRule = {
+  id: "codebuddy-restriction",
+  match: ({ status, body }) => {
+    if (status !== 400) return null;
+    const { errorCode, message } = extractJsonErrorFields(parseCodeBuddyError(body));
+    const text = typeof message === "string" ? message : typeof body === "string" ? body : "";
+    const code = String(errorCode ?? /^\s*(\d+):/.exec(text)?.[1] ?? "").toLowerCase();
+    return (
+      CODEBUDDY_RESTRICTIONS.find((rule) => rule.codes.includes(code) || rule.text.test(text))
+        ?.result ?? null
+    );
+  },
+};
 
 function buildCodebuddyIntlRules(): ProviderErrorRule[] {
   return [
@@ -362,9 +497,13 @@ export const providerRuleRegistry = new Map<string, ProviderErrorRule[]>([
   ["cloudflare-ai", buildCloudflareAiRules()],
   ["openrouter", buildOpenrouterRules()],
   ["agentrouter", buildAgentrouterRules()],
+  ...CODEBUDDY_CN_RULE_FAMILY.map((id): [string, ProviderErrorRule[]] => [
+    id,
+    [codeBuddyRestrictionRule],
+  ]),
   ...CODEBUDDY_INTL_RULE_FAMILY.map((id): [string, ProviderErrorRule[]] => [
     id,
-    buildCodebuddyIntlRules(),
+    [codeBuddyRestrictionRule, ...buildCodebuddyIntlRules()],
   ]),
 ]);
 
@@ -603,8 +742,9 @@ function usesFullTextRuleBody(key: string): boolean {
  */
 export function hasOperatorRuleForProvider(provider: string | null | undefined): boolean {
   if (!provider) return false;
-  const rules = operatorProviderErrorRules[provider.toLowerCase()];
-  return !!rules && rules.length > 0;
+  const key = provider.toLowerCase();
+  const rules = operatorProviderErrorRules[key];
+  return (!!rules && rules.length > 0) || !!operatorProviderErrorDefaults[key];
 }
 
 /**
@@ -638,7 +778,8 @@ export function getProviderErrorRuleMatch(
   status: number,
   headers: Headers | Record<string, string> | null | undefined,
   body?: unknown,
-  operatorRules?: Record<string, OperatorProviderErrorRule[]>
+  operatorRules?: Record<string, OperatorProviderErrorRule[]>,
+  operatorDefaults?: Record<string, OperatorProviderErrorDefault>
 ): ProviderErrorRuleMatch | null {
   if (!provider) return null;
   const key = provider.toLowerCase();
@@ -652,7 +793,7 @@ export function getProviderErrorRuleMatch(
     const text = typeof body === "string" ? body : JSON.stringify(body ?? "");
     const lowered = text.toLowerCase();
     for (const r of opRules) {
-      if (r.status === status && lowered.includes(r.match.toLowerCase())) {
+      if (operatorRuleMatches(r, status, lowered)) {
         return {
           reason: r.reason ?? "quota_exhausted",
           scope: r.scope,
@@ -662,8 +803,9 @@ export function getProviderErrorRuleMatch(
     }
   }
 
+  const defaults = operatorDefaults ?? operatorProviderErrorDefaults;
   const rules = providerRuleRegistry.get(key);
-  if (!rules) return null;
+  if (!rules) return matchOperatorDefault(key, status, defaults);
   // Normalize headers: accept either a `Headers` object (from `fetch()`) or
   // a plain record. Provider rules access headers via plain object indexing.
   const safeHeaders: Record<string, string> = !headers
@@ -680,7 +822,7 @@ export function getProviderErrorRuleMatch(
     const match = rule.match({ status, headers: safeHeaders, body });
     if (match) return match;
   }
-  return null;
+  return matchOperatorDefault(key, status, defaults);
 }
 
 /**
@@ -763,5 +905,25 @@ export function getCodebuddyRequestIllegalMatch(
   if (status !== 400 || !provider || !CODEBUDDY_INTL_RULE_FAMILY.includes(provider.toLowerCase())) {
     return null;
   }
-  return getProviderErrorRuleMatch(provider, status, headers, errorText);
+  const match = getProviderErrorRuleMatch(provider, status, headers, errorText);
+  return match?.reason === "rate_limit_exceeded" && match.cooldownMs === undefined ? match : null;
+}
+
+/** CodeBuddy uses HTTP 400 for both entitlement failures and account throttling. */
+export function getCodeBuddyBadRequestMatch(
+  provider: string | null | undefined,
+  status: number,
+  headers: Headers | Record<string, string> | null | undefined,
+  errorText: unknown,
+  errorCode?: string | null
+): ProviderErrorRuleMatch | null {
+  if (status !== 400 || !provider || !CODEBUDDY_RULE_FAMILY.has(provider.toLowerCase())) {
+    return null;
+  }
+  return (
+    getProviderErrorRuleMatch(provider, status, headers, errorText) ??
+    (errorCode
+      ? codeBuddyRestrictionRule.match({ status, headers: {}, body: { code: errorCode } })
+      : null)
+  );
 }

@@ -223,11 +223,56 @@ test("shared set size includes live REGISTRY and retired Designer + Felo + Qwen 
   // Runcrate (#18061) registers id "runcrate" with the same alias — one more
   // (434 -> 435). Measured on the merged tree: RESERVED_PROVIDER_PREFIXES.size = 435.
   // Gisoo (#18112) adds id and alias "gisoo" (+1 distinct prefix: 435 -> 436).
-  assert.equal(RESERVED_PREFIX_COUNT, 436);
+  // MiniMax Code (#17286) registers id "minimax-code" and alias "mmcode" — two
+  // more (436 -> 438).
+  // EmpirioLabs AI (#17209) registers id "empiriolabs" with the same alias (+1: 438 -> 439).
+  // ParalonCloud registers id "paraloncloud" plus alias "paralon" (+2: 439 -> 441).
+  // MegaBrain (#18129) registers id "megabrain" and alias "mb" (+2: 441 -> 443).
+  // Sign in with ChatGPT (#15201) registers id "chatgpt" with the same alias (+1: 443 -> 444).
+  // opencode-server (#16995) registers id "opencode-server" plus the distinct alias "ocs" —
+  // two more (444 -> 446).
+  // Replicate, Cerebrium, Hetzner and Grokified (#19206) add four distinct prefixes (+4: 446 -> 450).
+  // Atlas Cloud reserves its id "atlascloud" and alias "ac" (450 -> 452).
+  // TTOken registers id and alias "ttoken" (+1: 452 -> 453).
+  // JembatanAI registers its id and the alias "jai" (+2 distinct prefixes: 453 -> 455).
+  // CloudGPU adds its id "cloudgpu" and alias "cgpu" (455 -> 457).
+  // The five W04 providers have aliases matching their IDs (+5: 457 -> 462).
+  // SubQ Decisions adds one shared provider id and alias (462 -> 463).
+  // DotHoosh reserves its id and the distinct alias "dh" (+2: 463 -> 465).
+  // The six W06 providers also use their IDs as aliases (+6: 465 -> 471).
+  // LLMTR reserves its id and its short alias (+2: 471 -> 473).
+  // Measured on the merged tree: RESERVED_PROVIDER_PREFIXES.size = 473.
+  assert.equal(RESERVED_PREFIX_COUNT, 473);
+  for (const id of ["gizmo", "kiosapi", "plugsky", "septor"]) {
+    assert.equal(RESERVED_PROVIDER_PREFIXES.has(id), true, id);
+  }
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("atlascloud"), true);
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("ac"), true);
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("ttoken"), true);
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("dothoosh"), true);
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("dh"), true);
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("jembatanai"), true);
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("jai"), true);
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("cloudgpu"), true);
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("cgpu"), true);
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("subq"), true);
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("llmtr"), true);
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("lt"), true);
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("opencode-server"), true);
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("ocs"), true);
+  for (const id of ["replicate", "cerebrium", "hetzner", "grokified"]) {
+    assert.equal(RESERVED_PROVIDER_PREFIXES.has(id), true);
+  }
   assert.equal(RESERVED_PROVIDER_PREFIXES.has("ainetcafe"), true);
   assert.equal(RESERVED_PROVIDER_PREFIXES.has("tokenharbor"), true);
   assert.equal(RESERVED_PROVIDER_PREFIXES.has("runcrate"), true);
   assert.equal(RESERVED_PROVIDER_PREFIXES.has("gisoo"), true);
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("minimax-code"), true);
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("mmcode"), true);
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("empiriolabs"), true);
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("megabrain"), true);
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("mb"), true);
+  assert.equal(RESERVED_PROVIDER_PREFIXES.has("chatgpt"), true);
 });
 
 test("notrack-web registry id and alias stay reserved", () => {

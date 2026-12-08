@@ -1,3 +1,4 @@
+import { readDotHooshFormats } from "@omniroute/open-sse/config/providers/registry/dothoosh/index.ts";
 import { z } from "zod";
 import { declaredInputModalities } from "./inputModalities";
 import {
@@ -10,7 +11,9 @@ import { CANONICAL_EFFORT_VALUES } from "@/shared/reasoning/effortStandardizatio
 import { isObsoleteKiroModelAlias } from "@omniroute/open-sse/services/kiroModels.ts";
 import { filterSelectableModels } from "@omniroute/open-sse/services/modelLifecycle.ts";
 import { getEmbeddingProvider } from "@omniroute/open-sse/config/embeddingRegistry.ts";
+import { isCompatibleFreeImportProvider } from "@/shared/utils/freeModels";
 import { hasPayloadFreeEvidence, hasPayloadPaidEvidence } from "@/shared/utils/payloadFreeEvidence";
+import { isOpenAICompatibleProvider } from "@/shared/constants/providers";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -84,6 +87,18 @@ export function detectVisionInput(record: JsonRecord): boolean {
   if (labelsIncludeVision(record.labels)) return true;
 
   return false;
+}
+
+const architectureInputModalitiesSchema = z.array(z.string().trim().min(1));
+
+function getDiscoveredModelVision(record: JsonRecord, providerId?: string): boolean | undefined {
+  if (isOpenAICompatibleProvider(providerId)) {
+    const architecture = asRecord(record.architecture);
+    const modalities = architectureInputModalitiesSchema.safeParse(architecture.input_modalities);
+    if (modalities.success) return modalitiesIncludeImage(modalities.data);
+    if (typeof record.supportsVision === "boolean") return record.supportsVision;
+  }
+  return detectVisionInput(record) ? true : undefined;
 }
 
 // #7694: nested `reasoning.supported_efforts` shape some OpenAI-compatible upstreams
@@ -689,9 +704,11 @@ export function normalizeDiscoveredModels(
       topProvider.context_length
     );
     const isVertexProvider = providerId === "vertex" || providerId === "vertex-partner";
+    const isDotHoosh = providerId === "dothoosh";
+    const preserveContextWindow = isVertexProvider || isDotHoosh;
     const inputTokenLimit = firstPositiveNumber(
       record.inputTokenLimit,
-      ...(isVertexProvider ? [] : [contextWindow])
+      ...(preserveContextWindow ? [] : [contextWindow])
     );
     // Mistral publishes NO per-model output cap in its model cards — the context
     // window is the combined prompt+output budget, so `max_context_length` above
@@ -713,10 +730,20 @@ export function normalizeDiscoveredModels(
     // some providers expose a top-level `input_modalities`. Without this, synced
     // models reached the catalog with no vision flag and vision-capable models
     // (which work at request time) showed up as non-vision after import.
-    const supportsVision = detectVisionInput(record);
+    // DotHoosh states vision explicitly per model; keep its false, which the generic
+    // detector (true or undefined outside the OpenAI-compatible family) would drop.
+    const supportsVision =
+      isDotHoosh && record.supportsVision === false
+        ? false
+        : getDiscoveredModelVision(record, providerId);
+    const supportedFormats = isDotHoosh ? readDotHooshFormats(record.supportedFormats) : [];
     // Persist only evidence present in this discovery payload. Static catalog
     // membership is intentionally not evidence about this connection's economics.
-    const explicitlyPaid = providerId === "siliconflow" && hasPayloadPaidEvidence(record);
+    const explicitlyPaid =
+      hasPayloadPaidEvidence(record) ||
+      (isCompatibleFreeImportProvider(providerId) &&
+        typeof record.tier === "string" &&
+        record.tier.trim().toLowerCase() === "paid");
     const isFree = !explicitlyPaid && hasPayloadFreeEvidence({ ...record, id });
 
     deduped.set(id, {
@@ -740,11 +767,12 @@ export function normalizeDiscoveredModels(
         ? { upstreamProtocol: toNonEmptyString(record.upstreamProtocol)! }
         : {}),
       ...(supportedEndpoints && supportedEndpoints.length > 0 ? { supportedEndpoints } : {}),
+      ...(supportedFormats.length > 0 ? { supportedFormats } : {}),
       ...(endpointCapabilitySource ? { endpointCapabilitySource } : {}),
       ...(supportedThinkingEfforts !== undefined ? { supportedThinkingEfforts } : {}),
       ...(defaultThinkingEffort !== undefined ? { defaultThinkingEffort } : {}),
       ...(typeof inputTokenLimit === "number" ? { inputTokenLimit } : {}),
-      ...(isVertexProvider && typeof contextWindow === "number" ? { contextWindow } : {}),
+      ...(preserveContextWindow && typeof contextWindow === "number" ? { contextWindow } : {}),
       ...(typeof outputTokenLimit === "number" ? { outputTokenLimit } : {}),
       // The narrowed `object` is not assignable to VertexModelMetadataProvenance; the
       // read path (src/lib/db/models/synced.ts) casts the same field the same way, so
@@ -761,14 +789,14 @@ export function normalizeDiscoveredModels(
       ...(record.alwaysThinking === true ? { alwaysThinking: true } : {}),
       ...(typeof record.supportsTools === "boolean"
         ? { supportsTools: record.supportsTools }
-        : providerId === "mistral" && caps.function_calling === true
-          ? { supportsTools: true }
+        : providerId === "mistral" && typeof caps.function_calling === "boolean"
+          ? { supportsTools: caps.function_calling }
           : {}),
       ...(typeof record.supportsVideo === "boolean" ? { supportsVideo: record.supportsVideo } : {}),
       // Keep a paid verdict through the cache round trip: dropping false would
       // let a :free suffix or a prior optimistic flag grant access again.
       ...(explicitlyPaid ? { isFree: false } : isFree ? { isFree: true } : {}),
-      ...(supportsVision ? { supportsVision: true } : {}),
+      ...(supportsVision !== undefined ? { supportsVision } : {}),
       ...(typeof modality.dimensions === "number" && modality.dimensions > 0
         ? { dimensions: modality.dimensions }
         : {}),
@@ -792,19 +820,36 @@ export async function getCachedDiscoveredModels(
     : models;
 }
 
+export function prepareDiscoveredModels(providerId: string, models: unknown) {
+  // #11088 (option 1): the synced store is endpoint-agnostic. Images/embeddings
+  // models must persist so per-connection endpoint routing (#11088) and the
+  // /v1/models catalog can see them. Chat selectability is applied at read time
+  // (auto-pool expansion, chat projections), not at write time.
+  return filterSelectableModels(providerId, normalizeDiscoveredModels(models, providerId));
+}
+
 export async function persistDiscoveredModels(
   providerId: string,
   connectionId: string,
   models: unknown
 ): Promise<SyncedAvailableModel[]> {
-  // #11088 (option 1): the synced store is endpoint-agnostic — images/embeddings
-  // models must persist so per-connection endpoint routing (#11088) and the
-  // /v1/models catalog can see them. Chat selectability is applied at read time
-  // (auto-pool expansion, chat projections), not at write time.
-  const normalized = filterSelectableModels(
-    providerId,
-    normalizeDiscoveredModels(models, providerId)
-  );
+  const normalized = prepareDiscoveredModels(providerId, models);
+  await replaceSyncedAvailableModelsForConnection(providerId, connectionId, normalized);
+  return normalized;
+}
+
+/**
+ * #19143: an empty discovery says nothing about the catalog, so it must not write.
+ * The replacement writer deletes the stored row and stamps syncedModelsAt, and that
+ * stamp can make a stale sibling catalog authoritative again.
+ */
+export async function persistNonEmptyDiscoveredModels(
+  providerId: string,
+  connectionId: string,
+  models: unknown
+): Promise<SyncedAvailableModel[]> {
+  const normalized = prepareDiscoveredModels(providerId, models);
+  if (normalized.length === 0) return normalized;
   await replaceSyncedAvailableModelsForConnection(providerId, connectionId, normalized);
   return normalized;
 }
