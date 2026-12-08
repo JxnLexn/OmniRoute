@@ -5,6 +5,10 @@
  * Static registrations are positive evidence. Unknown dynamic/gateway providers
  * remain "unknown", not falsely labeled supported or rejected.
  */
+import {
+  CODEX_LIVE_ENDPOINT,
+  isCodexLiveModel,
+} from "@omniroute/open-sse/config/codexLiveRegistry.ts";
 import { hasRealtimeAdapter, isRealtimeModel } from "@omniroute/open-sse/config/realtimeRegistry";
 import { getRegistryEntry } from "@omniroute/open-sse/config/providerRegistry";
 import { getEmbeddingProvider } from "@omniroute/open-sse/config/embeddingRegistry";
@@ -40,13 +44,15 @@ export function getRegisteredEndpointAdapterStatuses(
   modelId?: string
 ): EndpointAdapterStatuses {
   const hasChatRegistry = Boolean(getRegistryEntry(provider));
-  const realtimeOnly = Boolean(modelId && isRealtimeModel(provider, modelId));
+  const codexLive = Boolean(modelId && isCodexLiveModel(provider, modelId));
+  const realtimeOnly = codexLive || Boolean(modelId && isRealtimeModel(provider, modelId));
   const status = (present: boolean, knownAbsent = false): EndpointAdapterStatus =>
     present ? "available" : knownAbsent ? "unavailable" : "unknown";
   const audioMissing = hasChatRegistry;
   return {
     chat: status(hasChatRegistry && !realtimeOnly, realtimeOnly),
     responses: status(hasChatRegistry && !realtimeOnly, realtimeOnly),
+    [CODEX_LIVE_ENDPOINT]: status(codexLive, true),
     realtime: status(
       modelId ? isRealtimeModel(provider, modelId) : hasRealtimeAdapter(provider),
       true

@@ -11,6 +11,7 @@ import {
   getSpeechProvider,
   getTranscriptionProvider,
 } from "@omniroute/open-sse/config/audioRegistry.ts";
+import { resolvesToCodexLiveModel } from "../modelEndpointPolicy.ts";
 import { createComboScheduleMatcher } from "./targetSchedule.ts";
 import { errorResponse } from "../../utils/error.ts";
 import type { ComboCollectionLike, ComboLike } from "./types.ts";
@@ -107,13 +108,14 @@ export function targetSupportsEndpoint(
   hint?: string | null
 ): boolean {
   const provider = targetProvider(modelStr, hint);
+  const modelId = modelStr.includes("/") ? modelStr.slice(modelStr.indexOf("/") + 1) : modelStr;
+  if (resolvesToCodexLiveModel(provider, modelId)) return false;
   const webSupport = webEndpointSupport(provider, endpoint);
   if (webSupport !== null) return webSupport;
   if (endpoint === "images" || endpoint === "image-edits") {
     const entry = getImageModelEntry(modelStr);
     return entry !== null && (endpoint === "image-edits" || entry.editOnly !== true);
   }
-  const modelId = modelStr.includes("/") ? modelStr.slice(modelStr.indexOf("/") + 1) : modelStr;
   if (isRealtimeModel(provider, modelId)) return false;
   const mediaCatalog = MEDIA_ENDPOINT_CATALOGS[endpoint];
   if (mediaCatalog) return catalogHasModel(mediaCatalog(provider), modelId, modelStr) ?? true;
