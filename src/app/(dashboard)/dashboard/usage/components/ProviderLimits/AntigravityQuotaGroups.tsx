@@ -228,7 +228,7 @@ export default function AntigravityQuotaGroups({
                   variant="ghost"
                   size="icon-2xs"
                   type="button"
-                  className="text-text-muted hover:text-text-main"
+                  tone="muted"
                   title={`${hideLabel}: ${group.displayName}`}
                   aria-label={`${hideLabel}: ${group.displayName}`}
                   onClick={(event) => {
