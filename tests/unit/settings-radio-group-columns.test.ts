@@ -62,7 +62,7 @@ test("card radio groups in settings never use the horizontal flex row", () => {
 // expression that names them, with the column count of the old grid at its widest.
 const EXPECTED_COLUMNS: Record<string, number> = {
   'AppearanceTab.tsx t("themeSelectionAria")': 3,
-  'AppearanceTab.tsx t("paletteSelectionAria")': 2,
+  // LeonAPI fixes the classic palette; only the theme and combo-mode choices are exposed.
   'AppearanceTab.tsx getSettingsLabel("comboConfigMode"': 2,
   'AutoDisableCard.tsx "auto-disable-banned-scope"': 2,
   'IPFilterSection.tsx t("ipAccessMode")': 4,

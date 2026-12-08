@@ -34,6 +34,7 @@ const LRU_START_STRATEGIES = [
   "random",
   "strict-random",
   "expiry-first",
+  "cache-aware",
 ];
 const ROUTED_START_STRATEGIES = ["fill-first", "priority", "cost-optimized"];
 

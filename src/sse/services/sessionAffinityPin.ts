@@ -306,6 +306,8 @@ const LRU_SESSION_START_STRATEGIES = new Set<unknown>([
   "random",
   "strict-random",
   "expiry-first",
+  // Spread fresh conversations while retaining each existing cache-affinity pin.
+  "cache-aware",
 ]);
 
 export function startsNewSessionsOnLru(strategy: unknown): boolean {
