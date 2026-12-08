@@ -19,6 +19,7 @@ import {
   shouldSuppressStaticModelForExclusiveListing,
 } from "./catalogSyncedCoverage";
 import { buildSyncedCapabilities, mergeSyncedCapabilities } from "./syncedCapabilities";
+import { isRealtimeModel } from "@omniroute/open-sse/config/realtimeRegistry";
 import { getAllEmbeddingModels } from "@omniroute/open-sse/config/embeddingRegistry";
 import {
   getAllImageModels,
@@ -1588,8 +1589,18 @@ async function buildUnifiedModelsResponseCore(
             continue;
 
           const aliasId = `${alias}/${bareModelId}`;
-          const endpoints = nodeModelEndpoints(sm.supportedEndpoints, nodeApiTypes[providerId]);
-          const apiFormat = typeof sm.apiFormat === "string" ? sm.apiFormat : "chat-completions";
+          // Legacy discovered rows may still carry the historical chat default.
+          const realtime =
+            sm.endpointCapabilitySource !== "operator" &&
+            isRealtimeModel(canonicalProviderId, sm.id);
+          const endpoints = realtime
+            ? ["realtime"]
+            : nodeModelEndpoints(sm.supportedEndpoints, nodeApiTypes[providerId]);
+          const apiFormat = realtime
+            ? "realtime"
+            : typeof sm.apiFormat === "string"
+              ? sm.apiFormat
+              : "chat-completions";
           const classification = classifyModelSupportedEndpoints(endpoints);
           const modelType = classification.type;
           // Same owned_by the alias/canonical entries below will carry — computed once
@@ -2208,6 +2219,10 @@ async function buildUnifiedModelsResponseCore(
           if (existingIndex !== -1) {
             const existing = models[existingIndex] as Record<string, unknown> & { id: string };
             const { endpoints, apiFormat } = customOverlayEndpointFields(model, existing);
+            if (existing.type === "realtime" && endpoints && !endpoints.includes("realtime")) {
+              delete existing.type;
+              delete existing.api_format;
+            }
             const visionFields =
               typeof model.supportsVision === "boolean"
                 ? model.supportsVision
@@ -2238,9 +2253,17 @@ async function buildUnifiedModelsResponseCore(
             continue;
           }
 
-          const endpoints = nodeModelEndpoints(model.supportedEndpoints, nodeApiTypes[providerId]);
-          const apiFormat =
-            typeof model.apiFormat === "string" ? model.apiFormat : "chat-completions";
+          const realtime =
+            model.endpointCapabilitySource !== "operator" &&
+            isRealtimeModel(canonicalProviderId, bareModelId);
+          const endpoints = realtime
+            ? ["realtime"]
+            : nodeModelEndpoints(model.supportedEndpoints, nodeApiTypes[providerId]);
+          const apiFormat = realtime
+            ? "realtime"
+            : typeof model.apiFormat === "string"
+              ? model.apiFormat
+              : "chat-completions";
           const classification = classifyModelSupportedEndpoints(endpoints);
           const modelType = classification.type;
           if (
@@ -2300,6 +2323,9 @@ async function buildUnifiedModelsResponseCore(
               parent: includeAlias ? aliasId : null,
               custom: true,
               ...(modelType ? { type: modelType } : {}),
+              ...(modelType === "realtime"
+                ? { api_format: apiFormat, supported_endpoints: endpoints }
+                : {}),
               ...(typeof model.inputTokenLimit === "number"
                 ? { context_length: model.inputTokenLimit }
                 : {}),

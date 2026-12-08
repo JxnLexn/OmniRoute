@@ -8,6 +8,7 @@
  */
 
 import { isDecisionsOnlyProvider } from "../config/decisionsProviders.ts";
+import { isRealtimeModel } from "../config/realtimeRegistry.ts";
 
 export type ModelEndpointKind =
   "chat" | "image" | "video" | "embedding" | "rerank" | "non-chat" | "unknown";
@@ -15,7 +16,7 @@ export type ModelEndpointKind =
 export type ModelEndpointDecision = {
   kind: ModelEndpointKind;
   chatSelectable: boolean;
-  reason: "explicit-endpoints" | "provider-policy" | "unclassified";
+  reason: "explicit-endpoints" | "provider-policy" | "realtime-registry" | "unclassified";
 };
 
 type EndpointAwareModel = {
@@ -114,13 +115,14 @@ export function getModelEndpointDecision(
   modelId: string,
   supportedEndpoints?: readonly string[]
 ): ModelEndpointDecision {
+  const providerId = provider?.trim().toLowerCase();
   const explicit = classifyExplicitEndpoints(supportedEndpoints);
   // Decisions-only providers (TypeSafe Jev, #14498) are never chat models, even
   // when a stored row carries the synthetic `["chat"]` default.
   if (isDecisionsOnlyProvider(provider)) {
     return { kind: "non-chat", chatSelectable: false, reason: "provider-policy" };
   }
-  if (provider?.trim().toLowerCase() === "openrouter") {
+  if (providerId === "openrouter") {
     // Unconditional, unlike the OpenAI branch below: there is no "batch"
     // endpoint name an upstream could declare alongside a chat one, and the
     // rows already stored for these carry the synthetic `["chat"]` default --
@@ -128,7 +130,10 @@ export function getModelEndpointDecision(
     const openRouterDecision = classifyOpenRouterModel(modelId);
     if (openRouterDecision) return openRouterDecision;
   }
-  if (provider?.trim().toLowerCase() === "openai") {
+  if (providerId && isRealtimeModel(providerId, modelId)) {
+    return { kind: "non-chat", chatSelectable: false, reason: "realtime-registry" };
+  }
+  if (providerId === "openai") {
     const openAiDecision = classifyOpenAiModel(modelId);
     if (openAiDecision) {
       // Old imported rows were persisted with `["chat"]` as a synthetic default
