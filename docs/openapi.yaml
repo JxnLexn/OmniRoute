@@ -1764,11 +1764,12 @@ paths:
           headers:
             Location:
               description: >-
-                Present in agent mode. The same-host call path with an opaque
-                handle. Append `/control` to open the control WebSocket.
+                Present in agent mode. The same-host call path includes the
+                deployment base path and an opaque handle. Append `/control`
+                to open the control WebSocket.
               schema:
                 type: string
-                pattern: "^/v1/realtime/calls/[A-Za-z0-9_-]{43}$"
+                pattern: "^(/[^/?#]+)*/v1/realtime/calls/[A-Za-z0-9_-]{43}$"
           content:
             application/sdp:
               schema:
