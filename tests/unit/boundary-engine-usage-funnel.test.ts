@@ -7,20 +7,20 @@ import { readFileSync } from "node:fs";
 // store and re-exports its saveCallLog. The image provider adapters and the upscale helper take
 // saveCallLog from it instead of each importing @/lib/usageDb, so they add no edge of their own.
 
-const VIA_IMAGE_RESULT: Array<[file: string, specifier: string]> = [
+const VIA_IMAGE_RESULT: Array<[file: string, specifier: string, successHelper?: boolean]> = [
   ["open-sse/handlers/imageGeneration/providers/aihorde.ts", "../../imageResult.ts"],
   ["open-sse/handlers/imageGeneration/providers/cloudflareAi.ts", "../../imageResult.ts"],
-  ["open-sse/handlers/imageGeneration/providers/comfyUI.ts", "../../imageResult.ts"],
+  ["open-sse/handlers/imageGeneration/providers/comfyUI.ts", "../../imageResult.ts", true],
   ["open-sse/handlers/imageGeneration/providers/haiper.ts", "../../imageResult.ts"],
   ["open-sse/handlers/imageGeneration/providers/huggingface.ts", "../../imageResult.ts"],
-  ["open-sse/handlers/imageGeneration/providers/hyperbolic.ts", "../../imageResult.ts"],
+  ["open-sse/handlers/imageGeneration/providers/hyperbolic.ts", "../../imageResult.ts", true],
   ["open-sse/handlers/imageGeneration/providers/ideogram.ts", "../../imageResult.ts"],
-  ["open-sse/handlers/imageGeneration/providers/imagen3.ts", "../../imageResult.ts"],
+  ["open-sse/handlers/imageGeneration/providers/imagen3.ts", "../../imageResult.ts", true],
   ["open-sse/handlers/imageGeneration/providers/leonardo.ts", "../../imageResult.ts"],
   ["open-sse/handlers/imageGeneration/providers/magnific.ts", "../../imageResult.ts"],
   ["open-sse/handlers/imageGeneration/providers/minimax.ts", "../../imageResult.ts"],
   ["open-sse/handlers/imageGeneration/providers/nvidiaNim.ts", "../../imageResult.ts"],
-  ["open-sse/handlers/imageGeneration/providers/sdWebUI.ts", "../../imageResult.ts"],
+  ["open-sse/handlers/imageGeneration/providers/sdWebUI.ts", "../../imageResult.ts", true],
   ["open-sse/handlers/imageGeneration/providers/zenmux.ts", "../../imageResult.ts"],
   ["open-sse/handlers/imageUpscale/shared.ts", "../imageResult.ts"],
 ];
@@ -43,15 +43,11 @@ test("imageResult.saveCallLog is the same function object as the usage store's",
   assert.equal(funnel.saveCallLog, callLogs.saveCallLog);
 });
 
-for (const [file, specifier] of VIA_IMAGE_RESULT) {
+for (const [file, specifier, successHelper] of VIA_IMAGE_RESULT) {
   test(`${file} takes saveCallLog from imageResult, not @/lib/usageDb`, () => {
     const s = readFileSync(file, "utf8");
     assert.doesNotMatch(s, /from ["'](?:@\/|(?:\.\.\/)+src\/)lib\/usageDb/);
-    assert.match(
-      s,
-      new RegExp(
-        `import \\{ saveCallLog \\} from "${specifier.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}";`
-      )
-    );
+    const imports = successHelper ? "saveCallLog, saveImageSuccessResult" : "saveCallLog";
+    assert.ok(s.includes(`import { ${imports} } from "${specifier}";`));
   });
 }

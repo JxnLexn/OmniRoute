@@ -3,7 +3,7 @@
 // Ref: see open-sse/handlers/imageGeneration.ts top-of-file comment for split rationale
 
 import { randomUUID } from "crypto";
-import { saveCallLog } from "../../imageResult.ts";
+import { saveCallLog, saveImageSuccessResult } from "../../imageResult.ts";
 import { sanitizeErrorMessage } from "../../../utils/error.ts";
 import {
   submitComfyWorkflow,
@@ -81,20 +81,13 @@ export async function handleComfyUIImageGeneration({ model, provider, providerCo
       images.push({ b64_json: base64, revised_prompt: body.prompt });
     }
 
-    saveCallLog({
-      method: "POST",
-      path: "/v1/images/generations",
-      status: 200,
-      model: `${provider}/${model}`,
+    return saveImageSuccessResult({
       provider,
-      duration: Date.now() - startTime,
+      model,
+      startTime,
       responseBody: { images_count: images.length },
-    }).catch(() => {});
-
-    return {
-      success: true,
-      data: { created: Math.floor(Date.now() / 1000), data: images },
-    };
+      images,
+    });
   } catch (err) {
     if (log) log.error("IMAGE", `${provider} comfyui error: ${err.message}`);
     saveCallLog({

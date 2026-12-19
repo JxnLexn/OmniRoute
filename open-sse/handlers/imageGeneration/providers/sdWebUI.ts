@@ -2,7 +2,7 @@
 // Family: sd-webui | Module: sdWebUI | Lines: 3121-3212 (92 LOC)
 // Ref: see open-sse/handlers/imageGeneration.ts top-of-file comment for split rationale
 
-import { saveCallLog } from "../../imageResult.ts";
+import { saveCallLog, saveImageSuccessResult } from "../../imageResult.ts";
 import { sanitizeErrorMessage } from "../../../utils/error.ts";
 
 export async function handleSDWebUIImageGeneration({ model, provider, providerConfig, body, log }) {
@@ -60,20 +60,13 @@ export async function handleSDWebUIImageGeneration({ model, provider, providerCo
       revised_prompt: body.prompt,
     }));
 
-    saveCallLog({
-      method: "POST",
-      path: "/v1/images/generations",
-      status: 200,
-      model: `${provider}/${model}`,
+    return saveImageSuccessResult({
       provider,
-      duration: Date.now() - startTime,
+      model,
+      startTime,
       responseBody: { images_count: images.length },
-    }).catch(() => {});
-
-    return {
-      success: true,
-      data: { created: Math.floor(Date.now() / 1000), data: images },
-    };
+      images,
+    });
   } catch (err) {
     if (log) log.error("IMAGE", `${provider} sdwebui error: ${err.message}`);
     saveCallLog({

@@ -2,7 +2,7 @@
 // Family: imagen3 | Module: imagen3 | Lines: 3670-3777 (108 LOC)
 // Ref: see open-sse/handlers/imageGeneration.ts top-of-file comment for split rationale
 
-import { saveCallLog } from "../../imageResult.ts";
+import { saveCallLog, saveImageSuccessResult } from "../../imageResult.ts";
 import { mapImageSize } from "../../../translator/image/sizeMapper.ts";
 
 type Imagen3ImageGenArgs = {
@@ -102,20 +102,14 @@ export async function handleImagen3ImageGeneration({
       });
     }
 
-    saveCallLog({
-      method: "POST",
-      path: "/v1/images/generations",
-      status: 200,
-      model: `${provider}/${model}`,
+    return saveImageSuccessResult({
       provider,
-      duration: Date.now() - startTime,
+      model,
+      startTime,
       responseBody: { images_count: images.length },
-    }).catch(() => {});
-
-    return {
-      success: true,
-      data: { created: data.created || Math.floor(Date.now() / 1000), data: images },
-    };
+      created: data.created,
+      images,
+    });
   } catch (err: unknown) {
     const errMsg = err instanceof Error ? err.message : String(err);
     if (log) log.error("IMAGE", `${provider} fetch error: ${errMsg}`);
