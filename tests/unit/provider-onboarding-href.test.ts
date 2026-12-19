@@ -6,10 +6,7 @@ test("buildProviderDetailsHref uses the server-assigned connection UUID", () => 
   const href = buildProviderDetailsHref({
     id: "9f3c1a4d-1c2b-4a3c-8def-0123456789ab",
   });
-  assert.equal(
-    href,
-    "/dashboard/providers/9f3c1a4d-1c2b-4a3c-8def-0123456789ab"
-  );
+  assert.equal(href, "/dashboard/providers/9f3c1a4d-1c2b-4a3c-8def-0123456789ab");
 });
 
 test("buildProviderDetailsHref does not leak the provider category into the URL", () => {
@@ -34,4 +31,8 @@ test("buildProviderDetailsHref returns null when no id is available", () => {
 test("buildProviderDetailsHref percent-encodes unusual ids", () => {
   const href = buildProviderDetailsHref({ id: "abc/123 def" });
   assert.equal(href, "/dashboard/providers/abc%2F123%20def");
+});
+
+test("buildProviderDetailsHref trims the id before encoding it as one path segment", () => {
+  assert.equal(buildProviderDetailsHref({ id: "  a/b  " }), "/dashboard/providers/a%2Fb");
 });
