@@ -73,10 +73,19 @@ function withPairedId<T extends { id?: unknown }>(toolCall: T): T {
     : toolCall;
 }
 
-function convertMessages(messages, preserveToolResults = false) {
-  const result = [];
+type InputMessage = {
+  role: string;
+  content?: unknown;
+  name?: string;
+  tool_call_id?: string;
+  tool_calls?: Array<{ id?: string; index?: number; function?: { name?: string } }>;
+};
+
+type ToolMetadata = Map<string, { name: string }>;
+
+function collectToolMetadata(messages: InputMessage[]): ToolMetadata {
   // Build a map of tool_call_id -> tool name from assistant tool calls.
-  const toolCallMetaMap = new Map();
+  const toolCallMetaMap = new Map<string, { name: string }>();
   const rememberToolMeta = (toolCallId: string, toolName: string) => {
     if (!toolCallId) return;
     const name = toolName || "tool";
@@ -88,143 +97,123 @@ function convertMessages(messages, preserveToolResults = false) {
   };
 
   for (const msg of messages) {
-    if (msg.role === "assistant" && Array.isArray(msg.tool_calls)) {
+    if (msg.role !== "assistant") continue;
+    if (Array.isArray(msg.tool_calls)) {
       for (const tc of msg.tool_calls) {
         rememberToolMeta(tc.id || "", tc.function?.name || "tool");
       }
     }
-    if (msg.role === "assistant" && Array.isArray(msg.content)) {
-      for (const part of msg.content as ToolUsePart[]) {
-        if (part?.type !== "tool_use") continue;
-        rememberToolMeta(part.id || "", part.name || "tool");
-      }
+    if (!Array.isArray(msg.content)) continue;
+    for (const part of msg.content as ToolUsePart[]) {
+      if (part?.type !== "tool_use") continue;
+      rememberToolMeta(part.id || "", part.name || "tool");
     }
   }
 
-  for (let i = 0; i < messages.length; i++) {
-    const msg = messages[i];
+  return toolCallMetaMap;
+}
 
-    if (msg.role === "system") {
-      result.push({
-        role: "user",
-        content: `[System Instructions]\n${extractContent(msg.content)}`,
-      });
-      continue;
+function convertToolMessage(
+  msg: InputMessage,
+  metadata: ToolMetadata,
+  preserveToolResults: boolean
+) {
+  const text = extractContent(msg.content);
+  const id = msg.tool_call_id || "";
+  const pairedId = preserveToolResults ? normalizeToolCallId(id) : "";
+  if (pairedId) {
+    return { role: "tool", tool_call_id: pairedId, content: sanitizeToolResultText(text) };
+  }
+  const name = msg.name || metadata.get(id)?.name || "tool";
+  return { role: "user", content: buildToolResultBlock(name, id, text) };
+}
+
+function formatToolResult(
+  block: ToolResultPart,
+  metadata: ToolMetadata,
+  preserveToolResults: boolean
+) {
+  const id = block.tool_use_id || "";
+  const meta = metadata.get(id) || metadata.get(normalizeToolCallId(id));
+  const pairedId = preserveToolResults ? normalizeToolCallId(id) : id;
+  return buildToolResultBlock(meta?.name || "tool", pairedId, extractContent(block.content));
+}
+
+function convertUserParts(
+  blocks: Array<TextPart & ImagePart & ToolResultPart>,
+  metadata: ToolMetadata,
+  preserveToolResults: boolean
+) {
+  const parts: string[] = [];
+  const images: Array<{ type: "image_url"; image_url: { url: string } }> = [];
+  for (const block of blocks) {
+    if (!block || typeof block !== "object") continue;
+    if (block.type === "text" && typeof block.text === "string") {
+      parts.push(block.text);
+    } else if (block.type === "image_url") {
+      const url = extractImageUrl(block);
+      if (url) images.push({ type: "image_url", image_url: { url } });
+    } else if (block.type === "tool_result") {
+      parts.push(formatToolResult(block, metadata, preserveToolResults));
     }
+  }
+  const text = parts.filter(Boolean).join("\n");
+  if (!images.length) return text;
+  // Keep the text first for flattenMessages and retain images for extractImageUrls.
+  return text ? [{ type: "text", text }, ...images] : images;
+}
 
-    if (msg.role === "tool") {
-      const toolContent = extractContent(msg.content);
-      const toolCallId = msg.tool_call_id || "";
-      if (preserveToolResults && normalizeToolCallId(toolCallId)) {
+function assistantToolCalls(msg: InputMessage, preserveToolResults: boolean) {
+  if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
+    return msg.tool_calls.map((tc) => {
+      const { index, ...rest } = tc || {};
+      return preserveToolResults ? withPairedId(rest) : rest;
+    });
+  }
+  if (!Array.isArray(msg.content)) return [];
+  return (msg.content as ToolUsePart[])
+    .filter((b) => b?.type === "tool_use")
+    .map((b) => ({
+      id: preserveToolResults ? normalizeToolCallId(b.id) : b.id || "",
+      type: "function",
+      function: {
+        name: b.name || "tool",
+        arguments: JSON.stringify(b.input || {}),
+      },
+    }))
+    .filter((tc) => tc.id);
+}
+
+function convertMessages(messages: InputMessage[], preserveToolResults = false) {
+  const result = [];
+  const metadata = collectToolMetadata(messages);
+  for (const msg of messages) {
+    switch (msg.role) {
+      case "system":
         result.push({
-          role: "tool",
-          tool_call_id: normalizeToolCallId(toolCallId),
-          content: sanitizeToolResultText(toolContent),
+          role: "user",
+          content: `[System Instructions]\n${extractContent(msg.content)}`,
         });
-        continue;
+        break;
+      case "tool":
+        result.push(convertToolMessage(msg, metadata, preserveToolResults));
+        break;
+      case "user": {
+        const content = Array.isArray(msg.content)
+          ? convertUserParts(msg.content, metadata, preserveToolResults)
+          : extractContent(msg.content);
+        if (content) result.push({ role: "user", content });
+        break;
       }
-      const toolMeta = toolCallMetaMap.get(toolCallId) || {};
-      const toolName = msg.name || toolMeta.name || "tool";
-      result.push({
-        role: "user",
-        content: buildToolResultBlock(toolName, toolCallId, toolContent),
-      });
-      continue;
-    }
-
-    if (msg.role === "user" || msg.role === "assistant") {
-      if (msg.role === "user" && Array.isArray(msg.content)) {
-        const parts: string[] = [];
-        // Preserve vision input: image_url parts are kept (the cursor executor
-        // inlines them into the request — see resolveCursorImages). Without
-        // this they'd be silently dropped here and never reach a vision model.
-        const imageParts: Array<{ type: "image_url"; image_url: { url: string } }> = [];
-        for (const block of msg.content as Array<TextPart | ToolResultPart | ImagePart>) {
-          if (!block || typeof block !== "object") continue;
-          if (block.type === "text") {
-            if (typeof (block as TextPart).text === "string") {
-              parts.push((block as TextPart).text || "");
-            }
-            continue;
-          }
-          if (block.type === "image_url") {
-            const url = extractImageUrl(block as ImagePart);
-            if (url) imageParts.push({ type: "image_url", image_url: { url } });
-            continue;
-          }
-          if (block.type === "tool_result") {
-            const tr = block as ToolResultPart;
-            const toolCallId = tr.tool_use_id || "";
-            const toolMeta =
-              toolCallMetaMap.get(toolCallId) ||
-              toolCallMetaMap.get(normalizeToolCallId(toolCallId));
-            const toolName = toolMeta?.name || "tool";
-            const toolContent = extractContent(tr.content);
-            // Same id as the assistant call it answers (see withPairedId).
-            const pairedId = preserveToolResults ? normalizeToolCallId(toolCallId) : toolCallId;
-            parts.push(buildToolResultBlock(toolName, pairedId, toolContent));
-          }
-        }
-        const joined = parts.filter(Boolean).join("\n");
-        if (imageParts.length > 0) {
-          // Emit an OpenAI content array so the executor sees both the text
-          // (via flattenMessages) and the images (via extractImageUrls). A
-          // leading text part keeps text extraction unchanged.
-          const contentArr: Array<
-            { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }
-          > = [];
-          if (joined) contentArr.push({ type: "text", text: joined });
-          contentArr.push(...imageParts);
-          result.push({ role: "user", content: contentArr });
-        } else if (joined) {
-          result.push({ role: "user", content: joined });
-        }
-        continue;
-      }
-
-      const content = extractContent(msg.content);
-
-      if (msg.role === "assistant" && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
-        const assistantMsg: {
-          role: string;
-          content?: string;
-          tool_calls?: unknown;
-        } = { role: "assistant", content: content || "" };
-        assistantMsg.tool_calls = msg.tool_calls.map((tc) => {
-          const { index, ...rest } = tc || {};
-          return preserveToolResults ? withPairedId(rest) : rest;
-        });
-        result.push(assistantMsg);
-      } else if (msg.role === "assistant" && Array.isArray(msg.content)) {
-        const extractedToolCalls = (msg.content as ToolUsePart[])
-          .filter((b) => b?.type === "tool_use")
-          .map((b) => ({
-            id: preserveToolResults ? normalizeToolCallId(b.id) : b.id || "",
-            type: "function",
-            function: {
-              name: b.name || "tool",
-              arguments: JSON.stringify(b.input || {}),
-            },
-          }))
-          .filter((tc) => tc.id);
-
-        if (extractedToolCalls.length > 0) {
-          result.push({
-            role: "assistant",
-            content: content || "",
-            tool_calls: extractedToolCalls,
-          });
-        } else if (content) {
-          result.push({ role: "assistant", content });
-        }
-      } else {
-        if (content) {
-          result.push({ role: msg.role, content });
-        }
+      case "assistant": {
+        const content = extractContent(msg.content);
+        const calls = assistantToolCalls(msg, preserveToolResults);
+        if (calls.length) result.push({ role: "assistant", content, tool_calls: calls });
+        else if (content) result.push({ role: "assistant", content });
+        break;
       }
     }
   }
-
   return result;
 }
 
