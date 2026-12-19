@@ -882,7 +882,7 @@ function sanitizeUpstreamDetailsInternal(
       if (Array.isArray(value)) {
         return value
           .slice(0, 32)
-          .map((entry) =>
+          .map((entry: unknown) =>
             sanitizeUpstreamDetailsInternal(
               entry,
               depth + 1,
