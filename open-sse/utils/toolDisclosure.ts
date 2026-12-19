@@ -67,6 +67,10 @@ const ZERO_OVERLAP_QUERY_ITEMS = 3;
 const ZERO_OVERLAP_QUERY_MAX_CHARS = 8000;
 const ALWAYS_PINNED = ["ToolSearch"];
 
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
 function clampRatio(value: unknown, fallback: number): number {
   const numeric = Number(value);
   return Number.isFinite(numeric) ? Math.min(1, Math.max(0, numeric)) : fallback;
@@ -99,7 +103,7 @@ export function resolveToolDisclosureConfig(
     Number.isFinite(numeric) && numeric >= 1
       ? Math.min(TOOL_DISCLOSURE_MAX_TOOLS_LIMIT, Math.floor(numeric))
       : DEFAULT_TOOL_DISCLOSURE_MAX_TOOLS;
-  const alwaysInclude = Array.isArray(record.alwaysInclude)
+  const alwaysInclude = isUnknownArray(record.alwaysInclude)
     ? record.alwaysInclude.filter((n): n is string => typeof n === "string" && n.length > 0)
     : [];
   const base = { enabled: true, maxTools, alwaysInclude };
@@ -242,14 +246,12 @@ function conversationItems(body: unknown): unknown[] {
 
 function textOf(content: unknown): string {
   if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
+  if (!isUnknownArray(content)) return "";
   return content
     .map((part) => {
-      if (!part || typeof part !== "object") return "";
-      const p = part as ToolRecord;
-      return (p.type === "text" || p.type === "input_text") && typeof p.text === "string"
-        ? p.text
-        : "";
+      if (!part || typeof part !== "object" || !("type" in part)) return "";
+      if (part.type !== "text" && part.type !== "input_text") return "";
+      return "text" in part && typeof part.text === "string" ? part.text : "";
     })
     .join(" ");
 }
@@ -366,7 +368,7 @@ function selectTools(
   const minTools = zeroOverlap
     ? (config.minTools ?? DEFAULT_ZERO_OVERLAP_MIN_TOOLS)
     : config.maxTools + 1;
-  if (!Array.isArray(tools) || tools.length < minTools) return { body, stats: null };
+  if (!isUnknownArray(tools) || tools.length < minTools) return { body, stats: null };
 
   const prefix = options.toolNamePrefix ?? "";
   const normalize = (name: string) =>

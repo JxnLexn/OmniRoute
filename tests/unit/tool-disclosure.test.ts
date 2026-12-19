@@ -95,6 +95,27 @@ test("keeps the most relevant tool within maxTools instead of the first tools in
   assert.equal(body.tools.length, 40);
 });
 
+test("mixed content ranks tools using only string text and input_text parts", () => {
+  const tools = buildOpenAiTools(40);
+  const content = [
+    null,
+    42,
+    { type: "image", text: "mcp__misc1__read_file" },
+    { type: "text", text: ["mcp__misc1__read_file"] },
+    { type: "input_text", text: "open a pull request" },
+    { type: "text", text: "on github" },
+  ];
+  const result = applyToolDisclosure(
+    { messages: [{ role: "user", content }], tools },
+    { ...ENABLED, maxTools: 1 }
+  );
+  assert.deepEqual(
+    result.body.tools,
+    tools.filter((tool) => toolName(tool) === "mcp__github__create_pull_request")
+  );
+  assert.equal(result.stats?.after, 1);
+});
+
 test("a tool called earlier in the conversation is always kept even with zero score", () => {
   const tools = buildOpenAiTools(40);
   const body = {
