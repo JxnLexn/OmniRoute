@@ -1,7 +1,10 @@
 import { getCodexRequestDefaults } from "../../src/lib/providers/requestDefaults.ts";
 import { getProviderConnections } from "../../src/lib/db/providers.ts";
-import { providerLacksModelListing } from "../../src/lib/providers/modelListingCapability.ts";
-import { AI_PROVIDERS, NOAUTH_PROVIDERS } from "../../src/shared/constants/providers.ts";
+import {
+  createMcpProviderNormalizer,
+  isMcpNoAuthProvider,
+  providerExposesModelCatalog,
+} from "../../src/lib/providers/mcpProviderCatalog.ts";
 import { omniRouteFetch } from "./internalFetch.ts";
 
 type JsonRecord = Record<string, unknown>;
@@ -86,28 +89,6 @@ function toStringArray(value: unknown, fallback: string[] = []): string[] {
   return Array.isArray(value) ? value.map((item) => String(item)) : fallback;
 }
 
-function buildProviderAliasMap(): Record<string, string> {
-  const aliasMap: Record<string, string> = {};
-
-  for (const provider of Object.values(AI_PROVIDERS)) {
-    if (!provider?.id) continue;
-    aliasMap[provider.id] = provider.id;
-    if (typeof provider.alias === "string" && provider.alias.length > 0) {
-      aliasMap[provider.alias] = provider.id;
-    }
-  }
-
-  for (const provider of Object.values(NOAUTH_PROVIDERS)) {
-    if (!provider?.id) continue;
-    aliasMap[provider.id] = provider.id;
-    if ("alias" in provider && typeof provider.alias === "string" && provider.alias.length > 0) {
-      aliasMap[provider.alias] = provider.id;
-    }
-  }
-
-  return aliasMap;
-}
-
 function normalizeCapability(value: string): string {
   switch (value) {
     case "embeddings":
@@ -168,17 +149,6 @@ function getConnectionThinkingEffort(connection: ProviderConnectionLike): string
 
   const rawThinkingEffort = toString(providerSpecificData.thinkingEffort);
   return rawThinkingEffort || undefined;
-}
-
-function providerServiceKinds(providerId: string): string[] {
-  const provider = AI_PROVIDERS[providerId];
-  return provider && Array.isArray(provider.serviceKinds)
-    ? provider.serviceKinds.map((kind: unknown) => String(kind))
-    : [];
-}
-
-function providerExposesModelCatalog(providerId: string): boolean {
-  return !providerLacksModelListing(providerId, providerServiceKinds(providerId));
 }
 
 function normalizeProviderModelRecord(
@@ -513,8 +483,7 @@ export async function getMcpModelsCatalog(
   // leaf module, so the round-trip through server.ts is unnecessary.
   const fetchJson = deps.fetchJson ?? omniRouteFetch;
   const listProviderConnections = deps.listProviderConnections ?? getProviderConnections;
-  const aliasMap = buildProviderAliasMap();
-  const normalizeProviderId = (value: string) => aliasMap[value] || value;
+  const normalizeProviderId = createMcpProviderNormalizer();
   const requestedProvider = args.provider ? normalizeProviderId(args.provider) : null;
   const requestedCapability = args.capability ? normalizeCapability(args.capability) : null;
 
@@ -532,10 +501,7 @@ export async function getMcpModelsCatalog(
   const requestSpecs = providerModelRequestSpecs(activeConnections, normalizeProviderId);
 
   if (requestedProvider && requestSpecs.length === 0) {
-    const isNoAuthProvider = Object.values(NOAUTH_PROVIDERS).some(
-      (provider) => provider.id === requestedProvider
-    );
-    if (isNoAuthProvider) {
+    if (isMcpNoAuthProvider(requestedProvider)) {
       requestSpecs.push(noAuthProviderSpec(requestedProvider));
     } else {
       return finalizeCatalogResponse(emptyCatalogForProvider(requestedProvider), args);
