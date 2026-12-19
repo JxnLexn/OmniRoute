@@ -109,6 +109,31 @@ describe("CommandPalette on the kit Dialog", () => {
     }
   );
 
+  it.each(["essentials", "minimal"])(
+    "filters grouped and standalone rows under %s",
+    async (preset) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          Response.json({
+            sidebarActivePreset: preset,
+            hiddenSidebarItems: ["logs", "logs-proxy", "playground", "search-tools"],
+          })
+        )
+      );
+      await act(async () => {
+        render(<CommandPalette isOpen onClose={vi.fn()} />);
+      });
+      const hasOption = (key: string) =>
+        screen.queryAllByText(en.sidebar[key]).some((node) => node.closest('[role="option"]'));
+      expect(hasOption("logs")).toBe(preset === "essentials");
+      expect(hasOption("playground")).toBe(preset === "essentials");
+      expect(hasOption("logsProxy")).toBe(false);
+      expect(hasOption("searchTools")).toBe(false);
+      expect(hasOption("providers")).toBe(true);
+    }
+  );
+
   it("clicking a row navigates and closes", { timeout: 20_000 }, async () => {
     const onClose = vi.fn();
     render(<CommandPalette isOpen onClose={onClose} />);
