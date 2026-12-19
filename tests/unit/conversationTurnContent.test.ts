@@ -22,12 +22,17 @@ test.after(() => {
   fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
-function insertCallLog(row: { id: string; correlationId: string; artifactRelPath: string | null }) {
+function insertCallLog(row: {
+  id: string;
+  correlationId: string;
+  artifactRelPath: string | null;
+  timestamp?: string;
+}) {
   const db = core.getDbInstance();
   db.prepare(
     `INSERT INTO call_logs (id, timestamp, method, path, status, model, correlation_id, artifact_relpath)
      VALUES (?, ?, 'POST', '/v1/chat/completions', 200, 'big-pickle', ?, ?)`
-  ).run(row.id, new Date().toISOString(), row.correlationId, row.artifactRelPath);
+  ).run(row.id, row.timestamp ?? new Date().toISOString(), row.correlationId, row.artifactRelPath);
 }
 
 function writeArtifact(relPath: string, clientRawRequestBody: unknown) {
@@ -280,4 +285,66 @@ test("resolveTurnDisplayContent resolves assistant text and tool_calls from resp
     toolName: "read",
   });
   assert.equal(result.get(toolHash)?.toolName, "read");
+});
+
+test("uses the first non-null path per correlation in timestamp order even if its file is missing", (t) => {
+  const add = (
+    id: string,
+    correlationId: string,
+    second: number,
+    kind: "ready" | "missing" | "null" = "ready"
+  ) => {
+    const artifactRelPath = kind === "null" ? null : "2026-01-02/" + id + ".json";
+    insertCallLog({
+      id,
+      correlationId,
+      artifactRelPath,
+      timestamp: new Date(Date.UTC(2026, 0, 2, 0, 0, second)).toISOString(),
+    });
+    if (artifactRelPath && kind === "ready")
+      writeArtifact(artifactRelPath, { messages: [{ role: "user", content: id }] });
+  };
+  add("later-retry", "retry", 5);
+  add("missing-retry", "unavailable", 4);
+  add("second", "other", 3);
+  add("no-file", "unavailable", 2, "missing");
+  add("first", "retry", 1);
+  add("skipped", "retry", 0, "null");
+
+  const read = t.mock.method(fs, "readFileSync");
+  const result = resolveTurnDisplayContent(
+    ["other", "retry", "unavailable", "retry"].map((lastCorrelationId) => ({ lastCorrelationId }))
+  );
+  assert.deepEqual(
+    [...result.values()].map((turn) => turn.textPreview),
+    ["first", "second"]
+  );
+  const dir = path.join(TEST_DATA_DIR, "call_logs", "2026-01-02");
+  assert.deepEqual(
+    read.mock.calls
+      .map((call) => String(call.arguments[0]))
+      .filter((file) => path.dirname(file) === dir),
+    [path.join(dir, "first.json"), path.join(dir, "second.json")]
+  );
+});
+
+test("conversation artifacts are read one at a time as the caller advances", async () => {
+  const { iterateConversationTurnArtifacts } =
+    await import("../../src/lib/db/conversationTurnArtifacts.ts");
+  assert.deepEqual([...iterateConversationTurnArtifacts([])], []);
+  for (const id of ["lazy-a", "lazy-b"]) {
+    insertCallLog({
+      id,
+      correlationId: id,
+      artifactRelPath: "2026-01-03/" + id + ".json",
+      timestamp: id === "lazy-a" ? "2026-01-03T00:00:00.000Z" : "2026-01-03T00:00:01.000Z",
+    });
+  }
+  writeArtifact("2026-01-03/lazy-a.json", { messages: [] });
+  const artifacts = iterateConversationTurnArtifacts(["lazy-b", "lazy-a"]);
+  assert.equal(artifacts.next().done, false);
+  // The second path was already selected, but the file only becomes available now.
+  writeArtifact("2026-01-03/lazy-b.json", { messages: [] });
+  assert.equal(artifacts.next().done, false);
+  assert.equal(artifacts.next().done, true);
 });
