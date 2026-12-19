@@ -127,7 +127,10 @@ test("forward wall-clock jump does not inflate TTFT (monotonic clock)", () => {
     t.markForward();
     const ttft = t.ttftMs();
     // Real elapsed is sub-millisecond; a Date.now-based seam would report ~5000.
-    assert.ok(ttft !== null && ttft >= 0 && ttft < 1_000, `ttft must ignore +5s wall jump, got ${ttft}`);
+    assert.ok(
+      ttft !== null && ttft >= 0 && ttft < 1_000,
+      `ttft must ignore +5s wall jump, got ${ttft}`
+    );
   });
 });
 
@@ -140,7 +143,10 @@ test("backward wall-clock jump does not yield negative TTFT (monotonic clock)", 
     const ttft = t.ttftMs();
     // A Date.now-based seam would report ~-2000, silently discarded downstream
     // by the `ttft >= 0` guard (invisible data loss).
-    assert.ok(ttft !== null && ttft >= 0 && ttft < 1_000, `ttft must never go negative, got ${ttft}`);
+    assert.ok(
+      ttft !== null && ttft >= 0 && ttft < 1_000,
+      `ttft must never go negative, got ${ttft}`
+    );
   });
 });
 
@@ -153,5 +159,32 @@ test("wall-clock jump does not corrupt inter-chunk ITL (monotonic clock)", () =>
     const itl = t.avgItlMs();
     // A Date.now-based seam would record a 3000ms gap; monotonic stays near 0.
     assert.ok(itl !== null && itl >= 0 && itl < 1_000, `itl must ignore +3s wall jump, got ${itl}`);
+  });
+});
+
+test("completion timing keeps output, gaps and interruption local to each stream", () => {
+  const first = createStreamTiming();
+  const second = createStreamTiming();
+  first.startedAt = 100;
+  first.firstForwardAt = first.startedAt + 4;
+  first.firstOutputAt = first.startedAt + 9;
+  first.interChunkGaps.push(2, 6);
+  first.markInterrupted();
+
+  assert.deepEqual(first.completionTiming(), {
+    ttft: 4,
+    firstOutputMs: 9,
+    itlMs: 4,
+    generationMs: 0,
+    maxOutputGapMs: null,
+    interrupted: true,
+  });
+  assert.deepEqual(second.completionTiming(), {
+    ttft: null,
+    firstOutputMs: null,
+    itlMs: null,
+    generationMs: 0,
+    maxOutputGapMs: null,
+    interrupted: false,
   });
 });
