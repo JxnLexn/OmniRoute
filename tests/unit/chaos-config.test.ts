@@ -45,6 +45,12 @@ test.after(() => {
 test("getChaosConfig returns DEFAULT_CHAOS_CONFIG when nothing is persisted yet", async () => {
   const config = await chaosConfig.getChaosConfig();
   assert.deepEqual(config, chaosConfig.DEFAULT_CHAOS_CONFIG);
+  const { DEFAULT_CHAOS_PAGE_CONFIG } =
+    await import("../../src/app/(dashboard)/dashboard/chaos/chaosPageTypes.ts");
+  assert.deepEqual(DEFAULT_CHAOS_PAGE_CONFIG, {
+    ...config,
+    systemPrompt: config.systemPrompt ?? "",
+  });
 });
 
 test("setChaosConfig persists via the settings store and getChaosConfig reads it back", async () => {
