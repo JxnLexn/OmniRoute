@@ -53,7 +53,10 @@ export type {
   AlibabaFreeTierQuotaClassification,
   AlibabaFreeTierQuotaSnapshot,
 } from "./alibabaFreeTierQuotaTypes.ts";
-export { getAlibabaFreeTierQuotaLastSyncAt, isAlibabaLiveQuotaSyncAt } from "./alibabaFreeTierQuotaTypes.ts";
+export {
+  getAlibabaFreeTierQuotaLastSyncAt,
+  isAlibabaLiveQuotaSyncAt,
+} from "./alibabaFreeTierQuotaTypes.ts";
 export {
   isAlibabaQuotaValidityExpired,
   parseAlibabaFreeTierQuotaEntries,
@@ -320,19 +323,20 @@ async function postConsoleFreeTierQuota(
     connectionId ?? "",
     buildGatewayUrl(region, api),
     {
-    method: "POST",
-    headers: {
-      Accept: "*/*",
-      "Content-Type": "application/x-www-form-urlencoded",
-      Cookie: cookie,
-      Origin: "https://modelstudio.console.alibabacloud.com",
-      Referer: "https://modelstudio.console.alibabacloud.com/",
-      "User-Agent":
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36",
-    },
-    body: body.toString(),
-    signal: AbortSignal.timeout(15_000),
-  });
+      method: "POST",
+      headers: {
+        Accept: "*/*",
+        "Content-Type": "application/x-www-form-urlencoded",
+        Cookie: cookie,
+        Origin: "https://modelstudio.console.alibabacloud.com",
+        Referer: "https://modelstudio.console.alibabacloud.com/",
+        "User-Agent":
+          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36",
+      },
+      body: body.toString(),
+      signal: AbortSignal.timeout(15_000),
+    }
+  );
   if (!response) return null;
 
   return response.json();
@@ -416,28 +420,44 @@ export async function fetchAlibabaFreeTierQuotaEntries(
   providerSpecificData: Record<string, unknown> | null | undefined,
   connectionId?: string | null
 ): Promise<AlibabaFreeTierQuotaEntry[] | null> {
-  return fetchAlibabaFreeTierQuotaEntriesForPath(providerSpecificData, DEFAULT_TEXT_FE_PATH, connectionId);
+  return fetchAlibabaFreeTierQuotaEntriesForPath(
+    providerSpecificData,
+    DEFAULT_TEXT_FE_PATH,
+    connectionId
+  );
 }
 
 export async function fetchAlibabaFreeTierVisionQuotaEntries(
   providerSpecificData: Record<string, unknown> | null | undefined,
   connectionId?: string | null
 ): Promise<AlibabaFreeTierQuotaEntry[] | null> {
-  return fetchAlibabaFreeTierQuotaEntriesForPath(providerSpecificData, DEFAULT_VISION_FE_PATH, connectionId);
+  return fetchAlibabaFreeTierQuotaEntriesForPath(
+    providerSpecificData,
+    DEFAULT_VISION_FE_PATH,
+    connectionId
+  );
 }
 
 export async function fetchAlibabaFreeTierMultimodalQuotaEntries(
   providerSpecificData: Record<string, unknown> | null | undefined,
   connectionId?: string | null
 ): Promise<AlibabaFreeTierQuotaEntry[] | null> {
-  return fetchAlibabaFreeTierQuotaEntriesForPath(providerSpecificData, DEFAULT_MULTIMODAL_FE_PATH, connectionId);
+  return fetchAlibabaFreeTierQuotaEntriesForPath(
+    providerSpecificData,
+    DEFAULT_MULTIMODAL_FE_PATH,
+    connectionId
+  );
 }
 
 export async function fetchAlibabaFreeTierAudioQuotaEntries(
   providerSpecificData: Record<string, unknown> | null | undefined,
   connectionId?: string | null
 ): Promise<AlibabaFreeTierQuotaEntry[] | null> {
-  return fetchAlibabaFreeTierQuotaEntriesForPath(providerSpecificData, DEFAULT_AUDIO_FE_PATH, connectionId);
+  return fetchAlibabaFreeTierQuotaEntriesForPath(
+    providerSpecificData,
+    DEFAULT_AUDIO_FE_PATH,
+    connectionId
+  );
 }
 
 function mergeUniqueQuotaEntries(
@@ -463,11 +483,14 @@ export async function buildAlibabaFreeTierQuotaSnapshot(
   if (!textEntries) return null;
 
   const visionEntries =
-    (await fetchAlibabaFreeTierVisionQuotaEntries(providerSpecificData, connectionId)) || textEntries;
+    (await fetchAlibabaFreeTierVisionQuotaEntries(providerSpecificData, connectionId)) ||
+    textEntries;
   const multimodalEntries =
-    (await fetchAlibabaFreeTierMultimodalQuotaEntries(providerSpecificData, connectionId)) || textEntries;
+    (await fetchAlibabaFreeTierMultimodalQuotaEntries(providerSpecificData, connectionId)) ||
+    textEntries;
   const audioEntries =
-    (await fetchAlibabaFreeTierAudioQuotaEntries(providerSpecificData, connectionId)) || textEntries;
+    (await fetchAlibabaFreeTierAudioQuotaEntries(providerSpecificData, connectionId)) ||
+    textEntries;
 
   const text = classifyAlibabaFreeTierQuotaEntries(textEntries, { textOnly: true });
   const vision = classifyAlibabaVisionFreeTierQuotaEntries(visionEntries);
@@ -509,28 +532,41 @@ type QuotaConnection = {
   providerSpecificData?: Record<string, unknown> | null;
 };
 
+/** Persist background classifications on the source before sharing console eligibility. */
+export async function runAlibabaFreeTierClassification(
+  provider: string,
+  connection: QuotaConnection,
+  source: "probe" | "console",
+  refresh: () => Promise<Record<string, unknown> | null>
+): Promise<void> {
+  try {
+    const merged = await refresh();
+    if (!merged) return;
+    const { updateProviderConnection } = await import("../../src/lib/db/providers.ts");
+    await updateProviderConnection(connection.id, { providerSpecificData: merged });
+    if (source === "console") {
+      await propagateAlibabaFreeTierEligibilityToSiblings(provider, connection.id, merged);
+    }
+  } catch (error) {
+    const label = source === "console" ? "console quota" : "background probe";
+    console.warn(`[alibaba-free-tier] ${label} refresh failed`, {
+      connectionId: connection.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 export function scheduleAlibabaFreeTierQuotaRefresh(
   provider: string,
   connection: QuotaConnection
 ): void {
   if (!hasAlibabaConsoleFreeTierAuth(connection.providerSpecificData)) return;
 
-  void (async () => {
-    try {
-      const merged = await refreshAlibabaFreeTierQuotaClassification(
-        provider,
-        connection.providerSpecificData,
-        connection.id
-      );
-      if (!merged) return;
-      const { updateProviderConnection } = await import("../../src/lib/db/providers.ts");
-      await updateProviderConnection(connection.id, { providerSpecificData: merged });
-      await propagateAlibabaFreeTierEligibilityToSiblings(provider, connection.id, merged);
-    } catch (error) {
-      console.warn("[alibaba-free-tier] console quota refresh failed", {
-        connectionId: connection.id,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  })();
+  void runAlibabaFreeTierClassification(provider, connection, "console", () =>
+    refreshAlibabaFreeTierQuotaClassification(
+      provider,
+      connection.providerSpecificData,
+      connection.id
+    )
+  );
 }
