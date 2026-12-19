@@ -112,6 +112,24 @@ test("drops a paired result that lives in another message (tool_result in a user
   ]);
 });
 
+test("matches earlier results against later foreign calls without changing unrelated messages", () => {
+  const unrelated = { role: "user", content: "unchanged" };
+  const results = [
+    { type: "tool_result", tool_use_id: "call_later" },
+    { type: "tool_result", tool_use_id: "srvtoolu_keep" },
+  ];
+  const messages = [
+    { role: "user", content: results },
+    unrelated,
+    { role: "assistant", content: [{ type: "server_tool_use", id: "call_later" }] },
+  ];
+  const out = dropForeignServerToolUseBlocks(messages);
+  assert.ok(Array.isArray(out));
+  assert.deepEqual(out, [{ role: "user", content: [results[1]] }, unrelated]);
+  assert.equal(out[1], unrelated);
+  assert.equal(results.length, 2);
+});
+
 test("a message left empty after removal is dropped instead of sending empty content", () => {
   const messages = [
     { role: "user", content: "a" },

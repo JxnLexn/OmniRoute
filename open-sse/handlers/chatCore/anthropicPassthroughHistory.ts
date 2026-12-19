@@ -15,6 +15,26 @@ type AnthropicMessage = {
 
 const ANTHROPIC_SERVER_TOOL_USE_ID = /^srvtoolu_[a-zA-Z0-9_]+$/;
 
+function foreignServerToolId(id: unknown): string | null {
+  if (typeof id !== "string") return "";
+  return ANTHROPIC_SERVER_TOOL_USE_ID.test(id) ? null : id;
+}
+
+function collectForeignServerToolIds(messages: AnthropicMessage[]): Set<string> {
+  const foreignIds = new Set<string>();
+  for (const message of messages) {
+    if (!message || !Array.isArray(message.content)) continue;
+    for (const block of message.content) {
+      if (!block || typeof block !== "object") continue;
+      const { type, id } = block as { type?: unknown; id?: unknown };
+      if (type !== "server_tool_use") continue;
+      const foreignId = foreignServerToolId(id);
+      if (foreignId !== null) foreignIds.add(foreignId);
+    }
+  }
+  return foreignIds;
+}
+
 /**
  * Drop `server_tool_use` blocks whose id Anthropic could never have issued, plus
  * every block that references them via `tool_use_id` (their `*_tool_result`).
@@ -31,18 +51,7 @@ const ANTHROPIC_SERVER_TOOL_USE_ID = /^srvtoolu_[a-zA-Z0-9_]+$/;
 export function dropForeignServerToolUseBlocks(messages: unknown): unknown {
   if (!Array.isArray(messages)) return messages;
 
-  const foreignIds = new Set<string>();
-  for (const message of messages as AnthropicMessage[]) {
-    if (!message || !Array.isArray(message.content)) continue;
-    for (const block of message.content) {
-      if (!block || typeof block !== "object") continue;
-      const { type, id } = block as { type?: unknown; id?: unknown };
-      if (type !== "server_tool_use") continue;
-      if (typeof id !== "string" || !ANTHROPIC_SERVER_TOOL_USE_ID.test(id)) {
-        foreignIds.add(typeof id === "string" ? id : "");
-      }
-    }
-  }
+  const foreignIds = collectForeignServerToolIds(messages);
   if (foreignIds.size === 0) return messages;
 
   const isForeignBlock = (block: unknown): boolean => {
@@ -53,7 +62,7 @@ export function dropForeignServerToolUseBlocks(messages: unknown): unknown {
       tool_use_id?: unknown;
     };
     if (type === "server_tool_use") {
-      return typeof id !== "string" || !ANTHROPIC_SERVER_TOOL_USE_ID.test(id);
+      return foreignServerToolId(id) !== null;
     }
     return typeof tool_use_id === "string" && foreignIds.has(tool_use_id);
   };
