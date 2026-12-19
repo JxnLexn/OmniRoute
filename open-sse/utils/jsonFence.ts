@@ -65,8 +65,12 @@ export function stripJsonFence(content: unknown): unknown {
   return unwrapped;
 }
 
+function isOutputArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
 function unfenceChatChoices(response: JsonRecord): void {
-  if (!Array.isArray(response.choices)) return;
+  if (!isOutputArray(response.choices)) return;
   for (const choice of response.choices) {
     const message = asRecord(asRecord(choice)?.message);
     if (message && typeof message.content === "string") {
@@ -76,10 +80,10 @@ function unfenceChatChoices(response: JsonRecord): void {
 }
 
 function unfenceResponsesOutput(response: JsonRecord): void {
-  if (Array.isArray(response.output)) {
+  if (isOutputArray(response.output)) {
     for (const item of response.output) {
       const record = asRecord(item);
-      if (record?.type !== "message" || !Array.isArray(record.content)) continue;
+      if (record?.type !== "message" || !isOutputArray(record.content)) continue;
       for (const part of record.content) {
         const partRecord = asRecord(part);
         if (partRecord?.type === "output_text" && typeof partRecord.text === "string") {
