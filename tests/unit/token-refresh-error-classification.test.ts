@@ -53,3 +53,10 @@ test("client configuration errors do not disable accounts", () => {
     assert.equal(isUnrecoverableRefreshError({ error: code }), false, code);
   }
 });
+
+test("nested error text takes precedence over sibling codes and skips non-string values", () => {
+  const detail = { error: JSON.stringify({ code: "access_denied" }), code: "invalid_request" };
+  assert.equal(extractOAuthErrorCode(detail), "access_denied");
+  assert.equal(extractOAuthErrorCode({ ...detail, error: false }), "invalid_request");
+  assert.equal(extractOAuthErrorCode({ error: 42, code: true }), null);
+});

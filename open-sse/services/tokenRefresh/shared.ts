@@ -96,32 +96,6 @@ const EMBEDDED_OAUTH_ERROR_CODE_RE = new RegExp(
 export function extractOAuthErrorCode(raw: unknown, depth = 0): string | null {
   if (raw == null || depth > 6) return null;
 
-  if (typeof raw === "string") {
-    const s = raw.trim();
-    if (!s) return null;
-    if (UNRECOVERABLE_OAUTH_ERROR_CODES.has(s)) return canonicalOAuthErrorCode(s);
-    // The string may itself be JSON (a double-encoded body, or the raw text).
-    if (s[0] === "{" || s[0] === "[" || s[0] === '"') {
-      try {
-        const nested = extractOAuthErrorCode(JSON.parse(s), depth + 1);
-        if (nested) return nested;
-      } catch {
-        // not valid JSON — fall through to the field scan
-      }
-    }
-    // Safety net: a known code appearing as the value of an "error"/"error_code"
-    // field inside otherwise-unparsed text. Scoped to avoid false positives.
-    const m = s.match(/"error(?:_code)?"\s*:\s*"([a-z_]+)"/i);
-    if (m && UNRECOVERABLE_OAUTH_ERROR_CODES.has(m[1])) {
-      return canonicalOAuthErrorCode(m[1]);
-    }
-    // Last resort: the code carried inside a message rather than returned bare
-    // (Cline: "failed to refresh token: invalid_grant").
-    const embedded = s.match(EMBEDDED_OAUTH_ERROR_CODE_RE);
-    if (embedded) return canonicalOAuthErrorCode(embedded[1].toLowerCase());
-    return null;
-  }
-
   if (typeof raw === "object") {
     const o = raw as Record<string, unknown>;
     return (
@@ -130,7 +104,30 @@ export function extractOAuthErrorCode(raw: unknown, depth = 0): string | null {
       extractOAuthErrorCode(o.error_code, depth + 1)
     );
   }
+  if (typeof raw !== "string") return null;
 
+  const s = raw.trim();
+  if (!s) return null;
+  if (UNRECOVERABLE_OAUTH_ERROR_CODES.has(s)) return canonicalOAuthErrorCode(s);
+  // The string may itself be JSON (a double-encoded body, or the raw text).
+  if (s[0] === "{" || s[0] === "[" || s[0] === '"') {
+    try {
+      const nested = extractOAuthErrorCode(JSON.parse(s), depth + 1);
+      if (nested) return nested;
+    } catch {
+      // not valid JSON — fall through to the field scan
+    }
+  }
+  // Safety net: a known code appearing as the value of an "error"/"error_code"
+  // field inside otherwise-unparsed text. Scoped to avoid false positives.
+  const m = s.match(/"error(?:_code)?"\s*:\s*"([a-z_]+)"/i);
+  if (m && UNRECOVERABLE_OAUTH_ERROR_CODES.has(m[1])) {
+    return canonicalOAuthErrorCode(m[1]);
+  }
+  // Last resort: the code carried inside a message rather than returned bare
+  // (Cline: "failed to refresh token: invalid_grant").
+  const embedded = s.match(EMBEDDED_OAUTH_ERROR_CODE_RE);
+  if (embedded) return canonicalOAuthErrorCode(embedded[1].toLowerCase());
   return null;
 }
 
