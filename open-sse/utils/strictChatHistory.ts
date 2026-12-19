@@ -153,7 +153,8 @@ function toolCallIds(message: unknown): string[] {
   const calls = message.tool_calls;
   if (!Array.isArray(calls)) return [];
   const ids: string[] = [];
-  for (const call of calls) {
+  const entries: readonly unknown[] = calls;
+  for (const call of entries) {
     if (isRecord(call) && typeof call.id === "string" && call.id) ids.push(call.id);
   }
   return ids;
@@ -218,13 +219,14 @@ function acceptToolResult(state: SequenceState, message: JsonRecord): void {
     return;
   }
 
-  if (callId === undefined || !state.closed.has(callId)) {
+  const index = callId === undefined ? undefined : state.closed.get(callId);
+  if (index === undefined) {
     state.out.push(message);
     return;
   }
 
-  const index = state.closed.get(callId) as number;
-  if (preferResult(state.out[index] as JsonRecord, message) === message) {
+  const existing = state.out[index];
+  if (isRecord(existing) && preferResult(existing, message) === message) {
     state.out[index] = message;
   }
 }
@@ -378,7 +380,7 @@ export function replaceBodyStrings(
   }
   if (Array.isArray(value)) {
     let changed = false;
-    const next = value.map((item) => {
+    const next = value.map((item: unknown) => {
       const replaced = replaceBodyStrings(item, replacements);
       if (replaced !== item) changed = true;
       return replaced;
