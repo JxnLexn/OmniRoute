@@ -1,5 +1,12 @@
 import { FORMATS } from "../translator/formats.ts";
 import { isSoleClaudeServerWebSearchTool } from "../translator/helpers/claudeServerWebSearch.ts";
+import { toRecord } from "./usage/scalars.ts";
+import {
+  formatFallbackTool,
+  formatFallbackChoice,
+  preserveCustomTools,
+  withoutWebFallback,
+} from "./webFallbackTools.ts";
 
 export const OMNIROUTE_WEB_SEARCH_FALLBACK_TOOL_NAME = "omniroute_web_search";
 // Prefix match — Anthropic sends date-suffixed variants (web_search_20250305, …).
@@ -23,10 +30,6 @@ export interface WebSearchFallbackPlan {
   enabled: boolean;
   toolName: string | null;
   convertedToolCount: number;
-}
-
-function toRecord(value: unknown): JsonRecord {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonRecord) : {};
 }
 
 function isBuiltInWebSearchTool(tool: unknown): tool is JsonRecord {
@@ -130,27 +133,7 @@ function buildFallbackTool(tool: JsonRecord, targetFormat?: string | null): Json
   const description = buildFallbackDescription(tool);
   const parameters = buildFallbackParameters(tool);
 
-  // Responses API expects FLAT function tools ({ type, name, parameters }), whereas
-  // Chat Completions expects NESTED ({ type, function: { name, parameters } }). On the
-  // Responses→Responses passthrough path nothing flattens the injected tool, so a nested
-  // shape reaches the upstream as `tools[0].function.name` and is rejected with
-  // "Missing required parameter: 'tools[0].name'." (issue #2390).
-  if (targetFormat === FORMATS.OPENAI_RESPONSES) {
-    return { type: "function", name, description, parameters };
-  }
-
-  // Anthropic Messages targets expect FLAT Anthropic tools ({ name, input_schema }).
-  // The nested Chat Completions shape reaches the upstream as tools[0] = { type,
-  // function } with no top-level `name`/`input_schema`, and strict Anthropic-compatible
-  // upstreams (e.g. a vLLM /v1/messages) reject it with "tools.0.name missing".
-  if (targetFormat === FORMATS.CLAUDE) {
-    return { name, description, input_schema: parameters };
-  }
-
-  return {
-    type: "function",
-    function: { name, description, parameters },
-  };
+  return formatFallbackTool(name, description, parameters, targetFormat);
 }
 
 // Providers whose endpoint advertises Claude/Anthropic format but does NOT implement
@@ -288,18 +271,12 @@ export function prepareWebSearchFallbackBody<T extends WebSearchFallbackBody>(
 ): { body: T; fallback: WebSearchFallbackPlan } {
   const tools = Array.isArray(body.tools) ? body.tools : null;
   if (!tools || tools.length === 0) {
-    return {
-      body,
-      fallback: { enabled: false, toolName: null, convertedToolCount: 0 },
-    };
+    return withoutWebFallback(body);
   }
 
   const builtInSearchTools = tools.filter(isBuiltInWebSearchTool);
   if (builtInSearchTools.length === 0) {
-    return {
-      body,
-      fallback: { enabled: false, toolName: null, convertedToolCount: 0 },
-    };
+    return withoutWebFallback(body);
   }
 
   if (
@@ -310,28 +287,10 @@ export function prepareWebSearchFallbackBody<T extends WebSearchFallbackBody>(
       soleClaudeServerWebSearchTool: isSoleClaudeServerWebSearchTool(tools),
     })
   ) {
-    return {
-      body,
-      fallback: { enabled: false, toolName: null, convertedToolCount: 0 },
-    };
+    return withoutWebFallback(body);
   }
 
-  const toolNames = new Set<string>();
-  const preservedTools = tools.filter((tool) => {
-    if (isBuiltInWebSearchTool(tool)) return false;
-    const toolRecord = toRecord(tool);
-    const functionRecord = toRecord(toolRecord.function);
-    const name =
-      typeof functionRecord.name === "string"
-        ? functionRecord.name
-        : typeof toolRecord.name === "string"
-          ? toolRecord.name
-          : "";
-    if (name.trim().length > 0) {
-      toolNames.add(name.trim());
-    }
-    return true;
-  });
+  const { toolNames, preservedTools } = preserveCustomTools(tools, isBuiltInWebSearchTool);
 
   // chatCore calls this before translateRequest: injected tools must speak the
   // client's format. Keep the target fallback for callers without source metadata.
@@ -351,12 +310,9 @@ export function prepareWebSearchFallbackBody<T extends WebSearchFallbackBody>(
 
   if (isBuiltInWebSearchToolChoice(body.tool_choice, toolNames)) {
     // Match the injected source-format tool so the normal translator can convert both.
-    nextBody.tool_choice = (
-      format === FORMATS.CLAUDE
-        ? { type: "tool", name: OMNIROUTE_WEB_SEARCH_FALLBACK_TOOL_NAME }
-        : format === FORMATS.OPENAI_RESPONSES
-          ? { type: "function", name: OMNIROUTE_WEB_SEARCH_FALLBACK_TOOL_NAME }
-          : { type: "function", function: { name: OMNIROUTE_WEB_SEARCH_FALLBACK_TOOL_NAME } }
+    nextBody.tool_choice = formatFallbackChoice(
+      OMNIROUTE_WEB_SEARCH_FALLBACK_TOOL_NAME,
+      format
     ) as T["tool_choice"];
   }
 

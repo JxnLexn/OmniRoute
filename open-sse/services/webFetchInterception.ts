@@ -8,7 +8,13 @@
  * generic tool-call execution path (@/lib/skills/interception::handleToolCallExecution).
  */
 
-import { FORMATS } from "../translator/formats.ts";
+import { toRecord } from "./usage/scalars.ts";
+import {
+  formatFallbackTool,
+  formatFallbackChoice,
+  preserveCustomTools,
+  withoutWebFallback,
+} from "./webFallbackTools.ts";
 
 export const OMNIROUTE_WEB_FETCH_FALLBACK_TOOL_NAME = "omniroute_web_fetch";
 // "web_fetch" mirrors the Responses-API-style built-in tool type convention already
@@ -25,10 +31,6 @@ export interface WebFetchFallbackPlan {
   enabled: boolean;
   toolName: string | null;
   convertedToolCount: number;
-}
-
-function toRecord(value: unknown): JsonRecord {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonRecord) : {};
 }
 
 function isBuiltInWebFetchTool(tool: unknown): tool is JsonRecord {
@@ -81,24 +83,7 @@ function buildFallbackTool(format?: string | null): JsonRecord {
   ].join(" ");
   const parameters = buildFallbackParameters();
 
-  // Responses API expects FLAT function tools ({ type, name, parameters }), whereas
-  // Chat Completions expects NESTED ({ type, function: { name, parameters } }) — see
-  // the identical note in webSearchFallback.ts (issue #2390).
-  if (format === FORMATS.OPENAI_RESPONSES) {
-    return { type: "function", name, description, parameters };
-  }
-
-  // Anthropic Messages expects FLAT Anthropic tools ({ name, input_schema }), as in
-  // webSearchFallback.ts (#15118). A nested function tool in a Claude body is rejected
-  // by Anthropic and dropped by the Claude translator (#18421).
-  if (format === FORMATS.CLAUDE) {
-    return { name, description, input_schema: parameters };
-  }
-
-  return {
-    type: "function",
-    function: { name, description, parameters },
-  };
+  return formatFallbackTool(name, description, parameters, format);
 }
 
 export function supportsNativeWebFetchFallbackBypass({
@@ -134,43 +119,19 @@ export function prepareWebFetchFallbackBody<T extends WebFetchFallbackBody>(
 ): { body: T; fallback: WebFetchFallbackPlan } {
   const tools = Array.isArray(body.tools) ? body.tools : null;
   if (!tools || tools.length === 0) {
-    return {
-      body,
-      fallback: { enabled: false, toolName: null, convertedToolCount: 0 },
-    };
+    return withoutWebFallback(body);
   }
 
   const builtInFetchTools = tools.filter(isBuiltInWebFetchTool);
   if (builtInFetchTools.length === 0) {
-    return {
-      body,
-      fallback: { enabled: false, toolName: null, convertedToolCount: 0 },
-    };
+    return withoutWebFallback(body);
   }
 
   if (supportsNativeWebFetchFallbackBypass(options)) {
-    return {
-      body,
-      fallback: { enabled: false, toolName: null, convertedToolCount: 0 },
-    };
+    return withoutWebFallback(body);
   }
 
-  const toolNames = new Set<string>();
-  const preservedTools = tools.filter((tool) => {
-    if (isBuiltInWebFetchTool(tool)) return false;
-    const toolRecord = toRecord(tool);
-    const functionRecord = toRecord(toolRecord.function);
-    const name =
-      typeof functionRecord.name === "string"
-        ? functionRecord.name
-        : typeof toolRecord.name === "string"
-          ? toolRecord.name
-          : "";
-    if (name.trim().length > 0) {
-      toolNames.add(name.trim());
-    }
-    return true;
-  });
+  const { toolNames, preservedTools } = preserveCustomTools(tools, isBuiltInWebFetchTool);
 
   // chatCore calls this before translateRequest: injected tools must speak the
   // client's format (#18421). Keep the target fallback for callers without source metadata.
@@ -187,12 +148,9 @@ export function prepareWebFetchFallbackBody<T extends WebFetchFallbackBody>(
 
   if (isBuiltInWebFetchToolChoice(body.tool_choice, toolNames)) {
     // Match the injected source-format tool so the normal translator can convert both.
-    nextBody.tool_choice = (
-      format === FORMATS.CLAUDE
-        ? { type: "tool", name: OMNIROUTE_WEB_FETCH_FALLBACK_TOOL_NAME }
-        : format === FORMATS.OPENAI_RESPONSES
-          ? { type: "function", name: OMNIROUTE_WEB_FETCH_FALLBACK_TOOL_NAME }
-          : { type: "function", function: { name: OMNIROUTE_WEB_FETCH_FALLBACK_TOOL_NAME } }
+    nextBody.tool_choice = formatFallbackChoice(
+      OMNIROUTE_WEB_FETCH_FALLBACK_TOOL_NAME,
+      format
     ) as T["tool_choice"];
   }
 
