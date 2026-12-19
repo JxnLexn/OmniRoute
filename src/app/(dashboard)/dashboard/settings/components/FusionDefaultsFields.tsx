@@ -2,6 +2,8 @@
 
 import { Input, NumberInput } from "@/shared/components";
 import { useTranslations } from "next-intl";
+import type { z } from "zod";
+import type { comboRuntimeConfigSchema } from "@/shared/validation/schemas/combo";
 
 function translateOrFallback(
   t: ReturnType<typeof useTranslations>,
@@ -11,9 +13,11 @@ function translateOrFallback(
   return typeof t.has === "function" && t.has(key) ? t(key) : fallback;
 }
 
+type ComboDefaults = z.output<typeof comboRuntimeConfigSchema>;
+
 interface FusionDefaultsFieldsProps {
-  comboDefaults: any;
-  setComboDefaults: (updater: (prev: any) => any) => void;
+  comboDefaults: ComboDefaults;
+  setComboDefaults: (updater: (prev: ComboDefaults) => ComboDefaults) => void;
 }
 
 /**
@@ -31,8 +35,8 @@ export default function FusionDefaultsFields({
   setComboDefaults,
 }: FusionDefaultsFieldsProps) {
   const t = useTranslations("settings");
-  const setTuning = (patch: Record<string, number | undefined>) =>
-    setComboDefaults((prev: any) => ({
+  const setTuning = (patch: NonNullable<ComboDefaults["fusionTuning"]>) =>
+    setComboDefaults((prev) => ({
       ...prev,
       fusionTuning: { ...prev.fusionTuning, ...patch },
     }));
@@ -46,7 +50,7 @@ export default function FusionDefaultsFields({
         value={comboDefaults.judgeModel ?? ""}
         placeholder="openai/gpt-5.5"
         onChange={(e) =>
-          setComboDefaults((prev: any) => ({ ...prev, judgeModel: e.target.value || undefined }))
+          setComboDefaults((prev) => ({ ...prev, judgeModel: e.target.value || undefined }))
         }
         className="md:col-span-2"
       />
