@@ -209,3 +209,26 @@ test("updateCombo does not clear session pins when models are omitted", async ()
     "openai/gpt-4.1"
   );
 });
+
+test("the combo snapshot expires exactly 10s after invocation and invalidates on a version bump", async (t) => {
+  const { getCombosCached, clearCombosCache } =
+    await import("../../open-sse/handlers/chatCore/comboContextCache.ts");
+  const { routingConfigRepositories } =
+    await import("../../src/lib/db/repositories/routingConfigRepositories.ts");
+  clearCombosCache();
+  t.after(clearCombosCache);
+  const list = t.mock.method(routingConfigRepositories.combos, "list", async () => []);
+  let now = 1000;
+  t.mock.method(Date, "now", () => now);
+  const pending = getCombosCached();
+  now = 2000;
+  const first = await pending;
+  now = 10999;
+  assert.equal(await getCombosCached(), first);
+  now = 11000;
+  const next = await getCombosCached();
+  assert.notEqual(next, first);
+  readCache.invalidateDbCache("combos");
+  assert.notEqual(await getCombosCached(), next);
+  assert.equal(list.mock.callCount(), 3);
+});
