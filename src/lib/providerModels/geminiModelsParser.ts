@@ -67,7 +67,12 @@ function inferGeminiAudioEndpoint(
   return null;
 }
 
-export function parseGeminiModelsList(data: any): GeminiDiscoveryModel[] {
+export function parseGeminiModelsList(
+  data:
+    | { models?: readonly Record<string, unknown>[] | null; [field: string]: unknown }
+    | null
+    | undefined
+): GeminiDiscoveryModel[] {
   return (data?.models || [])
     .map((m: Record<string, unknown>) => {
       const methods: string[] = Array.isArray(m.supportedGenerationMethods)
