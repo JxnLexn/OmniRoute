@@ -62,23 +62,6 @@ function publishedOf(added: unknown[]): Map<string, Record<string, unknown>> {
   return published;
 }
 
-function stubDraft(): { draft: unknown; published: Map<string, Record<string, unknown>> } {
-  const published = new Map<string, Record<string, unknown>>();
-  return {
-    published,
-    draft: {
-      provider: { update: (_id: string, fn: (p: Record<string, unknown>) => void) => fn({}) },
-      model: {
-        update: (pid: string, mid: string, fn: (m: Record<string, unknown>) => void) => {
-          const entry: Record<string, unknown> = { id: mid, providerID: pid };
-          fn(entry);
-          published.set(pid + "/" + mid, entry);
-        },
-      },
-    },
-  };
-}
-
 async function silenceConsole<T>(fn: () => Promise<T>): Promise<{ result: T; warns: string[] }> {
   const warns: string[] = [];
   const origWarn = console.warn;

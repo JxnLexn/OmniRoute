@@ -397,7 +397,7 @@ describe("plugin-v2 staged refresh: optional sources never gate the publish", ()
       return ok({ data: [{ id: "m1", capabilities: { tool_calling: true } }] });
     }) as unknown as typeof fetch;
     const reloads = { count: 0 };
-    const { added: _addedU, ctx } = setupCtx("staged-unreachable", reloads);
+    const { ctx } = setupCtx("staged-unreachable", reloads);
     (ctx["options"] as Record<string, unknown>)["modelCacheTtlMs"] = 1;
     try {
       await withSilentConsole(async () => {
