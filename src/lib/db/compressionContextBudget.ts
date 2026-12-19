@@ -10,22 +10,7 @@ import {
   type ContextBudgetPolicy,
   type LadderStage,
 } from "@omniroute/open-sse/services/compression/adaptiveCompression/types.ts";
-
-type JsonRecord = Record<string, unknown>;
-
-function toRecord(value: unknown): JsonRecord {
-  return value && typeof value === "object" ? (value as JsonRecord) : {};
-}
-
-function boundedInt(value: unknown, fallback: number, min: number, max: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  return Math.min(max, Math.max(min, Math.floor(value)));
-}
-
-function boundedNumber(value: unknown, fallback: number, min: number, max: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  return Math.min(max, Math.max(min, value));
-}
+import { boundedInt, boundedNumber, toRecord } from "./compressionValues";
 
 const CONTEXT_BUDGET_MODES = new Set<ContextBudgetMode>(["floor", "replace-autotrigger", "off"]);
 const CONTEXT_BUDGET_POLICIES = new Set<ContextBudgetPolicy>([
