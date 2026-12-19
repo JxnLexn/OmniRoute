@@ -6,10 +6,11 @@ import { useTranslations } from "next-intl";
 import { Field } from "@omniroute/ui-kit/field";
 import Notice from "@/shared/components/Notice";
 import Textarea from "@/shared/components/Textarea";
+import MemoryTypeOptions, { type MemoryType } from "./MemoryTypeOptions";
 
 interface Memory {
   id: string;
-  type: "factual" | "episodic" | "procedural" | "semantic";
+  type: MemoryType;
   key: string;
   content: string;
   metadata: Record<string, unknown>;
@@ -24,7 +25,7 @@ interface Props {
 
 export default function EditMemoryModal({ memory, isOpen, onClose, onSaved }: Props) {
   const t = useTranslations("memory");
-  const [type, setType] = useState<"factual" | "episodic" | "procedural" | "semantic">("factual");
+  const [type, setType] = useState<MemoryType>("factual");
   const [key, setKey] = useState("");
   const contentId = useId();
   const metadataId = useId();
@@ -122,10 +123,7 @@ export default function EditMemoryModal({ memory, isOpen, onClose, onSaved }: Pr
           onChange={(e) => setType(e.target.value as typeof type)}
           className="w-full"
         >
-          <option value="factual">{t("factual")}</option>
-          <option value="episodic">{t("episodic")}</option>
-          <option value="procedural">{t("procedural")}</option>
-          <option value="semantic">{t("semantic")}</option>
+          <MemoryTypeOptions />
         </Select>
         <Input
           label={t("key")}

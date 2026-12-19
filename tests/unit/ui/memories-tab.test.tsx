@@ -214,6 +214,17 @@ describe("MemoriesTab", () => {
     });
     expect(container.textContent).toContain("user.name");
     expect(container.textContent).toContain("Alice");
+    const types = ["factual", "episodic", "procedural", "semantic"];
+    const values = (selector: string) =>
+      Array.from(container.querySelectorAll(selector), (option) => option.getAttribute("value"));
+    expect(values("select option")).toEqual(["all", ...types]);
+    const add = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "addMemory"
+    );
+    await act(async () => {
+      add?.click();
+    });
+    expect(values('[data-testid="modal"] select option')).toEqual(types);
   });
 
   it("shows hit rate card when cacheStats.hits + misses > 0", async () => {

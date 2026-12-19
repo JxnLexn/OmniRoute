@@ -19,12 +19,13 @@ import { FileTrigger } from "@/shared/components/FileInput";
 import InfoTooltip from "@/shared/components/InfoTooltip";
 import Pager from "@/shared/components/Pager";
 import EditMemoryModal from "../EditMemoryModal";
+import MemoryTypeOptions, { isMemoryType, type MemoryType } from "../MemoryTypeOptions";
 
 interface Memory {
   id: string;
   apiKeyId: string;
   sessionId: string | null;
-  type: "factual" | "episodic" | "procedural" | "semantic";
+  type: MemoryType;
   key: string;
   content: string;
   metadata: Record<string, unknown>;
@@ -171,7 +172,6 @@ export default function MemoriesTab() {
       // before POSTing. Previously only key/content presence was checked, so
       // entries with invalid `type` (e.g. legacy "user") reached the backend
       // and counted as skipped without a clear local reason.
-      const VALID_TYPES = new Set(["factual", "episodic", "procedural", "semantic"]);
       for (const m of memoriesToImport) {
         if (!m || typeof m !== "object") {
           skipped++;
@@ -183,7 +183,7 @@ export default function MemoriesTab() {
           skipped++;
           continue;
         }
-        const type = typeof m.type === "string" && VALID_TYPES.has(m.type) ? m.type : "factual";
+        const type = isMemoryType(m.type) ? m.type : "factual";
         const metadata =
           m.metadata && typeof m.metadata === "object" && !Array.isArray(m.metadata)
             ? m.metadata
@@ -425,10 +425,7 @@ export default function MemoriesTab() {
                 }}
               >
                 <option value="all">{t("allTypes")}</option>
-                <option value="factual">{t("factual")}</option>
-                <option value="episodic">{t("episodic")}</option>
-                <option value="procedural">{t("procedural")}</option>
-                <option value="semantic">{t("semantic")}</option>
+                <MemoryTypeOptions />
               </Select>
             </div>
           </div>
@@ -544,10 +541,7 @@ export default function MemoriesTab() {
             onChange={(e) => setNewMemory({ ...newMemory, type: e.target.value as Memory["type"] })}
             className="w-full"
           >
-            <option value="factual">{t("factual")}</option>
-            <option value="episodic">{t("episodic")}</option>
-            <option value="procedural">{t("procedural")}</option>
-            <option value="semantic">{t("semantic")}</option>
+            <MemoryTypeOptions />
           </Select>
           <Input
             label={t("key")}
