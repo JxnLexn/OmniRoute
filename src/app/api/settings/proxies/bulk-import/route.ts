@@ -6,20 +6,14 @@ import { isValidationFailure, validateBody } from "@/shared/validation/helpers";
 import { createErrorResponse, createErrorResponseFromUnknown } from "@/lib/api/errorResponse";
 import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
 
+import { parseJsonBody } from "../parseJsonBody";
+
 export async function POST(request: Request) {
   const authError = await requireManagementAuth(request);
   if (authError) return authError;
 
-  let rawBody: unknown;
-  try {
-    rawBody = await request.json();
-  } catch {
-    return createErrorResponse({
-      status: 400,
-      message: "Invalid JSON body",
-      type: "invalid_request",
-    });
-  }
+  const parsed = await parseJsonBody(request);
+  if ("error" in parsed) return parsed.error;
 
   try {
     // Resolve the operator-configured ceiling per request so a settings change
@@ -29,7 +23,7 @@ export async function POST(request: Request) {
     const limit = resolveProxyBulkImportLimit(
       (settings as Record<string, unknown>).proxyBulkImportLimit
     );
-    const validation = validateBody(makeBulkImportProxiesSchema(limit), rawBody);
+    const validation = validateBody(makeBulkImportProxiesSchema(limit), parsed.body);
     if (isValidationFailure(validation)) {
       return createErrorResponse({
         status: 400,

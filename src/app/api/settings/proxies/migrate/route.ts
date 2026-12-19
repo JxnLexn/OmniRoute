@@ -4,6 +4,8 @@ import { isValidationFailure, validateBody } from "@/shared/validation/helpers";
 import { z } from "zod";
 import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
 
+import { parseJsonBody } from "../parseJsonBody";
+
 const migrateLegacyProxySchema = z.object({
   force: z.boolean().optional(),
 });
@@ -12,20 +14,11 @@ export async function POST(request: Request) {
   const authError = await requireManagementAuth(request);
   if (authError) return authError;
 
-  let rawBody: unknown;
+  const parsed = await parseJsonBody(request);
+  if ("error" in parsed) return parsed.error;
 
   try {
-    rawBody = await request.json();
-  } catch {
-    return createErrorResponse({
-      status: 400,
-      message: "Invalid JSON body",
-      type: "invalid_request",
-    });
-  }
-
-  try {
-    const validation = validateBody(migrateLegacyProxySchema, rawBody);
+    const validation = validateBody(migrateLegacyProxySchema, parsed.body);
     if (isValidationFailure(validation)) {
       return createErrorResponse({
         status: 400,

@@ -76,16 +76,30 @@ test("batch-delete rejects an empty ids array with 400 (validation, pre-DB)", as
   assert.equal(res.status, 400);
 });
 
-test("batch-delete rejects invalid JSON with 400", async () => {
-  await resetStorage();
-  const bad = new Request("http://localhost/x", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: "{ not json",
+const proxyWrites = {
+  "batch-delete": batchDeletePost,
+  "batch-activate": (await import("../../src/app/api/settings/proxies/batch-activate/route.ts"))
+    .POST,
+  "bulk-import": (await import("../../src/app/api/settings/proxies/bulk-import/route.ts")).POST,
+  migrate: (await import("../../src/app/api/settings/proxies/migrate/route.ts")).POST,
+};
+
+for (const [name, post] of Object.entries(proxyWrites)) {
+  test(`${name} rejects malformed JSON before schema validation`, async () => {
+    await resetStorage();
+    const res = await post(
+      new Request(`http://localhost/api/settings/proxies/${name}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{ not json",
+      })
+    );
+    assert.equal(res.status, 400);
+    const { error } = await res.json();
+    assert.equal(error.type, "invalid_request");
+    assert.equal(error.message, "Invalid JSON body");
   });
-  const res = await batchDeletePost(bad);
-  assert.equal(res.status, 400);
-});
+}
 
 test("auto-test returns an empty result set when there are no proxies (no network probe)", async () => {
   await resetStorage();
