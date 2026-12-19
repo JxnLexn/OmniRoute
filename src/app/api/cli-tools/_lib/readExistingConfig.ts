@@ -81,20 +81,20 @@ export async function readExistingConfig<T>(
   }
 }
 
-function assertPlainObject(value: unknown, format: string): Record<string, any> {
+function assertPlainObject(value: unknown, format: string): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new TypeError(`expected a ${format} object at the top level`);
   }
-  return value as Record<string, any>;
+  return value as Record<string, unknown>;
 }
 
 /** Strict JSON; the top level must be an object (an array or scalar is refused, not reset). */
-export function parseJsonObject(raw: string): Record<string, any> {
+export function parseJsonObject(raw: string): Record<string, unknown> {
   return assertPlainObject(JSON.parse(raw), "JSON");
 }
 
 /** JSON that tolerates trailing commas before `}` / `]` (JSONC-lite, like `parseJsoncOrNull`). */
-export function parseJsoncObject(raw: string): Record<string, any> {
+export function parseJsoncObject(raw: string): Record<string, unknown> {
   return assertPlainObject(JSON.parse(raw.replace(/,(\s*[}\]])/g, "$1")), "JSON");
 }
 
@@ -108,7 +108,7 @@ const hasYamlContent = (raw: string) =>
  * YAML mapping; an empty (or comment-only) document is an empty config, any other
  * non-mapping is refused. js-yaml 5 throws on an empty input, so check first.
  */
-export function parseYamlObject(raw: string): Record<string, any> {
+export function parseYamlObject(raw: string): Record<string, unknown> {
   if (!hasYamlContent(raw)) return {};
   const parsed = yamlLoad(raw);
   if (parsed === undefined || parsed === null) return {};
