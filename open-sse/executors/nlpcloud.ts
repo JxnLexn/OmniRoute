@@ -70,6 +70,28 @@ function normalizeBaseUrl(baseUrl: string | null | undefined): string {
   return normalized;
 }
 
+type ChatPart = { role: string; text: string };
+
+function buildHistory(chatParts: ChatPart[], lastUserIndex: number): NlpCloudHistoryEntry[] {
+  const history: NlpCloudHistoryEntry[] = [];
+  let pendingUser: string | null = null;
+
+  for (let index = 0; index < lastUserIndex; index += 1) {
+    const part = chatParts[index];
+    if (part.role === "user") {
+      pendingUser = part.text;
+      continue;
+    }
+
+    if (part.role === "assistant" && pendingUser) {
+      history.push({ input: pendingUser, response: part.text });
+      pendingUser = null;
+    }
+  }
+
+  return history;
+}
+
 function resolvePrompt(messages: OpenAIMessage[] | undefined): {
   input: string;
   context: string | null;
@@ -80,7 +102,7 @@ function resolvePrompt(messages: OpenAIMessage[] | undefined): {
   }
 
   const systemParts: string[] = [];
-  const chatParts: Array<{ role: string; text: string }> = [];
+  const chatParts: ChatPart[] = [];
 
   for (const message of messages) {
     const role = String(message?.role || "user").toLowerCase();
@@ -98,34 +120,13 @@ function resolvePrompt(messages: OpenAIMessage[] | undefined): {
   }
 
   const lastUserIndex = [...chatParts].map((part) => part.role).lastIndexOf("user");
-  if (lastUserIndex === -1) {
-    return {
-      input: "",
-      context: systemParts.length > 0 ? systemParts.join("\n\n") : null,
-      history: [],
-    };
-  }
-
-  const history: NlpCloudHistoryEntry[] = [];
-  let pendingUser: string | null = null;
-
-  for (let index = 0; index < lastUserIndex; index += 1) {
-    const part = chatParts[index];
-    if (part.role === "user") {
-      pendingUser = part.text;
-      continue;
-    }
-
-    if (part.role === "assistant" && pendingUser) {
-      history.push({ input: pendingUser, response: part.text });
-      pendingUser = null;
-    }
-  }
+  const context = systemParts.length > 0 ? systemParts.join("\n\n") : null;
+  if (lastUserIndex === -1) return { input: "", context, history: [] };
 
   return {
-    input: chatParts[lastUserIndex]?.text || "",
-    context: systemParts.length > 0 ? systemParts.join("\n\n") : null,
-    history,
+    input: chatParts[lastUserIndex].text,
+    context,
+    history: buildHistory(chatParts, lastUserIndex),
   };
 }
 

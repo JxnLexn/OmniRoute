@@ -76,8 +76,11 @@ test("NlpCloudExecutor converts OpenAI messages into chatbot input/context/histo
       body: {
         messages: [
           { role: "system", content: "You are concise." },
+          { role: "assistant", content: "Unpaired greeting" },
+          { role: "user", content: "Superseded input" },
           { role: "user", content: "Hello" },
           { role: "assistant", content: "Hi there!" },
+          { role: "assistant", content: "Unpaired follow-up" },
           { role: "user", content: "How are you?" },
         ],
       },
