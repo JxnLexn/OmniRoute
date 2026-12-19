@@ -285,40 +285,24 @@ function resolveGitLabRoot(credentials: ExecuteInput["credentials"]): string {
   return resolveGitLabOAuthBaseUrl(credentials?.providerSpecificData);
 }
 
+function modelLabel(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
 function resolveResponseModel(payload: JsonRecord, fallbackModel: string): string {
-  const modelField = payload.model;
-  if (typeof modelField === "string" && modelField.trim().length > 0) {
-    return modelField.trim();
-  }
-
-  const modelRecord = asRecord(modelField);
-  const modelName =
-    typeof modelRecord.name === "string" && modelRecord.name.trim().length > 0
-      ? modelRecord.name.trim()
-      : typeof modelRecord.id === "string" && modelRecord.id.trim().length > 0
-        ? modelRecord.id.trim()
-        : null;
-  if (modelName) {
-    return modelName;
-  }
-
-  const metadata = asRecord(payload.metadata);
-  const metadataModelDetails = asRecord(metadata.model_details);
-  const payloadModelDetails = asRecord(payload.model_details);
-  const nestedCandidates = [metadataModelDetails, payloadModelDetails];
-  for (const candidate of nestedCandidates) {
-    const value =
-      typeof candidate.model_name === "string" && candidate.model_name.trim().length > 0
-        ? candidate.model_name.trim()
-        : typeof candidate.name === "string" && candidate.name.trim().length > 0
-          ? candidate.name.trim()
-          : null;
-    if (value) {
-      return value;
-    }
-  }
-
-  return fallbackModel;
+  const model = asRecord(payload.model);
+  const metadata = asRecord(asRecord(payload.metadata).model_details);
+  const details = asRecord(payload.model_details);
+  return (
+    modelLabel(payload.model) ||
+    modelLabel(model.name) ||
+    modelLabel(model.id) ||
+    modelLabel(metadata.model_name) ||
+    modelLabel(metadata.name) ||
+    modelLabel(details.model_name) ||
+    modelLabel(details.name) ||
+    fallbackModel
+  );
 }
 
 function buildMonolithHeaders(token: string | null): Record<string, string> {
