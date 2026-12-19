@@ -66,7 +66,7 @@ export async function tryTlsSend(
       }
     );
     return response;
-  } catch (error) {
+  } catch (error: unknown) {
     if (getEffectiveSignal(input, options)?.aborted) throw error;
     const sessionHadCookies =
       !!error &&
