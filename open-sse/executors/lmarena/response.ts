@@ -322,10 +322,12 @@ function emitStopAndDone(controller: ReadableStreamDefaultController, model: str
 
 /** Process one Arena SSE line into OpenAI chunk writes. Returns true if stream should end. */
 function handleArenaEventLine(
-  sseLine: string,
+  line: string,
   model: string,
   controller: ReadableStreamDefaultController
 ): boolean {
+  if (!line.trim()) return false;
+  const sseLine = line.startsWith("data: ") ? line.substring(6) : line;
   const event = parseArenaSSE(sseLine);
   if (!event) return false;
   if (event.type === "text" && event.content) {
@@ -406,9 +408,7 @@ export function createOpenAIArenaStream(opts: {
           const lines = buffer.split("\n");
           buffer = lines.pop() || "";
           for (const line of lines) {
-            if (!line.trim()) continue;
-            const sseLine = line.startsWith("data: ") ? line.substring(6) : line;
-            if (handleArenaEventLine(sseLine, model, controller)) return;
+            if (handleArenaEventLine(line, model, controller)) return;
           }
         }
         emitStopAndDone(controller, model);
