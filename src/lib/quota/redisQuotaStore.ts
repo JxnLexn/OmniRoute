@@ -32,7 +32,7 @@ import type {
   PoolUsageSnapshot,
   QuotaStore,
 } from "./types";
-import { buildPoolUsageSnapshot } from "./poolUsageSnapshot";
+import { readStorePoolUsage } from "./storePoolUsage";
 import { isStorableLedgerState, storedLedgerKeys } from "./percentLedger";
 
 // ---------------------------------------------------------------------------
@@ -330,57 +330,18 @@ export class RedisQuotaStore implements QuotaStore {
     return slidingWindowEffective(currTotal, prevTotal, nowMs, windowMs);
   }
 
-  /**
-   * Aggregate pool usage. Pool and allocation metadata come from SQLite (F2);
-   * rolling counters come from Redis.
-   */
   async poolUsage(poolId: string): Promise<PoolUsageSnapshot> {
-    const nowMs = Date.now();
-    const pool = getPool(poolId);
-
-    if (!pool) {
-      return {
-        poolId,
-        generatedAt: new Date(nowMs).toISOString(),
-        dimensions: [],
-      };
-    }
-
-    // Pool dimensions are not directly available here (they come from plan
-    // resolver). Return empty for now — REST routes (F8) call poolUsageWithDimensions.
-    return {
-      poolId,
-      generatedAt: new Date(nowMs).toISOString(),
-      dimensions: [],
-    };
+    return readStorePoolUsage(poolId);
   }
 
-  /**
-   * Build a PoolUsageSnapshot with explicit plan dimensions.
-   * Mirrors SqliteQuotaStore.poolUsageWithDimensions().
-   */
   async poolUsageWithDimensions(
     poolId: string,
     planDimensions: Array<{ unit: string; window: string; limit: number }>
   ): Promise<PoolUsageSnapshot> {
-    const nowMs = Date.now();
-    const pool = getPool(poolId);
-
-    if (!pool) {
-      return {
-        poolId,
-        generatedAt: new Date(nowMs).toISOString(),
-        dimensions: [],
-      };
-    }
-
-    return buildPoolUsageSnapshot(
-      poolId,
-      pool.allocations,
-      planDimensions,
-      (key, dim) => this.peek(key, dim),
-      nowMs
-    );
+    return readStorePoolUsage(poolId, {
+      dimensions: planDimensions,
+      peek: (key, dim) => this.peek(key, dim),
+    });
   }
 
   /**

@@ -277,3 +277,38 @@ test("sqliteQuotaStore: different keys are isolated", async () => {
   assert.ok(a < 110, `key-a should not see key-b's consumption, got ${a}`);
   assert.ok(b > 190, `key-b should have its own consumption, got ${b}`);
 });
+
+test("both stores distinguish missing pools and plan-free snapshots from allocated usage", async () => {
+  const { RedisQuotaStore } = await import("../../src/lib/quota/redisQuotaStore.ts");
+  const pool = poolsDb.createPool({
+    connectionId: "snapshot-parity",
+    name: "Snapshot parity",
+    allocations: [{ apiKeyId: "key", weight: 100, policy: "hard" }],
+  });
+  const dimensions = [{ unit: "tokens", window: "hourly", limit: 100 }];
+  for (const store of [
+    new sqliteQuotaStoreModule.SqliteQuotaStore(),
+    new RedisQuotaStore("redis://localhost:6399"),
+  ]) {
+    const reads: string[] = [];
+    store.peek = async (key, dim) => {
+      reads.push(key);
+      assert.equal(dim.poolId, pool.id);
+      return 23;
+    };
+    for (const snapshot of [
+      await store.poolUsage(pool.id),
+      await store.poolUsage("missing"),
+      await store.poolUsageWithDimensions("missing", dimensions),
+    ]) {
+      assert.deepEqual(snapshot.dimensions, []);
+      assert.equal("burnRate" in snapshot, false);
+      assert.equal(new Date(snapshot.generatedAt).toISOString(), snapshot.generatedAt);
+    }
+    assert.deepEqual(reads, []);
+    const usage = await store.poolUsageWithDimensions(pool.id, dimensions);
+    assert.deepEqual(reads, ["key"]);
+    assert.equal(usage.dimensions[0].consumedTotal, 23);
+    assert.equal(usage.dimensions[0].perKey[0].fairShare, 100);
+  }
+});

@@ -41,7 +41,8 @@ const STORES = ["src/lib/quota/sqliteQuotaStore.ts", "src/lib/quota/redisQuotaSt
 for (const store of STORES) {
   test(`${store} applies the equal-split fallback to effectiveWeight`, () => {
     const storeSource = read(store);
-    assert.match(storeSource, /return buildPoolUsageSnapshot\(/);
+    assert.match(storeSource, /return readStorePoolUsage\(poolId, \{/);
+    assert.match(read("src/lib/quota/storePoolUsage.ts"), /return buildPoolUsageSnapshot\(/);
     const src = read("src/lib/quota/poolUsageSnapshot.ts");
     assert.ok(
       /100 \/ allocations\.length/.test(src),
