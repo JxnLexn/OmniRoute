@@ -183,3 +183,40 @@ test("isComboModelVisible resolves an agy/ model without providerId against the 
   assert.equal(isComboModelVisible("agy/claude-opus-5-5-high", null, hiddenAgy), false);
   assert.equal(isComboModelVisible("antigravity/claude-opus-5-5-high", null, hiddenAgy), true);
 });
+
+test("visibility captures the default snapshot before the first candidate and refreshes on direct calls", async () => {
+  const { createComboModelVisibility, isComboModelVisible } =
+    await import("../../open-sse/services/combo/comboVisibility.ts");
+  const model = "claude-opus-5-5-high";
+  models.mergeModelCompatOverride("agy", model, { isHidden: true });
+  const captured = createComboModelVisibility();
+  assert.equal(isComboModelVisible(model, "agy"), false);
+  models.mergeModelCompatOverride("agy", model, { isHidden: false });
+  assert.equal(captured(model, "agy"), false);
+  assert.equal(captured(model, "antigravity"), true);
+  assert.equal(isComboModelVisible(model, "agy"), true);
+  assert.equal(createComboModelVisibility()(model, "agy"), true);
+});
+
+test("lookup construction is lazy and shared only by the same injected map", async () => {
+  const { createComboModelVisibility, isComboModelVisible } =
+    await import("../../open-sse/services/combo/comboVisibility.ts");
+  let reads = 0;
+  class ObservedMap extends Map<string, Set<string>> {
+    override get size() {
+      reads++;
+      return super.size;
+    }
+  }
+  const hidden = new ObservedMap([["agy", new Set(["claude-opus-5-5-high"])]]);
+  const visible = createComboModelVisibility(hidden);
+  const alsoVisible = createComboModelVisibility(hidden);
+  assert.equal(reads, 0);
+  assert.equal(visible("agy/claude-opus-5-5-high", "agy"), false);
+  assert.equal(reads, 1);
+  assert.equal(alsoVisible("antigravity/claude-opus-5-5-high", "antigravity"), true);
+  assert.equal(isComboModelVisible("agy/claude-opus-5-5-high", null, hidden), false);
+  assert.equal(reads, 1);
+  assert.equal(isComboModelVisible("agy/claude-opus-5-5-high", null, new ObservedMap()), true);
+  assert.equal(reads, 2);
+});
