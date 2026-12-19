@@ -52,8 +52,11 @@ test("buildPrompt flattens multi-turn history into a labeled transcript", () => 
 test("OneMinAiExecutor sends UNIFY_CHAT_WITH_AI with a flattened prompt and API-KEY header, and unwraps the JSON response", async () => {
   const executor = new OneMinAiExecutor();
   const originalFetch = globalThis.fetch;
-  const calls: Array<{ url: string; body: Record<string, unknown>; headers: Record<string, string> }> =
-    [];
+  const calls: Array<{
+    url: string;
+    body: Record<string, unknown>;
+    headers: Record<string, string>;
+  }> = [];
 
   globalThis.fetch = async (url, init: RequestInit = {}) => {
     calls.push({
@@ -173,4 +176,29 @@ test("OneMinAiExecutor maps upstream auth failures to OpenAI-style errors", asyn
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("OneMinAiExecutor drains queued content before the final unterminated event at EOF", async (t) => {
+  const executor = new OneMinAiExecutor();
+  t.mock.method(globalThis, "fetch", async () =>
+    sseResponse([
+      'event: content\ndata: {"content":"first"}\n\nevent: content\ndata: {"content":"second"}\n\nevent: content\ndata: {"content":"third"}',
+    ])
+  );
+  const result = await executor.execute({
+    model: "gpt-4o-mini",
+    body: { messages: [{ role: "user", content: "test" }] },
+    stream: true,
+    credentials: { apiKey: "test" },
+    signal: AbortSignal.timeout(10000),
+    log: null,
+  });
+  const text = await result.response.text();
+  assert.deepEqual(text.match(/first|second|third|"finish_reason":"stop"|\[DONE\]/g), [
+    "first",
+    "second",
+    "third",
+    '"finish_reason":"stop"',
+    "[DONE]",
+  ]);
 });

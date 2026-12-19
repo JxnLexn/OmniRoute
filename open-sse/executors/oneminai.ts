@@ -272,26 +272,23 @@ function translateSseStream(
     }
   };
 
+  // Deliver one queued chunk per pull before surfacing a terminal error or EOF.
+  const deliverPending = (controller: ReadableStreamDefaultController<Uint8Array>): boolean => {
+    if (downstreamCancelled) return true;
+    if (pendingChunks.length > 0) {
+      controller.enqueue(pendingChunks.shift()!);
+      return true;
+    }
+    if (!terminalError && !finished) return false;
+    releaseReader();
+    if (terminalError) controller.error(terminalError);
+    else controller.close();
+    return true;
+  };
+
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
-      if (downstreamCancelled) return;
-
-      if (pendingChunks.length > 0) {
-        controller.enqueue(pendingChunks.shift()!);
-        return;
-      }
-
-      if (terminalError) {
-        releaseReader();
-        controller.error(terminalError);
-        return;
-      }
-
-      if (finished) {
-        releaseReader();
-        controller.close();
-        return;
-      }
+      if (deliverPending(controller)) return;
 
       readInFlight = true;
       try {
@@ -312,16 +309,7 @@ function translateSseStream(
           processBufferedEvents();
         }
 
-        if (downstreamCancelled) return;
-        if (pendingChunks.length > 0) {
-          controller.enqueue(pendingChunks.shift()!);
-        } else if (terminalError) {
-          releaseReader();
-          controller.error(terminalError);
-        } else if (finished) {
-          releaseReader();
-          controller.close();
-        }
+        deliverPending(controller);
       } catch (error) {
         releaseReader();
         if (!downstreamCancelled) controller.error(error);
