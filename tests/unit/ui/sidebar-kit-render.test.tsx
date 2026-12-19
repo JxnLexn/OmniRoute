@@ -18,8 +18,10 @@ process.env.NEXT_PUBLIC_OMNIROUTE_E2E_MODE = "1";
 vi.setConfig({ testTimeout: 30_000 });
 const nav = vi.hoisted(() => ({ pathname: "/home" }));
 vi.mock("next/navigation", () => ({ usePathname: () => nav.pathname }));
+type MockLinkProps = React.ComponentProps<"a"> & Pick<import("next/link").LinkProps, "prefetch">;
+
 vi.mock("next/link", () => ({
-  default: ({ href, children, prefetch: _p, ...p }: any) => (
+  default: ({ href, children, prefetch: _p, ...p }: MockLinkProps) => (
     <a href={href} {...p}>
       {children}
     </a>
