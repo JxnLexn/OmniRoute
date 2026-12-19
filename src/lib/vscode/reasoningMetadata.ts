@@ -234,3 +234,30 @@ export function buildReasoningConfigSchema(
     },
   };
 }
+
+export function buildReasoningFields(model: VscodeCatalogModel) {
+  const reasoningEffortValues = getReasoningEffortValues(model);
+  if (!reasoningEffortValues) return undefined;
+
+  const selectedReasoningEffort =
+    inferSelectedReasoningEffort(model, reasoningEffortValues) || "none";
+  const defaultReasoningEffort = getDefaultReasoningEffort(model, reasoningEffortValues);
+  const supportedReasoningEfforts =
+    reasoningEffortValues.length > 0
+      ? buildSupportedReasoningEfforts(reasoningEffortValues)
+      : undefined;
+  const configSchema = defaultReasoningEffort
+    ? buildReasoningConfigSchema(reasoningEffortValues, defaultReasoningEffort)
+    : undefined;
+
+  return {
+    supports_reasoning_effort: reasoningEffortValues,
+    supportsReasoningEffort: reasoningEffortValues,
+    supportedReasoningEfforts,
+    defaultReasoningEffort,
+    selected_reasoning_effort: selectedReasoningEffort,
+    selectedReasoningEffort: selectedReasoningEffort,
+    ...(configSchema ? { configurationSchema: configSchema } : {}),
+    ...(configSchema ? { configSchema } : {}),
+  };
+}

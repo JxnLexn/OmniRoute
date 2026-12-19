@@ -1,14 +1,6 @@
 import { getProviderConnections } from "@/lib/db/providers";
 import { getCanonicalModelMetadata } from "@/lib/modelMetadataRegistry";
-import {
-  buildReasoningConfigSchema,
-  buildSupportedReasoningEfforts,
-  getDefaultReasoningEffort,
-  getReasoningVariantBaseModelId,
-  getReasoningEffortValues,
-  inferSelectedReasoningEffort,
-  type VscodeCatalogModel,
-} from "./reasoningMetadata";
+import { buildReasoningFields, getReasoningVariantBaseModelId } from "./reasoningMetadata";
 import { parseVscodeServiceTierVariantModelId } from "./serviceTierVariants";
 import { getFamilyFirstPublishedModelId } from "./familyFirstModelIds";
 
@@ -76,36 +68,6 @@ function getOllamaModelFamily(model: OpenAiCatalogModel, canonicalFamily?: strin
   return typeof model.owned_by === "string" && model.owned_by.trim().length > 0
     ? model.owned_by.trim()
     : "omniroute";
-}
-
-function buildReasoningFields(model: OpenAiCatalogModel) {
-  const reasoningEffortValues = getReasoningEffortValues(model as VscodeCatalogModel);
-  if (!reasoningEffortValues) return undefined;
-
-  const selectedReasoningEffort =
-    inferSelectedReasoningEffort(model as VscodeCatalogModel, reasoningEffortValues) || "none";
-  const defaultReasoningEffort = getDefaultReasoningEffort(
-    model as VscodeCatalogModel,
-    reasoningEffortValues
-  );
-  const supportedReasoningEfforts =
-    reasoningEffortValues.length > 0
-      ? buildSupportedReasoningEfforts(reasoningEffortValues)
-      : undefined;
-  const configSchema = defaultReasoningEffort
-    ? buildReasoningConfigSchema(reasoningEffortValues, defaultReasoningEffort)
-    : undefined;
-
-  return {
-    supports_reasoning_effort: reasoningEffortValues,
-    supportsReasoningEffort: reasoningEffortValues,
-    supportedReasoningEfforts,
-    defaultReasoningEffort,
-    selected_reasoning_effort: selectedReasoningEffort,
-    selectedReasoningEffort: selectedReasoningEffort,
-    ...(configSchema ? { configurationSchema: configSchema } : {}),
-    ...(configSchema ? { configSchema } : {}),
-  };
 }
 
 export function toOllamaTagModel(model: OpenAiCatalogModel, mode: "grouped" | "raw") {
