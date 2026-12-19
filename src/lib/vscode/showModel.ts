@@ -1,12 +1,5 @@
 import { getCanonicalModelMetadata } from "@/lib/modelMetadataRegistry";
-import {
-  buildReasoningConfigSchema,
-  buildSupportedReasoningEfforts,
-  getDefaultReasoningEffort,
-  getReasoningEffortValues,
-  inferSelectedReasoningEffort,
-  type VscodeCatalogModel,
-} from "./reasoningMetadata";
+import { buildReasoningFields } from "./reasoningMetadata";
 import { parseVscodeServiceTierVariantModelId } from "./serviceTierVariants";
 import {
   getFamilyFirstModelCandidates,
@@ -100,36 +93,6 @@ function buildCapabilities(model: OpenAiCatalogModel): string[] {
   if (model.capabilities?.tool_calling) capabilities.push("tools");
   if (model.capabilities?.reasoning || model.capabilities?.thinking) capabilities.push("thinking");
   return capabilities;
-}
-
-function buildReasoningFields(model: OpenAiCatalogModel) {
-  const reasoningEffortValues = getReasoningEffortValues(model as VscodeCatalogModel);
-  if (!reasoningEffortValues) return undefined;
-
-  const selectedReasoningEffort =
-    inferSelectedReasoningEffort(model as VscodeCatalogModel, reasoningEffortValues) || "none";
-  const defaultReasoningEffort = getDefaultReasoningEffort(
-    model as VscodeCatalogModel,
-    reasoningEffortValues
-  );
-  const supportedReasoningEfforts =
-    reasoningEffortValues.length > 0
-      ? buildSupportedReasoningEfforts(reasoningEffortValues)
-      : undefined;
-  const configSchema = defaultReasoningEffort
-    ? buildReasoningConfigSchema(reasoningEffortValues, defaultReasoningEffort)
-    : undefined;
-
-  return {
-    supports_reasoning_effort: reasoningEffortValues,
-    supportsReasoningEffort: reasoningEffortValues,
-    supportedReasoningEfforts,
-    defaultReasoningEffort,
-    selected_reasoning_effort: selectedReasoningEffort,
-    selectedReasoningEffort: selectedReasoningEffort,
-    ...(configSchema ? { configurationSchema: configSchema } : {}),
-    ...(configSchema ? { configSchema } : {}),
-  };
 }
 
 type ReasoningFields = ReturnType<typeof buildReasoningFields>;
