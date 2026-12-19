@@ -254,3 +254,47 @@ describe("DoubaoWebExecutor", () => {
     }
   });
 });
+
+describe("Dola SSE output", () => {
+  const request = {
+    model: "dola-speed",
+    body: { messages: [{ role: "user", content: "hi" }] },
+    stream: true,
+    credentials: { apiKey: "sessionid=sid; ttwid=tt; s_v_web_id=verify_abc" },
+    signal: null,
+    log: null,
+  };
+
+  for (const explicit of [true, false]) {
+    it(`emits a single completion marker with explicit end = ${explicit}`, async (t) => {
+      const data = { content: { content_block: [{ content: { text_block: { text: "Hello" } } }] } };
+      const raw =
+        "event: STREAM_MSG_NOTIFY\ndata: " +
+        JSON.stringify(data) +
+        "\n\n" +
+        (explicit ? "event: SSE_REPLY_END\ndata: {}\n\n" : "");
+      t.mock.method(
+        globalThis,
+        "fetch",
+        async () => new Response(raw, { headers: { "Content-Type": "text/event-stream" } })
+      );
+      const { response } = await new mod.DoubaoWebExecutor().execute(request);
+      const text = await response.text();
+      assert.match(text, /Hello/);
+      assert.equal(text.match(/data: \[DONE\]/g)?.length, 1);
+    });
+  }
+
+  it("propagates terminal errors instead of closing normally", async (t) => {
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async () =>
+        new Response('event: STREAM_ERROR\ndata: {"message":"test failure"}\n\n', {
+          headers: { "Content-Type": "text/event-stream" },
+        })
+    );
+    const { response } = await new mod.DoubaoWebExecutor().execute(request);
+    await assert.rejects(response.text(), /test failure/);
+  });
+});

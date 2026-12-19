@@ -496,6 +496,32 @@ export class DoubaoWebExecutor extends BaseExecutor {
         }
         let buffer = "";
         let errored = false;
+        const emitText = (text: string) => {
+          controller.enqueue(
+            encoder.encode(`data: ${JSON.stringify(openAiChunk(modelId, text))}\n\n`)
+          );
+        };
+
+        const processBlocks = (blocks: string[]) => {
+          for (const block of blocks) {
+            const event = parseSseBlock(block);
+            if (!event) continue;
+            if (event.event === "STREAM_ERROR") {
+              const message = extractDolaError(event.data) || "Dola stream error";
+              errored = true;
+              controller.error(new Error(message));
+              return;
+            }
+            for (const text of extractDolaTextDeltas(event.data, state)) {
+              emitText(text);
+            }
+            if (event.event === "SSE_REPLY_END") {
+              sentDone = true;
+              controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            }
+          }
+        };
+
         try {
           while (true) {
             const { done, value } = await reader.read();
@@ -504,25 +530,8 @@ export class DoubaoWebExecutor extends BaseExecutor {
             const blocks = buffer.split(/\r?\n\r?\n/);
             buffer = blocks.pop() || "";
 
-            for (const block of blocks) {
-              const event = parseSseBlock(block);
-              if (!event) continue;
-              if (event.event === "STREAM_ERROR") {
-                const message = extractDolaError(event.data) || "Dola stream error";
-                errored = true;
-                controller.error(new Error(message));
-                return;
-              }
-              for (const text of extractDolaTextDeltas(event.data, state)) {
-                controller.enqueue(
-                  encoder.encode(`data: ${JSON.stringify(openAiChunk(modelId, text))}\n\n`)
-                );
-              }
-              if (event.event === "SSE_REPLY_END") {
-                sentDone = true;
-                controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-              }
-            }
+            processBlocks(blocks);
+            if (errored) return;
           }
         } catch (err) {
           if (!signal?.aborted) {
@@ -532,11 +541,7 @@ export class DoubaoWebExecutor extends BaseExecutor {
           return;
         } finally {
           if (errored) return;
-          for (const text of flushDolaTextExtractionState(state)) {
-            controller.enqueue(
-              encoder.encode(`data: ${JSON.stringify(openAiChunk(modelId, text))}\n\n`)
-            );
-          }
+          for (const text of flushDolaTextExtractionState(state)) emitText(text);
           if (!sentDone) controller.enqueue(encoder.encode("data: [DONE]\n\n"));
           controller.close();
         }
