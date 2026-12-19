@@ -51,7 +51,9 @@ async function fixture(
       join(dir, "api.mjs"),
       `export const calls = [];
 export async function apiFetch(url, options) {
-  calls.push({url, method: options.method, body: options.body});
+  const call = { url, method: options.method };
+  if (Object.hasOwn(options, "body")) call.body = options.body;
+  calls.push(call);
   return new Response("{}", {headers: {"content-type": "application/json"}});
 }`
     );
@@ -83,6 +85,24 @@ test("undeclared placeholders become required CLI options and encode each path s
         method: "PATCH",
         body: { enabled: true },
       },
+    ]);
+  });
+});
+
+test("only operations with a request body pass a body property to apiFetch", async () => {
+  const get = {
+    operationId: "listWidgets",
+    tags: ["Widgets"],
+    responses: { "200": { description: "ok" } },
+  };
+  await fixture("/api/widgets", { get, patch: operation() }, async (program, calls) => {
+    await program.parseAsync(["widgets", "list-widgets"], { from: "user" });
+    await program.parseAsync(["widgets", "update-widget", "--body", '{"enabled":false}'], {
+      from: "user",
+    });
+    assert.deepEqual(calls, [
+      { url: "/api/widgets", method: "GET" },
+      { url: "/api/widgets", method: "PATCH", body: { enabled: false } },
     ]);
   });
 });
