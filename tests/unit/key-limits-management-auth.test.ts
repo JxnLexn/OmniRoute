@@ -296,3 +296,26 @@ test("regression guard: GET /api/v1/quotas/check still answers an inference key"
   assert.equal(body.allowed, true);
   assert.equal(body.provider, "quota-open");
 });
+
+for (const surface of SURFACES.filter((entry) => entry.writes)) {
+  test(surface.name + " preserves existing limits on malformed JSON and invalid caps", async () => {
+    seedOperatorCaps();
+    const before = storedCaps();
+    const headers = bearer(manageKey.key);
+    const malformed = await surface.invoke(
+      async (url, method) => new Request(url, { method, headers, body: "{" })
+    );
+    assert.equal(malformed.status, 400);
+    assert.deepEqual(await malformed.json(), { error: "Invalid JSON body" });
+    const invalid = await surface.invoke((url, method) =>
+      plainRequest(headers)(url, method, { dailyIssueLimit: 0, hourlyIssueLimit: 1.5 })
+    );
+    assert.equal(invalid.status, 400);
+    const body = await invalid.json();
+    assert.deepEqual(
+      body.error.details.map((item: { field: string }) => item.field),
+      ["dailyIssueLimit", "hourlyIssueLimit"]
+    );
+    assert.deepEqual(storedCaps(), before);
+  });
+}

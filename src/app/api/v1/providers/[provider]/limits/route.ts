@@ -1,18 +1,11 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
 import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
-import { isValidationFailure, validateBody } from "@/shared/validation/helpers";
+import { readIssuanceLimitBody } from "@/app/api/v1/_helpers/issuanceLimitBody";
 import { setProviderKeyLimit, getProviderKeyLimit } from "@/lib/db/registeredKeys";
 
 // Issuance caps are operator configuration read by POST /api/v1/registered-keys, so this route
 // takes the same management credential — see ../../../registered-keys/route.ts for why the guard
 // is explicit here.
-
-const limitsSchema = z.object({
-  maxActiveKeys: z.number().int().positive().nullable().optional(),
-  dailyIssueLimit: z.number().int().positive().nullable().optional(),
-  hourlyIssueLimit: z.number().int().positive().nullable().optional(),
-});
 
 /**
  * GET /api/v1/providers/[provider]/limits
@@ -35,17 +28,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ prov
   const authError = await requireManagementAuth(request);
   if (authError) return authError;
 
-  let rawBody: unknown;
-  try {
-    rawBody = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
-
-  const validation = validateBody(limitsSchema, rawBody);
-  if (isValidationFailure(validation)) {
-    return NextResponse.json({ error: validation.error }, { status: 400 });
-  }
+  const validation = await readIssuanceLimitBody(request);
+  if (validation instanceof Response) return validation;
 
   const { provider } = await params;
   setProviderKeyLimit(provider, validation.data);
