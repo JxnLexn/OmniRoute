@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { MODEL_SPECS } from "../../src/shared/constants/modelSpecs.ts";
 
 import {
   CLAUDE_EFFORT_VARIANT_LEVELS,
@@ -270,5 +271,28 @@ test("CLAUDE_EFFORT_SUFFIX_RE stays in sync across claudeEffortVariants/noThinki
       2,
       `ccDiscoveryAliases must still mirror a non-effort-suffix-looking id ("${suffix}")`
     );
+  }
+});
+
+test("explicit no-think overrides do not change Claude effort eligibility", () => {
+  const claude = MODEL_SPECS["claude-opus-4-5"];
+  const other = MODEL_SPECS["gpt-5.5"];
+  try {
+    MODEL_SPECS["claude-opus-4-5"] = { ...claude, supportsThinking: true, noThinkingAlias: false };
+    MODEL_SPECS["gpt-5.5"] = {
+      ...other,
+      supportsThinking: false,
+      rejectsThinkingDisabled: true,
+      noThinkingAlias: true,
+    };
+    assert.equal(shouldExposeNoThinkingAlias(mk("provider/nested/CLAUDE-opus-4-5")), false);
+    assert.equal(isKnownClaudeEffortBaseModel("CLAUDE-opus-4-5"), true);
+    assert.equal(shouldExposeNoThinkingAlias(mk("provider/gpt-5.5")), true);
+    assert.equal(isKnownClaudeEffortBaseModel("gpt-5.5"), false);
+    assert.equal(shouldExposeNoThinkingAlias(mk("provider/gpt-5.5-high")), false);
+    assert.equal(shouldExposeNoThinkingAlias(mk("no-think/provider/gpt-5.5")), false);
+  } finally {
+    MODEL_SPECS["claude-opus-4-5"] = claude;
+    MODEL_SPECS["gpt-5.5"] = other;
   }
 });

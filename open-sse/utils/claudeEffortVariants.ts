@@ -29,10 +29,10 @@
  * the catalog. Kiro's Opus 5 also exposes its provider-native Max tier. Ultra
  * remains a Codex-only preset and is not synthesized here.
  */
-import { getModelSpec } from "@/shared/constants/modelSpecs";
 import { extendCodexGpt56EffortValues } from "@/shared/reasoning/effortStandardization";
 import { supportsXHighEffort } from "../config/providerModels.ts";
 import { isAntigravityClaudeTierFamilyBase } from "./antigravityLiteralModelIds.ts";
+import { bareModelName, isClaudeThinkingEligible } from "./claudeThinkingEligibility.ts";
 import { isDevinLiteralModelIdProvider } from "./devinLiteralModelIds.ts";
 
 /** Base reasoning-effort levels advertised for every effort-capable Claude model. */
@@ -54,7 +54,6 @@ const CLAUDE_EFFORT_SUFFIX_RE = /-(?:xhigh|high|medium|low)$/i;
 // Excluded separately (not via CLAUDE_EFFORT_SUFFIX_RE) so a second catalog
 // pass never re-synthesizes low/medium/high/xhigh/max on top of it.
 const KIRO_OPUS_5_MAX_VARIANT_RE = /^claude-opus-5-max$/i;
-const CLAUDE_NAME_RE = /claude/i;
 const NO_THINKING_PREFIX = "no-think/";
 
 interface CatalogModelEntry {
@@ -63,12 +62,6 @@ interface CatalogModelEntry {
   name?: unknown;
   root?: unknown;
   [key: string]: unknown;
-}
-
-/** Strip a `<provider>/` prefix to get the bare model name for spec lookup. */
-function bareModelName(id: string): string {
-  const slash = id.lastIndexOf("/");
-  return slash >= 0 ? id.slice(slash + 1) : id;
 }
 
 /** Human label for an effort level, matching the VS Code catalog casing. */
@@ -84,8 +77,7 @@ export function formatClaudeEffortLabel(level: string): string {
  * dispatch-time stripping should unwind one back to this model.
  */
 export function isKnownClaudeEffortBaseModel(bareModelId: string): boolean {
-  const spec = getModelSpec(bareModelId);
-  return spec?.supportsThinking === true && CLAUDE_NAME_RE.test(bareModelId);
+  return isClaudeThinkingEligible(bareModelId, "effort");
 }
 
 /**
