@@ -109,11 +109,13 @@ export function loadProviderCredentials<T extends Record<string, unknown>>(provi
     console.log(
       `[CREDENTIALS] ${isReload ? "Reloaded" : "Loaded"} external credentials: ${overrideCount} field(s) from ${credPath}`
     );
-  } catch (err) {
-    const reason =
-      err instanceof SyntaxError
-        ? "Invalid JSON format"
-        : (err as NodeJS.ErrnoException).code || "read error";
+  } catch (err: unknown) {
+    let reason = "read error";
+    if (err instanceof SyntaxError) {
+      reason = "Invalid JSON format";
+    } else if (err && typeof err === "object" && "code" in err) {
+      reason = `${err.code || reason}`;
+    }
     console.log(`[CREDENTIALS] Error reading credentials file (${reason}). Using defaults.`);
   }
 
