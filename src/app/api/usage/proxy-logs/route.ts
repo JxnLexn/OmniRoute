@@ -21,7 +21,7 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
 
-    const filters: Record<string, any> = {};
+    const filters: Parameters<typeof getProxyLogs>[0] = {};
     if (searchParams.get("status")) filters.status = searchParams.get("status");
     if (searchParams.get("type")) filters.type = searchParams.get("type");
     if (searchParams.get("provider")) filters.provider = searchParams.get("provider");
