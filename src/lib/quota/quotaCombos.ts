@@ -151,6 +151,13 @@ async function resolveProviderModelIds(provider: string, connId: string): Promis
   return Array.from(modelIds);
 }
 
+// Both pruning and removal must stay within the same group and provider.
+function matchesQuotaScope(name: unknown, groupSlug: string, provider: string): name is string {
+  if (typeof name !== "string" || !name || !isQuotaModelName(name)) return false;
+  const parsed = parseQuotaModelName(name);
+  return parsed !== null && parsed.groupSlug === groupSlug && parsed.provider === provider;
+}
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -284,16 +291,8 @@ export async function syncQuotaCombos(poolId: string): Promise<void> {
   }
 
   for (const combo of allCombos) {
-    const name = typeof combo.name === "string" ? combo.name : null;
-    if (!name) continue;
-    if (!isQuotaModelName(name)) continue;
-
-    const parsed = parseQuotaModelName(name);
-    if (!parsed) continue;
-
-    // B4: provider-scoped prune — only prune combos for THIS group+provider.
-    if (parsed.groupSlug !== groupSlug) continue;
-    if (parsed.provider !== poolProvider) continue;
+    const name = combo.name;
+    if (!matchesQuotaScope(name, groupSlug, poolProvider)) continue;
 
     // Belongs to this group+provider but not produced by any current connection → prune.
     if (!desiredNames.has(name)) {
@@ -440,16 +439,8 @@ export async function removeQuotaCombosForPool(poolId: string): Promise<void> {
   }
 
   for (const combo of allCombos) {
-    const name = typeof combo.name === "string" ? combo.name : null;
-    if (!name) continue;
-    if (!isQuotaModelName(name)) continue;
-
-    const parsed = parseQuotaModelName(name);
-    if (!parsed) continue;
-
-    // B4: only delete combos for this group+provider.
-    if (parsed.groupSlug !== groupSlug) continue;
-    if (parsed.provider !== poolProvider) continue;
+    const name = combo.name;
+    if (!matchesQuotaScope(name, groupSlug, poolProvider)) continue;
 
     try {
       await deleteComboByName(name);
