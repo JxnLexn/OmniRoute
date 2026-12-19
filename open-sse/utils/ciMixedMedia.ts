@@ -84,7 +84,7 @@ export function normalizeCIMixedMedia(body: Record<string, unknown>): Record<str
   /** Walk bounded request content recursively, retaining unrecognized object fields. */
   const visit = (value: unknown, depth = 0): unknown => {
     if (depth > 32) return value;
-    if (Array.isArray(value)) return value.map((entry) => visit(entry, depth + 1));
+    if (Array.isArray(value)) return value.map((entry: unknown) => visit(entry, depth + 1));
     if (!isRecord(value)) return value;
     const normalized = normalizeAudio(value, () => ++index) ?? normalizeVideo(value, () => ++index);
     if (normalized) return normalized;
