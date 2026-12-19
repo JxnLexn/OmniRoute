@@ -80,3 +80,22 @@ test("absent provider falls back without throwing", async () => {
     })
   );
 });
+
+test("awaiting completion includes cost construction and tolerates invalid usage", async () => {
+  let reads = 0;
+  const pending = scheduleQuotaShareConsumption({
+    apiKeyId: "key-1",
+    connectionId: "conn-1",
+    provider: "openai",
+    estimatedCost: 0.1,
+    usage: {
+      get prompt_tokens() {
+        reads++;
+        throw new Error("invalid token count");
+      },
+    },
+  });
+  assert.equal(reads, 0);
+  await assert.doesNotReject(pending);
+  assert.equal(reads, 1);
+});

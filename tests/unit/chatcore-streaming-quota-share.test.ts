@@ -93,3 +93,30 @@ test("valid 200 stream resolves cost via injected calculateCost", async () => {
   assert.equal(calls[0].provider, "deepseek");
   assert.equal(calls[0].model, "deepseek-chat");
 });
+
+test("billable failed streams capture IDs synchronously and price the served model once", async () => {
+  const prices: unknown[] = [];
+  const usage = { prompt_tokens: 4, completion_tokens: 2 };
+  const completion: Parameters<typeof scheduleStreamingQuotaShareConsumption>[0] = {
+    apiKeyId: "key-1",
+    connectionId: "conn-1",
+    provider: null,
+    model: "served",
+    streamUsage: usage,
+    streamStatus: 502,
+    billFailedUsage: true,
+    serviceTier: "priority",
+    calculateCost: async (...args) => {
+      prices.push(args);
+      throw new Error("pricing unavailable");
+    },
+  };
+  const result = scheduleStreamingQuotaShareConsumption(completion);
+  completion.apiKeyId = null;
+  completion.connectionId = null;
+  assert.equal(result, undefined);
+  assert.equal(prices.length, 0);
+  await waitFor(() => prices.length > 0);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(prices, [["unknown", "served", usage, { serviceTier: "priority" }]]);
+});
