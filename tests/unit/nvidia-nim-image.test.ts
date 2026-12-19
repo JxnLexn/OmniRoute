@@ -60,7 +60,10 @@ test("handleImageGeneration(nvidia/flux.1-schnell): URL construction + minimal b
     });
 
     assert.equal(result.success, true);
-    assert.equal(capturedUrl, "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell");
+    assert.equal(
+      capturedUrl,
+      "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell"
+    );
     assert.equal(capturedOptions.method, "POST");
     assert.equal(capturedOptions.headers.Authorization, "Bearer nv-token");
     assert.equal(capturedOptions.headers.Accept, "application/json");
@@ -150,6 +153,21 @@ test("buildNvidiaNimRequestBody(flux.1-dev): omits input image in base mode", ()
     cfg_scale: 1.1,
     seed: 0,
     steps: 50,
+  });
+});
+
+test("FLUX.1 Dev accepts both size boundaries and drops the pair for an off-step height", () => {
+  const model = "black-forest-labs/flux.1-dev";
+  const request = { prompt: "A lake", size: "768x1344" };
+  assert.deepEqual(buildNvidiaNimRequestBody(model, request), {
+    prompt: "A lake",
+    mode: "base",
+    width: 768,
+    height: 1344,
+  });
+  assert.deepEqual(buildNvidiaNimRequestBody(model, { ...request, width: 768, height: 1343 }), {
+    prompt: "A lake",
+    mode: "base",
   });
 });
 

@@ -74,6 +74,15 @@ function isFlux1DevDimension(value: number): boolean {
   return Number.isInteger(value) && value >= 768 && value <= 1344 && value % 64 === 0;
 }
 
+function dimensionsForModel(model: string, body: Record<string, unknown>) {
+  const dimensions = parseDimensions(body);
+  if (!dimensions || model === FLUX_1_KONTEXT_DEV) return null;
+  if (model !== FLUX_1_DEV) return dimensions;
+  return isFlux1DevDimension(dimensions.width) && isFlux1DevDimension(dimensions.height)
+    ? dimensions
+    : null;
+}
+
 /**
  * Build the per-model NIM request body. Each FLUX family member on NIM accepts a
  * slightly different parameter set:
@@ -90,16 +99,10 @@ export function buildNvidiaNimRequestBody(
   body: Record<string, unknown>
 ): Record<string, unknown> {
   const req: Record<string, unknown> = { prompt: body.prompt };
-  const dimensions = parseDimensions(body);
-
-  if (dimensions && model !== FLUX_1_KONTEXT_DEV) {
-    if (
-      model !== FLUX_1_DEV ||
-      (isFlux1DevDimension(dimensions.width) && isFlux1DevDimension(dimensions.height))
-    ) {
-      req.width = dimensions.width;
-      req.height = dimensions.height;
-    }
+  const dimensions = dimensionsForModel(model, body);
+  if (dimensions) {
+    req.width = dimensions.width;
+    req.height = dimensions.height;
   }
 
   if (model === FLUX_1_DEV) {
