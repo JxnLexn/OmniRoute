@@ -24,12 +24,22 @@ vi.mock("@/shared/components", () => ({
       {children}
     </button>
   ),
-  ModelSelectModal: () => <div data-testid="ModelSelectModal" />,
+  ModelSelectModal: ({
+    isOpen,
+    onSelect,
+  }: {
+    isOpen: boolean;
+    onSelect: (model: string) => void;
+  }) =>
+    isOpen ? (
+      <button type="button" onClick={() => onSelect("example/new")}>
+        Choose model
+      </button>
+    ) : null,
 }));
 
-const { default: HermesAgentToolCard } = await import(
-  "@/app/(dashboard)/dashboard/cli-code/components/HermesAgentToolCard"
-);
+const { default: HermesAgentToolCard } =
+  await import("@/app/(dashboard)/dashboard/cli-code/components/HermesAgentToolCard");
 
 const SETTINGS_ENDPOINT = "/api/cli-tools/hermes-agent-settings";
 const containers: HTMLElement[] = [];
@@ -115,4 +125,34 @@ describe("HermesAgentToolCard — config-load effect", () => {
     expect(settingsCalls).toBeLessThanOrEqual(2);
     expect(settingsCalls).toBeGreaterThanOrEqual(1);
   });
+});
+
+it("previews loaded roles and sends only pending selections when applying", async () => {
+  const container = renderExpandedCard();
+  await act(async () => {});
+  async function click(label: string) {
+    const button = Array.from(container.querySelectorAll("button")).find((el) =>
+      el.textContent?.endsWith(label)
+    );
+    expect(button?.disabled).toBe(false);
+    await act(async () => {
+      button?.click();
+    });
+  }
+  await click("preview");
+  await click("select");
+  await click("Choose model");
+  await click("preview");
+  await click("hermesApply");
+  const bodies = vi
+    .mocked(fetch)
+    .mock.calls.filter(([url, init]) => url === SETTINGS_ENDPOINT && init?.method === "POST")
+    .map(([, init]) => JSON.parse(String(init?.body)));
+  const base = { baseUrl: "http://localhost:20128", keyId: "key-1" };
+  const pending = [{ role: "default", model: "example/new" }];
+  expect(bodies).toEqual([
+    { ...base, selections: [{ role: "default", model: "openai/gpt-4o" }], preview: true },
+    { ...base, selections: pending, preview: true },
+    { ...base, selections: pending },
+  ]);
 });
