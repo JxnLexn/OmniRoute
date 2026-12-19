@@ -78,6 +78,113 @@ export function addAntigravityTextualToolCall(
   collected.finishReason = "tool_calls";
 }
 
+interface AntigravityPart {
+  thoughtSignature?: unknown;
+  thought_signature?: unknown;
+  functionCall?: { name?: unknown; id?: unknown; args?: unknown };
+  text?: unknown;
+  thought?: unknown;
+}
+
+function readThoughtSignature(part: AntigravityPart): string | null {
+  if (typeof part.thoughtSignature === "string" && part.thoughtSignature)
+    return part.thoughtSignature;
+  if (typeof part.thought_signature === "string" && part.thought_signature)
+    return part.thought_signature;
+  return null;
+}
+
+function collectPart(part: AntigravityPart, collected: AntigravityCollectedStream): void {
+  const partThoughtSig = readThoughtSignature(part);
+  if (partThoughtSig) {
+    collected.pendingThoughtSignature = partThoughtSig;
+  }
+
+  // Native function calls: Gemini 3.x/4.x responds to functionDeclarations with a
+  // native functionCall part (usually carrying a thoughtSignature), NOT the
+  // legacy "[Tool call: ...]" textual format. Dropping these left the collected
+  // stream empty on every tools request → synthetic 502 "Provider returned
+  // empty content" (Chatwit Captain Copilot / reply suggestion outage).
+  if (part.functionCall && typeof part.functionCall.name === "string") {
+    const fc = part.functionCall;
+    const name = part.functionCall.name;
+    const toolCallId =
+      typeof fc.id === "string" && fc.id.length > 0 ? fc.id : `${name}-${randomUUID()}`;
+    collected.toolCalls.push({
+      id: toolCallId,
+      index: collected.toolCalls.length,
+      type: "function",
+      function: {
+        name,
+        arguments: JSON.stringify(stripZeroWidth(fc.args ?? {})),
+      },
+    });
+    if (collected.pendingThoughtSignature) {
+      storeGeminiThoughtSignature(
+        buildGeminiThoughtSignatureKey(collected.signatureNamespace ?? null, toolCallId),
+        collected.pendingThoughtSignature
+      );
+      collected.pendingThoughtSignature = null;
+    }
+    collected.finishReason = "tool_calls";
+    return;
+  }
+  if (typeof part.text === "string" && !part.thought) {
+    const textualToolCall = parseAntigravityTextualToolCall(part.text);
+    if (textualToolCall) {
+      addAntigravityTextualToolCall(collected, textualToolCall);
+    } else {
+      collected.textContent += part.text;
+    }
+  }
+}
+
+function readUsage(um: {
+  thoughtsTokenCount?: number;
+  cachedContentTokenCount?: number;
+  promptTokenCount?: number;
+  candidatesTokenCount?: number;
+  totalTokenCount?: number;
+}) {
+  const thoughtsTokens = typeof um.thoughtsTokenCount === "number" ? um.thoughtsTokenCount : 0;
+  const cachedTokens =
+    typeof um.cachedContentTokenCount === "number" ? um.cachedContentTokenCount : 0;
+  return {
+    prompt_tokens: um.promptTokenCount || 0,
+    completion_tokens: (um.candidatesTokenCount || 0) + thoughtsTokens,
+    total_tokens: um.totalTokenCount || 0,
+    ...(thoughtsTokens > 0
+      ? { completion_tokens_details: { reasoning_tokens: thoughtsTokens } }
+      : {}),
+    ...(cachedTokens > 0 ? { prompt_tokens_details: { cached_tokens: cachedTokens } } : {}),
+  };
+}
+
+function collectCandidate(
+  candidate: { content?: { parts?: AntigravityPart[] }; finishReason?: unknown } | undefined,
+  collected: AntigravityCollectedStream
+): void {
+  if (candidate?.content?.parts) {
+    for (const part of candidate.content.parts) {
+      collectPart(part, collected);
+    }
+  }
+  // Preserve a tool-call finish reason: once a native `part.functionCall`
+  // (or textual tool call) has populated `toolCalls`, the candidate's own
+  // finish reason (often STOP) must not clobber it (#7037 — a tool-only
+  // response would otherwise report STOP and lose its tool-call signal).
+  if (candidate?.finishReason && collected.toolCalls.length === 0) {
+    collected.finishReason = normalizeOpenAICompatibleFinishReasonString(
+      String(candidate.finishReason).toLowerCase()
+    );
+  }
+}
+
+function readMarkdown(markdown: unknown, fallback: unknown): string {
+  if (typeof markdown === "string") return markdown;
+  return typeof fallback === "string" ? fallback : "";
+}
+
 export function processAntigravitySSEPayload(
   payload: string,
   collected: AntigravityCollectedStream,
@@ -86,91 +193,14 @@ export function processAntigravitySSEPayload(
   if (!payload || payload === "[DONE]") return;
   try {
     const parsed = JSON.parse(payload);
-    const markdown =
-      typeof parsed?.markdown === "string"
-        ? parsed.markdown
-        : typeof parsed?.response?.markdown === "string"
-          ? parsed.response.markdown
-          : null;
-    if (markdown) {
-      collected.textContent += markdown;
-    }
-    const candidate = parsed?.response?.candidates?.[0];
-    if (candidate?.content?.parts) {
-      for (const part of candidate.content.parts) {
-        const partThoughtSig =
-          typeof part.thoughtSignature === "string" && part.thoughtSignature.length > 0
-            ? part.thoughtSignature
-            : typeof part.thought_signature === "string" && part.thought_signature.length > 0
-              ? part.thought_signature
-              : null;
-        if (partThoughtSig) {
-          collected.pendingThoughtSignature = partThoughtSig;
-        }
+    if (parsed === null) return;
+    const response = parsed.response;
+    const markdown = readMarkdown(parsed.markdown, response?.markdown);
+    if (markdown) collected.textContent += markdown;
 
-        // Native function calls: Gemini 3.x/4.x responds to functionDeclarations with a
-        // native functionCall part (usually carrying a thoughtSignature), NOT the
-        // legacy "[Tool call: ...]" textual format. Dropping these left the collected
-        // stream empty on every tools request → synthetic 502 "Provider returned
-        // empty content" (Chatwit Captain Copilot / reply suggestion outage).
-        if (part.functionCall && typeof part.functionCall.name === "string") {
-          const fc = part.functionCall;
-          const toolCallId =
-            typeof fc.id === "string" && fc.id.length > 0 ? fc.id : `${fc.name}-${randomUUID()}`;
-          collected.toolCalls.push({
-            id: toolCallId,
-            index: collected.toolCalls.length,
-            type: "function",
-            function: {
-              name: fc.name,
-              arguments: JSON.stringify(stripZeroWidth(fc.args ?? {})),
-            },
-          });
-          if (collected.pendingThoughtSignature) {
-            storeGeminiThoughtSignature(
-              buildGeminiThoughtSignatureKey(collected.signatureNamespace ?? null, toolCallId),
-              collected.pendingThoughtSignature
-            );
-            collected.pendingThoughtSignature = null;
-          }
-          collected.finishReason = "tool_calls";
-          continue;
-        }
-        if (typeof part.text === "string" && !part.thought) {
-          const textualToolCall = parseAntigravityTextualToolCall(part.text);
-          if (textualToolCall) {
-            addAntigravityTextualToolCall(collected, textualToolCall);
-          } else {
-            collected.textContent += part.text;
-          }
-        }
-      }
-    }
-    // Preserve a tool-call finish reason: once a native `part.functionCall`
-    // (or textual tool call) has populated `toolCalls`, the candidate's own
-    // finish reason (often STOP) must not clobber it (#7037 — a tool-only
-    // response would otherwise report STOP and lose its tool-call signal).
-    if (candidate?.finishReason && collected.toolCalls.length === 0) {
-      collected.finishReason = normalizeOpenAICompatibleFinishReasonString(
-        String(candidate.finishReason).toLowerCase()
-      );
-    }
-    if (parsed?.response?.usageMetadata) {
-      const um = parsed.response.usageMetadata;
-      const thoughtsTokens = typeof um.thoughtsTokenCount === "number" ? um.thoughtsTokenCount : 0;
-      const cachedTokens =
-        typeof um.cachedContentTokenCount === "number" ? um.cachedContentTokenCount : 0;
-      collected.usage = {
-        prompt_tokens: um.promptTokenCount || 0,
-        completion_tokens: (um.candidatesTokenCount || 0) + thoughtsTokens,
-        total_tokens: um.totalTokenCount || 0,
-        ...(thoughtsTokens > 0
-          ? { completion_tokens_details: { reasoning_tokens: thoughtsTokens } }
-          : {}),
-        ...(cachedTokens > 0 ? { prompt_tokens_details: { cached_tokens: cachedTokens } } : {}),
-      };
-    }
-    if (Array.isArray(parsed?.remainingCredits)) {
+    collectCandidate(response?.candidates?.[0], collected);
+    if (response?.usageMetadata) collected.usage = readUsage(response.usageMetadata);
+    if (Array.isArray(parsed.remainingCredits)) {
       collected.remainingCredits = parsed.remainingCredits;
     }
   } catch {
