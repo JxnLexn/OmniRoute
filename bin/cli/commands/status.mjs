@@ -1,9 +1,7 @@
 import { printHeading } from "../io.mjs";
 import { resolveDataDir, resolveStoragePath } from "../data-dir.mjs";
-import { t } from "../i18n.mjs";
 import path from "node:path";
 import fs from "node:fs";
-import os from "node:os";
 import { fileURLToPath } from "node:url";
 
 // Resolve package.json from this file's location (global/npx installs run with an
