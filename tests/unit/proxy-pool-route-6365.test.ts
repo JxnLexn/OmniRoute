@@ -177,3 +177,22 @@ test("key scope is aliased to account", async () => {
   assert.equal(pool.length, 1);
   assert.equal(pool[0].proxyId, a);
 });
+
+for (const [method, handler, field] of [
+  ["PUT", PUT, "proxyId"],
+  ["DELETE", DELETE, "proxyId"],
+  ["PATCH", PATCH, "strategy"],
+] as const) {
+  test(method + " returns structured validation details for missing " + field, async () => {
+    await resetStorage();
+    const response = await handler(jsonRequest(method, { scope: "global" }));
+    assert.equal(response.status, 400);
+    const body = await response.json();
+    assert.equal(body.error.type, "invalid_request");
+    assert.equal(body.error.message, "Invalid request");
+    assert.deepEqual(
+      body.error.details.map((detail: { field: string }) => detail.field),
+      [field]
+    );
+  });
+}
