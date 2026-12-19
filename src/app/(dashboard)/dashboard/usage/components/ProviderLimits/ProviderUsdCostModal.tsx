@@ -46,7 +46,7 @@ interface ProviderWindowCostPayload {
 interface Props {
   isOpen: boolean;
   onClose: () => void;
-  connection: any;
+  connection: { provider: string; id?: string | null } | null;
   providerLabel: string;
   accountLabel: string;
 }
