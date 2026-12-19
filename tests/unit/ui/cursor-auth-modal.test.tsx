@@ -71,7 +71,8 @@ describe("CursorAuthModal", () => {
 
   it("shows an import failure in the error tone", async () => {
     const fetchMock = stubFetch(400);
-    render(<CursorAuthModal isOpen onClose={vi.fn()} />);
+    const onClose = vi.fn();
+    render(<CursorAuthModal isOpen onClose={onClose} />);
     await screen.findByRole("dialog", { name: "title" });
     fireEvent.click(screen.getByRole("button", { name: "tabImport" }));
 
@@ -87,6 +88,11 @@ describe("CursorAuthModal", () => {
     const message = await screen.findByText("Token rejected by Cursor");
     expect(message.className).toMatch(/\btext-error\b/);
     expect(message.parentElement?.className).toMatch(/\bbg-error\/10\b/);
+    expect(
+      (screen.getByRole("button", { name: "importToken" }) as HTMLButtonElement).disabled
+    ).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "cancel" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls.some(([u]) => String(u) === "/api/oauth/cursor/import")).toBe(true);
   });
 

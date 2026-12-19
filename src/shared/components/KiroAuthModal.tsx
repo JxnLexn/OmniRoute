@@ -6,6 +6,7 @@ import Icon from "./Icon";
 import { Spinner } from "./Loading";
 import Modal from "./Modal";
 import Button from "./Button";
+import ImportActions from "./ImportActions";
 import Input from "./Input";
 import Select from "./Select";
 
@@ -375,24 +376,14 @@ export default function KiroAuthModal({
                   inputClassName="font-mono text-sm"
                 />
 
-                {error && (
-                  <div className="bg-error/10 p-3 rounded-lg border border-error/30">
-                    <p className="text-sm text-error">{error}</p>
-                  </div>
-                )}
-
-                <div className="flex gap-2">
-                  <Button
-                    onClick={handleImportToken}
-                    fullWidth
-                    disabled={importing || !refreshToken.trim()}
-                  >
-                    {importing ? t("importing") : t("importToken")}
-                  </Button>
-                  <Button onClick={handleBack} variant="ghost" fullWidth>
-                    {t("back")}
-                  </Button>
-                </div>
+                <ImportActions
+                  error={error}
+                  disabled={importing || !refreshToken.trim()}
+                  submitLabel={importing ? t("importing") : t("importToken")}
+                  cancelLabel={t("back")}
+                  onSubmit={handleImportToken}
+                  onCancel={handleBack}
+                />
               </>
             )}
           </div>
@@ -426,24 +417,14 @@ export default function KiroAuthModal({
               hint={t("apiKeyRegionAutoDescription")}
             />
 
-            {error && (
-              <div className="bg-error/10 p-3 rounded-lg border border-error/30">
-                <p className="text-sm text-error">{error}</p>
-              </div>
-            )}
-
-            <div className="flex gap-2">
-              <Button
-                onClick={handleImportApiKey}
-                fullWidth
-                disabled={importingApiKey || !apiKey.trim()}
-              >
-                {importingApiKey ? t("validating") : t("validateAndSaveApiKey")}
-              </Button>
-              <Button onClick={handleBack} variant="ghost" fullWidth>
-                {t("back")}
-              </Button>
-            </div>
+            <ImportActions
+              error={error}
+              disabled={importingApiKey || !apiKey.trim()}
+              submitLabel={importingApiKey ? t("validating") : t("validateAndSaveApiKey")}
+              cancelLabel={t("back")}
+              onSubmit={handleImportApiKey}
+              onCancel={handleBack}
+            />
           </div>
         )}
       </div>

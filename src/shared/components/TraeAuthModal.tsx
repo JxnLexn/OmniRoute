@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 import { Field } from "@omniroute/ui-kit/field";
 import Modal from "./Modal";
 import Button from "./Button";
+import ImportActions from "./ImportActions";
 import Input from "./Input";
 import Textarea from "./Textarea";
 import { requestTraeAuthorizeState } from "@/shared/utils/traeAuthorizeState";
@@ -322,20 +323,14 @@ export default function TraeAuthModal({
           <Input label={t("region")} value={region} onChange={(e) => setRegion(e.target.value)} />
         </div>
 
-        {error && (
-          <div className="bg-error/10 p-3 rounded-lg border border-error/30">
-            <p className="text-sm text-error">{error}</p>
-          </div>
-        )}
-
-        <div className="flex gap-2">
-          <Button onClick={handleImportToken} fullWidth disabled={importing || !accessToken.trim()}>
-            {importing ? t("importing") : t("importToken")}
-          </Button>
-          <Button onClick={onClose} variant="ghost" fullWidth>
-            {t("cancel")}
-          </Button>
-        </div>
+        <ImportActions
+          error={error}
+          disabled={importing || !accessToken.trim()}
+          submitLabel={importing ? t("importing") : t("importToken")}
+          cancelLabel={t("cancel")}
+          onSubmit={handleImportToken}
+          onCancel={onClose}
+        />
       </div>
     </Modal>
   );

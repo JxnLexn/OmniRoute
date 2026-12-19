@@ -6,6 +6,7 @@ import { Field } from "@omniroute/ui-kit/field";
 import { Spinner } from "./Loading";
 import Modal from "./Modal";
 import Button from "./Button";
+import ImportActions from "./ImportActions";
 import Input from "./Input";
 import Textarea from "./Textarea";
 import { errorMessageFromBody } from "@/shared/utils/fetchError";
@@ -372,24 +373,14 @@ export default function CursorAuthModal({
               inputClassName="font-mono text-sm"
             />
 
-            {error && (
-              <div className="bg-error/10 p-3 rounded-lg border border-error/30">
-                <p className="text-sm text-error">{error}</p>
-              </div>
-            )}
-
-            <div className="flex gap-2">
-              <Button
-                onClick={handleImportToken}
-                fullWidth
-                disabled={importing || !accessToken.trim()}
-              >
-                {importing ? t("importing") : t("importToken")}
-              </Button>
-              <Button onClick={handleClose} variant="ghost" fullWidth>
-                {t("cancel")}
-              </Button>
-            </div>
+            <ImportActions
+              error={error}
+              disabled={importing || !accessToken.trim()}
+              submitLabel={importing ? t("importing") : t("importToken")}
+              cancelLabel={t("cancel")}
+              onSubmit={handleImportToken}
+              onCancel={handleClose}
+            />
           </div>
         )}
       </div>
