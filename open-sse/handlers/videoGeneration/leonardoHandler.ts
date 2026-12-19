@@ -6,7 +6,6 @@
  * baseline — mirrors the existing `googleFlowHandler.ts` extraction.
  */
 
-import { saveCallLog } from "@/lib/usageDb";
 import {
   downloadUpstreamMedia,
   UPSTREAM_MEDIA_LIMITS,
@@ -14,6 +13,7 @@ import {
 } from "../../utils/remoteMediaFetch.ts";
 import { sanitizeErrorMessage } from "../../utils/error.ts";
 import { abortedVideoResult, POLL_ABORTED, pollJsonAfter } from "./abort.ts";
+import { logVideoCall } from "./videoCallLog.ts";
 
 // Catalog id -> Leonardo `model` enum for POST /generations-text-to-video. `phoenix` was the
 // old catalog id (an image model); it keeps working as Motion 2.0. Anything else passes
@@ -117,25 +117,6 @@ async function downloadLeonardoVideo(
   }
 }
 
-/** Logs one Leonardo video call; `error` is set on failures. */
-function logLeonardoVideoCall(
-  provider: string,
-  model: string,
-  startTime: number,
-  status: number,
-  error?: string
-) {
-  saveCallLog({
-    method: "POST",
-    path: "/v1/videos/generations",
-    status,
-    model: `${provider}/${model}`,
-    provider,
-    duration: Date.now() - startTime,
-    ...(error ? { error } : {}),
-  }).catch(() => {});
-}
-
 /** The handler result for a finished download: the mp4, an abort, or a logged failure. */
 function videoDownloadResult(
   buf: Awaited<ReturnType<typeof downloadLeonardoVideo>>,
@@ -168,7 +149,7 @@ export async function handleLeonardoVideoGeneration({
   const startTime = Date.now();
   const token = credentials?.apiKey || "";
   const fail = (status: number, error: string, logged = error) => {
-    logLeonardoVideoCall(provider, model, startTime, status, logged);
+    logVideoCall({ provider, model, startTime }, status, logged ? { error: logged } : {});
     return { success: false, status, error };
   };
   const res = await fetch(providerConfig.baseUrl, {
@@ -202,7 +183,7 @@ export async function handleLeonardoVideoGeneration({
     if (videoUrl) {
       const buf = await downloadLeonardoVideo(videoUrl, signal, downloadTimeoutMs);
       return videoDownloadResult(buf, fail, () =>
-        logLeonardoVideoCall(provider, model, startTime, 200)
+        logVideoCall({ provider, model, startTime }, 200)
       );
     }
     if (gen.status === "FAILED") return fail(502, "Leonardo video generation failed");

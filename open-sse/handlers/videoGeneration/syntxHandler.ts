@@ -1,7 +1,6 @@
 /**
  * SYNTX.ai (unofficial) video generation — POST /api/v1/video/generate.
  */
-import { saveCallLog } from "@/lib/usageDb";
 import { sanitizeErrorMessage } from "../../utils/error.ts";
 import {
   SyntxMediaError,
@@ -15,6 +14,7 @@ import {
   uploadSyntxMediaFile,
 } from "../../services/syntxMedia.ts";
 import { looksLikeJwt } from "../../services/syntxAuth.ts";
+import { logVideoCall } from "./videoCallLog.ts";
 
 function collectUrls(value: unknown): string[] {
   if (typeof value === "string" && value.trim()) return [value.trim()];
@@ -113,14 +113,7 @@ async function runSyntxVideoJob(options: {
         format: "mp4",
       }
     : { url, format: "mp4" };
-  saveCallLog({
-    method: "POST",
-    path: "/v1/videos/generations",
-    status: 200,
-    model: `${options.provider}/${options.model}`,
-    provider: options.provider,
-    duration: Date.now() - options.startTime,
-  }).catch(() => {});
+  logVideoCall(options, 200);
   options.log?.info?.("VIDEO", `SYNTX generated video via ${options.model}`);
   return { success: true, data: { created: Math.floor(Date.now() / 1000), data: [item] } };
 }
