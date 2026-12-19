@@ -78,7 +78,10 @@ test("parseGeminiModelsList maps embeddings without advertising unsupported Gemi
   assert.deepEqual(models.find((m) => m.id === "text-embedding-004")!.supportedEndpoints, [
     "embeddings",
   ]);
-  assert.equal(models.some((m) => m.id === "gemini-live-2.5-flash"), false);
+  assert.equal(
+    models.some((m) => m.id === "gemini-live-2.5-flash"),
+    false
+  );
   const [hybrid] = parseGeminiModelsList({
     models: [
       {
@@ -108,12 +111,29 @@ test("parseGeminiModelsList defaults to chat and tolerates empty/missing input",
 test("#16929 maps Gemini transcription and TTS generateContent models to their audio endpoints", () => {
   const models = parseGeminiModelsList({
     models: [
-      { name: "models/gemini-3.5-transcribe", supportedGenerationMethods: ["generateContent", "countTokens"] },
-      { name: "models/gemini-3.5-transcribe-preview", supportedGenerationMethods: ["generateContent"] },
+      {
+        name: "models/gemini-3.5-transcribe",
+        supportedGenerationMethods: ["generateContent", "countTokens"],
+      },
+      {
+        name: "models/gemini-3.5-transcribe-preview",
+        supportedGenerationMethods: ["generateContent"],
+      },
       { name: "models/gemini-3.8-flash-tts", supportedGenerationMethods: ["generateContent"] },
-      { name: "models/gemini-3.1-flash-tts-preview", supportedGenerationMethods: ["generateContent"] },
-      { name: "models/gemini-3.1-flash-image", supportedGenerationMethods: ["generateContent"], thinking: true },
-      { name: "models/gemini-3.8-flash", supportedGenerationMethods: ["generateContent"], thinking: true },
+      {
+        name: "models/gemini-3.1-flash-tts-preview",
+        supportedGenerationMethods: ["generateContent"],
+      },
+      {
+        name: "models/gemini-3.1-flash-image",
+        supportedGenerationMethods: ["generateContent"],
+        thinking: true,
+      },
+      {
+        name: "models/gemini-3.8-flash",
+        supportedGenerationMethods: ["generateContent"],
+        thinking: true,
+      },
     ],
   });
   const endpoints = (id: string) => models.find((model) => model.id === id)?.supportedEndpoints;
@@ -130,8 +150,14 @@ test("#16929 respects actual supported methods and preserves non-chat endpoint t
   const parsed = parseGeminiModelsList({
     models: [
       { name: "models/gemini-3.5-transcribe", supportedGenerationMethods: ["embedContent"] },
-      { name: "models/gemini-3.8-flash-tts", supportedGenerationMethods: ["generateContent", "embedContent"] },
-      { name: "models/gemini-transcribe-live", supportedGenerationMethods: ["bidiGenerateContent"] },
+      {
+        name: "models/gemini-3.8-flash-tts",
+        supportedGenerationMethods: ["generateContent", "embedContent"],
+      },
+      {
+        name: "models/gemini-transcribe-live",
+        supportedGenerationMethods: ["bidiGenerateContent"],
+      },
     ],
   });
   assert.deepEqual(
@@ -144,30 +170,47 @@ test("#16929 respects actual supported methods and preserves non-chat endpoint t
     ["embeddings", "audio-speech"],
     "Specialized models must retain unrelated advertised endpoints"
   );
-  assert.equal(parsed.some((model) => model.id === "gemini-transcribe-live"), false);
+  assert.equal(
+    parsed.some((model) => model.id === "gemini-transcribe-live"),
+    false
+  );
 });
 
 test("#16929 audio-only Gemini imports are never chat selectable", () => {
   const models = parseGeminiModelsList({
     models: [
       { name: "models/gemini-3.5-transcribe", supportedGenerationMethods: ["generateContent"] },
-      { name: "models/gemini-3.1-flash-tts-preview", supportedGenerationMethods: ["generateContent"] },
+      {
+        name: "models/gemini-3.1-flash-tts-preview",
+        supportedGenerationMethods: ["generateContent"],
+      },
       { name: "models/gemini-3-pro-image", supportedGenerationMethods: ["generateContent"] },
     ],
   });
-  const selectable = models.filter((model) => isChatSelectableModel("gemini", model)).map((m) => m.id);
+  const selectable = models
+    .filter((model) => isChatSelectableModel("gemini", model))
+    .map((m) => m.id);
   assert.deepEqual(selectable, ["gemini-3-pro-image"]);
 });
 
 test("#16929 marks Gemini generateContent TTS and transcription as non-chat", () => {
   const models = parseGeminiModelsList({
     models: [
-      { name: "models/gemini-3.5-transcribe", supportedGenerationMethods: ["generateContent", "countTokens"] },
+      {
+        name: "models/gemini-3.5-transcribe",
+        supportedGenerationMethods: ["generateContent", "countTokens"],
+      },
       { name: "models/gemini-3.8-flash-tts", supportedGenerationMethods: ["generateContent"] },
-      { name: "models/gemini-3.1-flash-tts-preview", supportedGenerationMethods: ["generateContent"] },
+      {
+        name: "models/gemini-3.1-flash-tts-preview",
+        supportedGenerationMethods: ["generateContent"],
+      },
       { name: "models/gemini-3.1-flash-image", supportedGenerationMethods: ["generateContent"] },
       { name: "models/gemini-3.8-flash", supportedGenerationMethods: ["generateContent"] },
-      { name: "models/gemini-3.5-transcribe", supportedGenerationMethods: ["embedContent", "generateContent"] },
+      {
+        name: "models/gemini-3.5-transcribe",
+        supportedGenerationMethods: ["embedContent", "generateContent"],
+      },
     ],
   });
   assert.deepEqual(models[0].supportedEndpoints, ["audio-transcriptions"]);
@@ -176,4 +219,21 @@ test("#16929 marks Gemini generateContent TTS and transcription as non-chat", ()
   assert.deepEqual(models[3].supportedEndpoints, ["chat"]);
   assert.deepEqual(models[4].supportedEndpoints, ["chat"]);
   assert.deepEqual(models[5].supportedEndpoints, ["embeddings", "audio-transcriptions"]);
+});
+
+test("parseGeminiModelsList preserves model metadata across paginated listings", () => {
+  const page = {
+    nextPageToken: "next",
+    models: [
+      { id: "models/embedding", supportedGenerationMethods: ["embedContent"], version: "002" },
+      { name: "models/internal", supportedGenerationMethods: ["countTokens"] },
+    ],
+  } as const;
+  const models = parseGeminiModelsList(page);
+  assert.equal(models.length, 1);
+  assert.equal(models[0].id, "embedding");
+  assert.equal(models[0].version, "002");
+  assert.deepEqual(models[0].supportedEndpoints, ["embeddings"]);
+  assert.equal("nextPageToken" in models[0], false);
+  assert.deepEqual(parseGeminiModelsList({ nextPageToken: "next", models: null }), []);
 });
