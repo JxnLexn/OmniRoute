@@ -13,8 +13,7 @@
  * text where the old stored text_preview was capped at 8000 chars.
  */
 
-import { getDbInstance } from "../../src/lib/db/core.ts";
-import { readCallArtifact, type CallLogArtifact } from "../../src/lib/usage/callLogArtifacts.ts";
+import { iterateConversationTurnArtifacts } from "../../src/lib/db/conversationTurnArtifacts.ts";
 import { extractCanonicalTurns, hashTurnContent } from "./conversationTracker.ts";
 
 export type TurnDisplayContent = {
@@ -112,7 +111,7 @@ function turnsFromResponseBody(responseBody: unknown): CanonicalTurnLike[] {
 
 function turnsFromArtifactResponse(
   clientResponse: unknown,
-  artifact: CallLogArtifact | null
+  artifact: { responseBody: unknown } | null
 ): CanonicalTurnLike[] {
   if (clientResponse) return turnsFromClientResponse(clientResponse);
   // Assistant-side fallback: only when the pipeline carries no client response (#20988).
@@ -152,31 +151,8 @@ export function resolveTurnDisplayContent(
   const correlationIds = [
     ...new Set(nodes.map((n) => n.lastCorrelationId).filter((v): v is string => !!v)),
   ];
-  if (correlationIds.length === 0) return result;
 
-  const db = getDbInstance();
-  const placeholders = correlationIds.map(() => "?").join(",");
-  const rows = db
-    .prepare(
-      `SELECT correlation_id, artifact_relpath FROM call_logs
-       WHERE correlation_id IN (${placeholders}) AND artifact_relpath IS NOT NULL
-       ORDER BY timestamp ASC`
-    )
-    .all(...correlationIds) as Array<{ correlation_id: string; artifact_relpath: string }>;
-
-  // A retry/combo-fallback attempt can share one correlation_id across a few
-  // call_logs rows; they all carry the same client-facing request body, so
-  // any one artifact is a valid content source — keep the first.
-  const artifactPathByCorrelationId = new Map<string, string>();
-  for (const row of rows) {
-    if (!artifactPathByCorrelationId.has(row.correlation_id)) {
-      artifactPathByCorrelationId.set(row.correlation_id, row.artifact_relpath);
-    }
-  }
-
-  for (const relPath of artifactPathByCorrelationId.values()) {
-    const { artifact, state } = readCallArtifact(relPath);
-    if (state !== "ready") continue;
+  for (const artifact of iterateConversationTurnArtifacts(correlationIds)) {
     const pipeline = asRecord(artifact?.pipeline);
     // Pipeline body first: requestBody also passes through truncateForLog, which swaps a body
     // over CHAT_LOG_MAX_BODY_KB for a turn-less summary. requestBody is the fallback for
