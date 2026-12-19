@@ -284,6 +284,26 @@ export function classifyMetaAiError(errorMessage: string | null, content: string
   return null;
 }
 
+function firstPayloadError(errors: unknown): string | null {
+  if (!Array.isArray(errors)) return null;
+  for (const item of errors) {
+    if (isRecord(item) && typeof item.message === "string") return item.message.trim();
+  }
+  return null;
+}
+
+function assistantMessage(data: unknown): Record<string, unknown> | null {
+  if (!isRecord(data)) return null;
+  const message = data.sendMessageStream;
+  return isRecord(message) && message.__typename === "AssistantMessage" ? message : null;
+}
+
+function appendDelta(deltas: string[], previous: string, current: string): string {
+  if (!current || current === previous) return previous;
+  deltas.push(current.startsWith(previous) ? current.slice(previous.length) : current);
+  return current;
+}
+
 export function parseMetaAiResponseText(
   text: string,
   isThinkingModel: boolean
@@ -296,34 +316,16 @@ export function parseMetaAiResponseText(
   let errorMessage: string | null = null;
 
   for (const payload of readMetaJsonPayloads(text)) {
-    if (Array.isArray(payload.errors) && payload.errors.length > 0) {
-      const firstError = payload.errors.find(
-        (item) => isRecord(item) && typeof item.message === "string"
-      );
-      if (isRecord(firstError) && typeof firstError.message === "string") {
-        errorMessage = firstError.message.trim();
-      }
-    }
-
-    const data = isRecord(payload.data) ? payload.data : null;
-    const sendMessageStream = isRecord(data?.sendMessageStream) ? data?.sendMessageStream : null;
-    if (!sendMessageStream || sendMessageStream.__typename !== "AssistantMessage") {
-      continue;
-    }
+    errorMessage = firstPayloadError(payload.errors) ?? errorMessage;
+    const sendMessageStream = assistantMessage(payload.data);
+    if (!sendMessageStream) continue;
 
     const content = extractAssistantContent(sendMessageStream);
-    if (content && content !== lastContent) {
-      deltas.push(content.startsWith(lastContent) ? content.slice(lastContent.length) : content);
-      lastContent = content;
-    }
-
+    lastContent = appendDelta(deltas, lastContent, content);
     if (isThinkingModel) {
       const reasoning = extractAssistantReasoning(sendMessageStream);
-      if (reasoning && reasoning !== content && reasoning !== lastReasoning) {
-        reasoningDeltas.push(
-          reasoning.startsWith(lastReasoning) ? reasoning.slice(lastReasoning.length) : reasoning
-        );
-        lastReasoning = reasoning;
+      if (reasoning !== content) {
+        lastReasoning = appendDelta(reasoningDeltas, lastReasoning, reasoning);
       }
     }
 
