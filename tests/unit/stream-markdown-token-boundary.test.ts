@@ -686,3 +686,37 @@ test("Gemini to Claude: finish flushes a fully-held boundary before message stop
     ]
   );
 });
+
+test("a pending closing fence can extend across chunks before trailing whitespace", () => {
+  const opening = splitMarkdownBoundary("```");
+  assert.equal(opening.fenceOpening, true);
+  const body = splitMarkdownBoundary(
+    "`ts\nbody\n   ````",
+    0,
+    false,
+    opening.fenceRun,
+    true,
+    0,
+    opening.lineIndent
+  );
+  assert.equal(body.fenceRun, 4);
+  assert.equal(body.fenceClosingRun, 4);
+  const end = splitMarkdownBoundary(
+    "` \t\r",
+    0,
+    false,
+    body.fenceRun,
+    false,
+    body.fenceClosingRun,
+    body.lineIndent
+  );
+  assert.equal(end.fenceRun, 0);
+  assert.equal(end.fenceClosingRun, 0);
+  assert.equal(end.lineIndent, 0);
+});
+
+test("non-whitespace after a possible fence closer keeps the block open", () => {
+  const state = splitMarkdownBoundary("```js\n``` x\n");
+  assert.equal(state.fenceRun, 3);
+  assert.equal(state.fenceClosingRun, 0);
+});

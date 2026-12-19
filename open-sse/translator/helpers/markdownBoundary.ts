@@ -31,6 +31,110 @@ function isOpenerContext(text: string, suffixStart: number): boolean {
   return !/[A-Za-z0-9_]/.test(prev);
 }
 
+type ScanState = {
+  openRun: number;
+  backslashes: number;
+  fenceRun: number;
+  fenceOpening: boolean;
+  fenceClosingRun: number;
+  lineIndent: number;
+};
+
+function backtickEnd(text: string, index: number): number {
+  let end = index + 1;
+  while (text[end] === "`") end++;
+  return end;
+}
+
+function isLineBreak(char: string): boolean {
+  return char === "\n" || char === "\r";
+}
+
+// A line indent of -1 marks a delimiter run that may continue in the next chunk.
+function scanFenceOpening(state: ScanState, text: string, index: number): number {
+  const char = text[index];
+  if (isLineBreak(char)) {
+    state.fenceOpening = false;
+    state.lineIndent = 0;
+  } else if (char === "`" && state.lineIndent === -1) {
+    const end = backtickEnd(text, index);
+    state.fenceRun += end - index;
+    return end;
+  } else if (char === "`") {
+    // A backtick in the info string invalidates the fence. Reprocess it as inline code.
+    state.openRun = state.fenceRun;
+    state.fenceRun = 0;
+    state.fenceOpening = false;
+    return index;
+  } else state.lineIndent = 4;
+  return index + 1;
+}
+
+function scanFenceClosing(state: ScanState, text: string, index: number): number {
+  const char = text[index];
+  if (isLineBreak(char)) {
+    state.fenceRun = 0;
+    state.fenceClosingRun = 0;
+    state.lineIndent = 0;
+  } else if (char === "`" && state.lineIndent === -1) {
+    const end = backtickEnd(text, index);
+    state.fenceClosingRun += end - index;
+    return end;
+  } else {
+    if (char !== " " && char !== "\t") state.fenceClosingRun = 0;
+    state.lineIndent = 4;
+  }
+  return index + 1;
+}
+
+function nextIndent(char: string, indent: number): number {
+  if (isLineBreak(char)) return 0;
+  if (char === " " && indent < 4) return indent + 1;
+  return 4;
+}
+
+function scanFenceBody(state: ScanState, text: string, index: number): number {
+  const char = text[index];
+  if (char === "`" && state.lineIndent <= 3) {
+    const end = backtickEnd(text, index);
+    const length = end - index;
+    if (length >= state.fenceRun) {
+      state.fenceClosingRun = length;
+      state.lineIndent = -1;
+    } else state.lineIndent = 4;
+    return end;
+  }
+  state.lineIndent = nextIndent(char, state.lineIndent);
+  return index + 1;
+}
+
+function scanInline(state: ScanState, text: string, index: number): number {
+  const char = text[index];
+  if (char !== "`") {
+    state.lineIndent = nextIndent(char, state.lineIndent);
+    if (state.openRun === 0) state.backslashes = char === "\\" ? state.backslashes + 1 : 0;
+    return index + 1;
+  }
+  if (state.openRun === 0 && state.backslashes % 2 === 1) {
+    state.backslashes = 0;
+    state.lineIndent = 4;
+    return index + 1;
+  }
+  const end = backtickEnd(text, index);
+  const length = end - index;
+  if (state.openRun === 0 && length >= 3 && state.lineIndent <= 3) {
+    state.fenceRun = length;
+    state.fenceOpening = true;
+    state.lineIndent = -1;
+  } else {
+    if (state.openRun === 0) state.openRun = length;
+    else if (state.openRun === length) state.openRun = 0;
+    state.lineIndent = 4;
+  }
+  state.backslashes = 0;
+  return end;
+}
+
 function scanBacktickState(
   text: string,
   initialRun: number,
@@ -47,112 +151,22 @@ function scanBacktickState(
   fenceClosingRun: number;
   lineIndent: number;
 } {
-  let openRun = initialRun;
-  let fenceRun = initialFenceRun;
-  let fenceOpening = initialFenceOpening;
-  let fenceClosingRun = initialFenceClosingRun;
-  let lineIndent = initialLineIndent;
-  let backslashes = openRun === 0 && fenceRun === 0 && initialTrailingBackslash ? 1 : 0;
-
-  for (let index = 0; index < text.length;) {
-    const char = text[index];
-
-    if (fenceOpening) {
-      if (char === "\n" || char === "\r") {
-        fenceOpening = false;
-        lineIndent = 0;
-      } else if (char === "`" && lineIndent === -1) {
-        let runEnd = index + 1;
-        while (runEnd < text.length && text[runEnd] === "`") runEnd++;
-        fenceRun += runEnd - index;
-        index = runEnd;
-        continue;
-      } else if (char === "`") {
-        openRun = fenceRun;
-        fenceRun = 0;
-        fenceOpening = false;
-        continue;
-      } else lineIndent = 4;
-      index++;
-      continue;
-    }
-
-    if (fenceClosingRun) {
-      if (char === "\n" || char === "\r") {
-        fenceRun = 0;
-        fenceClosingRun = 0;
-        lineIndent = 0;
-      } else if (char === "`" && lineIndent === -1) {
-        let runEnd = index + 1;
-        while (runEnd < text.length && text[runEnd] === "`") runEnd++;
-        fenceClosingRun += runEnd - index;
-        index = runEnd;
-        continue;
-      } else if (char === " " || char === "\t") {
-        lineIndent = 4;
-      } else if (char !== " " && char !== "\t") {
-        fenceClosingRun = 0;
-        lineIndent = 4;
-      }
-      index++;
-      continue;
-    }
-
-    if (fenceRun) {
-      if (char === "\n" || char === "\r") {
-        lineIndent = 0;
-        index++;
-        continue;
-      }
-      if (char === " " && lineIndent < 4) {
-        lineIndent++;
-        index++;
-        continue;
-      }
-      if (char === "`" && lineIndent <= 3) {
-        let runEnd = index + 1;
-        while (runEnd < text.length && text[runEnd] === "`") runEnd++;
-        const runLength = runEnd - index;
-        if (runLength >= fenceRun) {
-          fenceClosingRun = runLength;
-          lineIndent = -1;
-        } else lineIndent = 4;
-        index = runEnd;
-        continue;
-      }
-      lineIndent = 4;
-      index++;
-      continue;
-    }
-
-    if (char !== "`") {
-      if (char === "\n" || char === "\r") lineIndent = 0;
-      else if (char === " " && lineIndent < 4) lineIndent++;
-      else lineIndent = 4;
-      if (openRun === 0) backslashes = char === "\\" ? backslashes + 1 : 0;
-      index++;
-      continue;
-    }
-    if (openRun === 0 && backslashes % 2 === 1) {
-      backslashes = 0;
-      lineIndent = 4;
-      index++;
-      continue;
-    }
-    let runEnd = index + 1;
-    while (runEnd < text.length && text[runEnd] === "`") runEnd++;
-    const runLength = runEnd - index;
-    if (openRun === 0 && runLength >= 3 && lineIndent <= 3) {
-      fenceRun = runLength;
-      fenceOpening = true;
-      lineIndent = -1;
-    } else if (openRun === 0) openRun = runLength;
-    else if (openRun === runLength) openRun = 0;
-    if (!fenceOpening) lineIndent = 4;
-    backslashes = 0;
-    index = runEnd;
+  const state: ScanState = {
+    openRun: initialRun,
+    backslashes: initialRun === 0 && initialFenceRun === 0 && initialTrailingBackslash ? 1 : 0,
+    fenceRun: initialFenceRun,
+    fenceOpening: initialFenceOpening,
+    fenceClosingRun: initialFenceClosingRun,
+    lineIndent: initialLineIndent,
+  };
+  let index = 0;
+  while (index < text.length) {
+    if (state.fenceOpening) index = scanFenceOpening(state, text, index);
+    else if (state.fenceClosingRun) index = scanFenceClosing(state, text, index);
+    else if (state.fenceRun) index = scanFenceBody(state, text, index);
+    else index = scanInline(state, text, index);
   }
-
+  const { openRun, backslashes, fenceRun, fenceOpening, fenceClosingRun, lineIndent } = state;
   return {
     backtickRun: openRun,
     trailingBackslash: openRun === 0 && fenceRun === 0 && backslashes % 2 === 1,
