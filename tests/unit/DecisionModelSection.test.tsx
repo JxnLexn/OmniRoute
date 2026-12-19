@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTranslator } from "use-intl/core";
 
 import BuilderIntelligentStep from "../../src/app/(dashboard)/dashboard/combos/BuilderIntelligentStep";
+import DecisionModelSection from "../../src/app/(dashboard)/dashboard/combos/DecisionModelSection";
 import enMessages from "../../src/i18n/messages/en.json";
 import { comboRuntimeConfigSchema } from "../../src/shared/validation/schemas/combo";
 
@@ -61,6 +62,29 @@ describe("DecisionModelSection", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it("translates known labels and keeps the English fallback for missing or broken messages", () => {
+    const translate = Object.assign(
+      vi.fn((key: string) => {
+        if (key === "decisionDeciderLabel") throw new Error("Missing ICU value");
+        return "Select a route";
+      }),
+      { has: (key: string) => key === "decisionRouterTitle" || key === "decisionDeciderLabel" }
+    );
+    render(<DecisionModelSection t={translate} config={{}} stepModels={[]} onChange={vi.fn()} />);
+    expect(screen.getByText("Select a route")).toBeTruthy();
+    expect(screen.getByLabelText("Decider")).toBeTruthy();
+    expect(translate).toHaveBeenCalledWith("decisionDeciderLabel");
+    expect(translate).not.toHaveBeenCalledWith("decisionRouterHint");
+    expect(screen.getByText(/^A decider picks one model per request/)).toBeTruthy();
+  });
+
+  it("uses the default labels without invoking a translator that lacks has", () => {
+    const translate = vi.fn((_key: string) => "unexpected");
+    render(<DecisionModelSection t={translate} config={{}} stepModels={[]} onChange={vi.fn()} />);
+    expect(screen.getByText("Decision router")).toBeTruthy();
+    expect(translate).not.toHaveBeenCalled();
   });
 
   it("stays hidden (and silent) for other router strategies", () => {

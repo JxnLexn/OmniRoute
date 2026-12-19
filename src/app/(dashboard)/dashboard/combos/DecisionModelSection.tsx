@@ -24,8 +24,13 @@ import {
 } from "@/lib/combos/decisionModelDraft";
 import type { DecisionPreviewResult, DecisionPreviewTest } from "@/lib/combos/decisionPreview";
 
+type DecisionTranslator = {
+  (key: string): string;
+  has?: (key: string) => boolean;
+};
+
 /** Translate `key` when the message exists; otherwise (or on ICU errors) return `fallback`. */
-function getI18nOrFallback(t: any, key: string, fallback: string) {
+function getI18nOrFallback(t: DecisionTranslator, key: string, fallback: string) {
   try {
     if (typeof t?.has === "function" && t.has(key)) return t(key);
   } catch {
@@ -62,7 +67,7 @@ const MODEL_PLACEHOLDERS: Record<DecisionDecider, string> = {
   "combo-model": "openai/gpt-4o-mini",
 };
 
-function TestResult({ t, result }: { t: any; result: DecisionPreviewTest }) {
+function TestResult({ t, result }: { t: DecisionTranslator; result: DecisionPreviewTest }) {
   if (result.status !== "selected") {
     return (
       <p className="mt-2 text-xs text-warning">
@@ -107,7 +112,7 @@ function DecisionHttpFields({
   draft,
   update,
 }: {
-  t: any;
+  t: DecisionTranslator;
   draft: DecisionDraft;
   update: UpdateDraft;
 }) {
@@ -141,7 +146,7 @@ function DecisionLimitFields({
   draft,
   update,
 }: {
-  t: any;
+  t: DecisionTranslator;
   draft: DecisionDraft;
   update: UpdateDraft;
 }) {
@@ -175,7 +180,7 @@ function DecisionSettingsFields({
   draft,
   update,
 }: {
-  t: any;
+  t: DecisionTranslator;
   draft: DecisionDraft;
   update: UpdateDraft;
 }) {
@@ -246,7 +251,7 @@ function DescriptionRow({
   onRemove,
   onChange,
 }: {
-  t: any;
+  t: DecisionTranslator;
   rowKey: string;
   inMenu: boolean;
   draft: DecisionDraft;
@@ -294,7 +299,7 @@ function AddDescriptionKey({
   onValue,
   onAdd,
 }: {
-  t: any;
+  t: DecisionTranslator;
   value: string;
   onValue: (value: string) => void;
   onAdd: () => void;
@@ -334,7 +339,7 @@ function DecisionDescriptions({
   preview,
   onChange,
 }: {
-  t: any;
+  t: DecisionTranslator;
   draft: DecisionDraft;
   preview: DecisionPreviewResult | null;
   onChange: (decision: DecisionDraft) => void;
@@ -404,7 +409,7 @@ function DecisionTestPanel({
   draft,
   stepModels,
 }: {
-  t: any;
+  t: DecisionTranslator;
   draft: DecisionDraft;
   stepModels: string[];
 }) {
@@ -494,7 +499,7 @@ export default function DecisionModelSection({
   stepModels,
   onChange,
 }: {
-  t: any;
+  t: DecisionTranslator;
   config: Record<string, unknown>;
   /** Plain `provider/model` step strings of the combo being edited. */
   stepModels: string[];
