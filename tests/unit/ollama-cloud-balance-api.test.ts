@@ -156,6 +156,10 @@ test("unknown balance shape falls back to the cookie scraper when a cookie exist
   );
   assert.equal(calls[1].headers.get("Authorization"), null);
   assert.equal(result.quotas?.session?.used, 34);
+  assert.equal(result.quotas?.session?.remainingPercentage, 66);
+  assert.equal(result.quotas?.session?.displayName, "Session");
+  assert.equal(result.quotas?.session?.resetAt, "2026-06-22T15:00:00.000Z");
+  assert.equal(result.quotas?.weekly, undefined);
   assert.equal(result.plan, "Ollama Cloud pro");
 });
 

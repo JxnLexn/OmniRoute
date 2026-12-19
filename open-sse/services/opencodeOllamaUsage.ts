@@ -195,6 +195,29 @@ async function getOllamaCloudBalanceUsage(apiKey: string) {
   }
 }
 
+function formatOllamaUsageWindows(usage: OllamaCloudUsage) {
+  const quotas: Record<string, UsageQuota> = {};
+  for (const key of ["session", "weekly"] as const) {
+    const quota = usage[key];
+    if (!quota) continue;
+    const pct = toPercentage(quota.usagePercent);
+    const remaining = Math.max(0, 100 - pct);
+    quotas[key] = {
+      used: pct,
+      total: 100,
+      remaining,
+      remainingPercentage: remaining,
+      resetAt: quota.resetAt,
+      unlimited: false,
+      displayName: key === "session" ? "Session" : "Weekly",
+    };
+  }
+  return {
+    plan: usage.planTier ? `Ollama Cloud ${usage.planTier}` : "Ollama Cloud",
+    quotas,
+  };
+}
+
 export async function getOllamaCloudUsage(providerSpecificData?: JsonRecord, apiKey?: string) {
   const config = resolveOllamaCloudConfig(providerSpecificData);
   const key = typeof apiKey === "string" ? apiKey.trim() : "";
@@ -215,25 +238,7 @@ export async function getOllamaCloudUsage(providerSpecificData?: JsonRecord, api
   try {
     const result = await fetchOllamaCloudUsageFromSettings(config);
     if (!result.usage) return { message: result.message || "Ollama Cloud quota data unavailable." };
-    const quotas: Record<string, UsageQuota> = {};
-    for (const key of ["session", "weekly"] as const) {
-      const quota = result.usage[key];
-      if (!quota) continue;
-      const pct = toPercentage(quota.usagePercent);
-      quotas[key] = {
-        used: pct,
-        total: 100,
-        remaining: Math.max(0, 100 - pct),
-        remainingPercentage: Math.max(0, 100 - pct),
-        resetAt: quota.resetAt,
-        unlimited: false,
-        displayName: key === "session" ? "Session" : "Weekly",
-      };
-    }
-    return {
-      plan: result.usage.planTier ? `Ollama Cloud ${result.usage.planTier}` : "Ollama Cloud",
-      quotas,
-    };
+    return formatOllamaUsageWindows(result.usage);
   } catch (error) {
     return { message: `Ollama Cloud quota error: ${sanitizeErrorMessage(error)}` };
   }
