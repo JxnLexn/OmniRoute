@@ -20,7 +20,6 @@ const HANDSHAKE_PATH = "/api/v1/ws";
 const HANDSHAKE_ORIGIN_HEADER = "x-omniroute-ws-handshake";
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const WS_QUERY_TOKEN_KEYS = ["api_key", "token", "access_token"];
-const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 // Same cap as responses-ws-proxy. Applies to one frame and to a fragmented message.
 const DEFAULT_MAX_WS_MESSAGE_BYTES = 16 * 1024 * 1024;

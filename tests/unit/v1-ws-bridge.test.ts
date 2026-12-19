@@ -135,7 +135,7 @@ test("v1 ws bridge streams correlated request chunks and survives protocol error
       endpoint: "/v1/messages",
       payload: {
         model: "anthropic/claude-3.7-sonnet",
-        messages: [{ role: "user", content: "beta" }],
+        messages: [{ role: "user", content: "βeta🌐" }],
       },
     })
   );
@@ -159,8 +159,8 @@ test("v1 ws bridge streams correlated request chunks and survives protocol error
   const req2Combined = req2Chunks.join("");
   assert.match(req1Combined, /alpha:part1/);
   assert.match(req1Combined, /alpha:part2/);
-  assert.match(req2Combined, /beta:part1/);
-  assert.match(req2Combined, /beta:part2/);
+  assert.match(req2Combined, /βeta🌐:part1/);
+  assert.match(req2Combined, /βeta🌐:part2/);
 
   ws.close();
   await close(server);
