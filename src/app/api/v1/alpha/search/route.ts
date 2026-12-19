@@ -95,9 +95,12 @@ function buildDomainFilter(domains?: string[]): string[] | undefined {
  * adapter only needs "cheapest available, else free no-key fallback".
  */
 async function resolveAlphaSearchProvider(
-  blockedProviders: string[],
+  blockedProviders: unknown,
   allowedConnections: string[] | null
-): Promise<{ providerConfig: SearchProviderConfig; credentials: Record<string, any> } | null> {
+): Promise<{
+  providerConfig: SearchProviderConfig;
+  credentials: Record<string, unknown> & { connectionId?: string | null };
+} | null> {
   let providerConfig = selectProvider(undefined, "web");
   if (providerConfig && isProviderBlockedByIdOrAlias(providerConfig.id, blockedProviders)) {
     providerConfig = null;
@@ -197,7 +200,7 @@ async function postHandler(request: Request) {
     );
   }
 
-  const settings = await getSettings().catch(() => ({}) as any);
+  const settings = await getSettings().catch((): Record<string, unknown> => ({}));
   const blockedProviders = settings?.blockedProviders || [];
 
   const target = await resolveAlphaSearchProvider(blockedProviders, scope.allowedConnections);
