@@ -8,16 +8,6 @@
 
 import { getDbInstance, isBuildPhase, isCloud } from "./core";
 
-interface StatementLike<TRow = unknown> {
-  get: (...params: unknown[]) => TRow | undefined;
-  run: (...params: unknown[]) => { changes?: number };
-  all: (...params: unknown[]) => TRow[];
-}
-
-interface DbLike {
-  prepare: <TRow = unknown>(sql: string) => StatementLike<TRow>;
-}
-
 interface KeyValueRow {
   key: string;
   value: string;
@@ -44,10 +34,10 @@ function parseJson(raw: string): unknown {
  */
 export function getPersistedCreditBalance(accountId: string): number | null {
   if (isBuildPhase || isCloud) return null;
-  const db = getDbInstance() as unknown as DbLike;
+  const db = getDbInstance();
   const row = db
-    .prepare("SELECT value FROM key_value WHERE namespace = ? AND key = ?")
-    .get(NAMESPACE, accountId) as KeyValueRow | undefined;
+    .prepare<{ value: string }>("SELECT value FROM key_value WHERE namespace = ? AND key = ?")
+    .get(NAMESPACE, accountId);
   if (!row?.value) return null;
   const parsed = parseJson(row.value) as CreditBalanceEntry | null;
   if (!parsed || typeof parsed.balance !== "number") return null;
@@ -61,10 +51,10 @@ export function getPersistedCreditBalance(accountId: string): number | null {
 export function getAllPersistedCreditBalances(): Map<string, number> {
   const result = new Map<string, number>();
   if (isBuildPhase || isCloud) return result;
-  const db = getDbInstance() as unknown as DbLike;
+  const db = getDbInstance();
   const rows = db
-    .prepare("SELECT key, value FROM key_value WHERE namespace = ?")
-    .all(NAMESPACE) as KeyValueRow[];
+    .prepare<KeyValueRow>("SELECT key, value FROM key_value WHERE namespace = ?")
+    .all(NAMESPACE);
   for (const row of rows) {
     const parsed = parseJson(row.value) as CreditBalanceEntry | null;
     if (parsed && typeof parsed.balance === "number") {
@@ -79,7 +69,7 @@ export function getAllPersistedCreditBalances(): Map<string, number> {
  */
 export function persistCreditBalance(accountId: string, balance: number): void {
   if (isBuildPhase || isCloud) return;
-  const db = getDbInstance() as unknown as DbLike;
+  const db = getDbInstance();
   const entry: CreditBalanceEntry = {
     balance,
     updatedAt: new Date().toISOString(),
