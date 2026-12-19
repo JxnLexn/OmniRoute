@@ -71,13 +71,27 @@ export function addModelsSuffix(baseUrl: string) {
   return `${endpoint}/models`;
 }
 
-export function resolveBaseUrl(entry: any, providerSpecificData: any = {}) {
+type ProviderUrlOptions = {
+  baseUrl?: string | null;
+  chatPath?: string | null;
+  apiType?: string | null;
+  [field: string]: unknown;
+};
+
+export function resolveBaseUrl(
+  entry: { baseUrl?: string | null } | null | undefined,
+  providerSpecificData: ProviderUrlOptions | null = {}
+) {
   if (providerSpecificData?.baseUrl) return normalizeBaseUrl(providerSpecificData.baseUrl);
   if (entry?.baseUrl) return normalizeBaseUrl(entry.baseUrl);
   return "";
 }
 
-export function resolveChatUrl(provider: string, baseUrl: string, providerSpecificData: any = {}) {
+export function resolveChatUrl(
+  provider: string,
+  baseUrl: string,
+  providerSpecificData: ProviderUrlOptions | null = {}
+) {
   const normalized = normalizeBaseUrl(baseUrl);
   if (!normalized) return "";
 
