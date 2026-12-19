@@ -164,6 +164,14 @@ export function resolveAlibabaProviderRegion(
   return normalizeAlibabaProviderRegion(asRecord(providerSpecificData).region, fallback);
 }
 
+function readEndpointConfig(providerId: string, providerSpecificData: unknown) {
+  const family = canonicalProviderFamily(providerId);
+  const data = asRecord(providerSpecificData);
+  const configuredBaseUrl =
+    typeof data.baseUrl === "string" && data.baseUrl.trim() ? data.baseUrl.trim() : "";
+  return { family, data, configuredBaseUrl };
+}
+
 /**
  * Resolve the Alibaba-family API root for a connection.
  *
@@ -175,10 +183,7 @@ export function resolveAlibabaProviderBaseUrl(
   providerSpecificData?: unknown,
   fallback = ""
 ): string {
-  const family = canonicalProviderFamily(providerId);
-  const data = asRecord(providerSpecificData);
-  const configuredBaseUrl =
-    typeof data.baseUrl === "string" && data.baseUrl.trim() ? data.baseUrl.trim() : "";
+  const { family, data, configuredBaseUrl } = readEndpointConfig(providerId, providerSpecificData);
 
   if (!family) return configuredBaseUrl || fallback;
   if (configuredBaseUrl && !isFamilyPresetUrl(family, configuredBaseUrl)) {
@@ -268,10 +273,7 @@ export function resolveAlibabaProviderMediaBaseUrl(
   providerSpecificData?: unknown,
   fallback = ""
 ): string {
-  const family = canonicalProviderFamily(providerId);
-  const data = asRecord(providerSpecificData);
-  const configuredBaseUrl =
-    typeof data.baseUrl === "string" && data.baseUrl.trim() ? data.baseUrl.trim() : "";
+  const { family, data, configuredBaseUrl } = readEndpointConfig(providerId, providerSpecificData);
   const mediaOverride = family ? ALIBABA_PROVIDER_MEDIA_OVERRIDES[family] : undefined;
 
   // A custom base URL still drives media, as before — the override only replaces the
