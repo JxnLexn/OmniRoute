@@ -49,7 +49,8 @@ for (const status of [200, 401])
   test(`model completion refresh preserves catalog/auth semantics (${status})`, async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "omniroute-model-completion-"));
     const cache = join(dataDir, "completion-cache.json");
-    const previous = JSON.stringify({ models: ["keep-on-failure"], ts: 123 });
+    // An explicit refresh must contact the catalog even if the cache is fresh.
+    const previous = JSON.stringify({ models: ["keep-on-failure"], ts: Date.now() });
     writeFileSync(cache, previous);
     const requests: string[] = [];
     const server = createServer((req, res) => {
@@ -74,9 +75,13 @@ for (const status of [200, 401])
       assert.ok(requests.includes("/api/v1/models"));
       assert.ok(!requests.includes("/api/models"));
       assert.ok(!result.err.includes("secret-do-not-print"));
-      if (status === 200)
-        assert.deepEqual(JSON.parse(readFileSync(cache, "utf8")).models, ["manual/model"]);
-      else assert.equal(readFileSync(cache, "utf8"), previous);
+      if (status === 200) {
+        const refreshed = JSON.parse(readFileSync(cache, "utf8"));
+        assert.deepEqual(refreshed.models, ["manual/model"]);
+        assert.deepEqual(refreshed.combos, []);
+        assert.deepEqual(refreshed.providers, []);
+        assert.ok(Number.isFinite(refreshed.ts));
+      } else assert.equal(readFileSync(cache, "utf8"), previous);
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
