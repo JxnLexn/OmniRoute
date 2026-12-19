@@ -7,6 +7,7 @@ import path from "node:path";
 // ── Temp dirs ──
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-plugins-tools-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
+process.env.OMNIROUTE_PLUGINS_DIR = path.join(TEST_DATA_DIR, "plugins");
 
 // ── Dynamic imports (after DATA_DIR set) ──
 const core = await import("../../src/lib/db/core.ts");
@@ -393,4 +394,69 @@ test("plugin_executions: returns execution list", async () => {
   const result = await tool.handler({ limit: 10 });
   assert.ok(result !== undefined);
   assert.ok(Array.isArray(result.metrics));
+});
+
+test("plugin data tools project metadata, merge synchronously and defer metric selection", async () => {
+  const name = "data-operations";
+  dbPlugins.insertPlugin({
+    id: name,
+    name,
+    version: "1.0.0",
+    main: "index.js",
+    manifest: {},
+    pluginDir: path.join(TEST_DATA_DIR, name),
+    hooks: ["onRequest"],
+    permissions: ["network"],
+    config: { retained: true },
+    configSchema: { retained: { type: "boolean" }, retries: { type: "number" } },
+  });
+  const row = dbPlugins.getPluginByName(name)!;
+  const list = getTool("plugin_list");
+  assert.deepEqual(await list.handler({ status: "installed" }), {
+    plugins: [
+      {
+        name,
+        version: row.version,
+        description: row.description,
+        status: row.status,
+        enabled: row.enabled === 1,
+        hooks: ["onRequest"],
+        permissions: ["network"],
+        installedAt: row.installedAt,
+        activatedAt: row.activatedAt,
+      },
+    ],
+  });
+
+  const configure = getTool("plugin_configure");
+  const pendingWrite = configure.handler({ name, config: { retries: 2 } });
+  const merged = { retained: true, retries: 2 };
+  assert.deepEqual(JSON.parse(dbPlugins.getPluginByName(name)!.config), merged);
+  assert.deepEqual(await pendingWrite, { success: true, config: merged });
+  assert.deepEqual(await configure.handler({ name, config: { retries: "bad" } }), {
+    success: false,
+    error: "Config validation failed: one or more values are invalid",
+  });
+  assert.deepEqual(JSON.parse(dbPlugins.getPluginByName(name)!.config), merged);
+
+  const executions = getTool("plugin_executions");
+  const reads: string[] = [];
+  const pending = executions.handler({
+    get name() {
+      reads.push("name");
+      return name;
+    },
+    get limit() {
+      reads.push("limit");
+      return 1;
+    },
+  });
+  assert.deepEqual(reads, []);
+  dbPlugins.recordPluginExecution(name, "onRequest", 10, true);
+  dbPlugins.recordPluginExecution(name, "onResponse", 20, false);
+  assert.deepEqual(await pending, { metrics: dbPlugins.getPluginAnalytics(name).slice(0, 1) });
+  assert.deepEqual(reads, ["limit", "name", "name"]);
+  assert.deepEqual(await executions.handler({ limit: 1 }), {
+    metrics: [{ totalCalls: 2, successCount: 1, failureCount: 1, avgDurationMs: 15 }],
+  });
 });
