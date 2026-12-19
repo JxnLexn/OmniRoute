@@ -125,7 +125,7 @@ async function waitFor(fn: () => boolean, timeout = 3000): Promise<void> {
 }
 describe("ChatTab — search-provider endpoint routing (#10592)", () => {
   beforeEach(() => {
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   });
   afterEach(() => {
     for (const { root, el } of containers.splice(0)) {
@@ -133,6 +133,7 @@ describe("ChatTab — search-provider endpoint routing (#10592)", () => {
       el.remove();
     }
     document.body.innerHTML = "";
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
   it("routes to /api/v1/search (not /api/v1/chat/completions) when configState.endpoint is 'search'", async () => {
