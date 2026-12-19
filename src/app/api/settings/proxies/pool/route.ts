@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import {
   addProxyToScopePool,
   removeProxyFromScopePool,
@@ -76,6 +77,19 @@ async function parseJsonBody(request: Request): Promise<{ body: unknown } | { er
   }
 }
 
+function validatePoolBody<T extends z.ZodTypeAny>(schema: T, body: unknown) {
+  const validation = validateBody(schema, body);
+  if (isValidationFailure(validation)) {
+    return createErrorResponse({
+      status: 400,
+      message: validation.error.message,
+      details: validation.error.details,
+      type: "invalid_request",
+    });
+  }
+  return validation;
+}
+
 export async function PUT(request: Request) {
   const authError = await requireManagementAuth(request);
   if (authError) return authError;
@@ -84,15 +98,8 @@ export async function PUT(request: Request) {
   if ("error" in parsed) return parsed.error;
 
   try {
-    const validation = validateBody(proxyPoolMemberSchema, parsed.body);
-    if (isValidationFailure(validation)) {
-      return createErrorResponse({
-        status: 400,
-        message: validation.error.message,
-        details: validation.error.details,
-        type: "invalid_request",
-      });
-    }
+    const validation = validatePoolBody(proxyPoolMemberSchema, parsed.body);
+    if (validation instanceof Response) return validation;
 
     const { scope, scopeId, proxyId } = validation.data;
     const normalizedScope = normalizeScopeAlias(scope);
@@ -112,15 +119,8 @@ export async function DELETE(request: Request) {
   if ("error" in parsed) return parsed.error;
 
   try {
-    const validation = validateBody(proxyPoolMemberSchema, parsed.body);
-    if (isValidationFailure(validation)) {
-      return createErrorResponse({
-        status: 400,
-        message: validation.error.message,
-        details: validation.error.details,
-        type: "invalid_request",
-      });
-    }
+    const validation = validatePoolBody(proxyPoolMemberSchema, parsed.body);
+    if (validation instanceof Response) return validation;
 
     const { scope, scopeId, proxyId } = validation.data;
     const normalizedScope = normalizeScopeAlias(scope);
@@ -140,15 +140,8 @@ export async function PATCH(request: Request) {
   if ("error" in parsed) return parsed.error;
 
   try {
-    const validation = validateBody(proxyRotationStrategySchema, parsed.body);
-    if (isValidationFailure(validation)) {
-      return createErrorResponse({
-        status: 400,
-        message: validation.error.message,
-        details: validation.error.details,
-        type: "invalid_request",
-      });
-    }
+    const validation = validatePoolBody(proxyRotationStrategySchema, parsed.body);
+    if (validation instanceof Response) return validation;
 
     const { scope, scopeId, strategy, stickyWindowMinutes } = validation.data;
     const normalizedScope = normalizeScopeAlias(scope);
