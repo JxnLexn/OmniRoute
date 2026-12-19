@@ -18,10 +18,13 @@
 //
 // The catalog did not report this. It is the largest remaining Hard Rule #12 surface.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
 
 import { upstreamErrorResponse as fromAudioUtils } from "../../open-sse/utils/audioResponse.ts";
 import { upstreamErrorResponse as fromTranscription } from "../../open-sse/handlers/audioTranscription.ts";
+import { resetDbInstance } from "../../src/lib/db/core.ts";
+
+after(resetDbInstance);
 
 /** A hostile upstream body: a stack frame, an absolute path and a credential. */
 const HOSTILE_JSON = JSON.stringify({
@@ -137,4 +140,18 @@ test("audio upstream errors: both call sites share ONE implementation", () => {
     fromAudioUtils,
     "audioTranscription.ts must re-export the shared helper, not redefine it"
   );
+});
+
+test("audio upstream errors: preserve the first usable message across provider shapes", async () => {
+  for (const [payload, expected] of [
+    [{ err_msg: "First reason", error: { message: "Other reason" } }, "First reason"],
+    [{ error: "String reason", message: "Other reason" }, "String reason"],
+    [{ error: { message: "" }, message: "Root reason", detail: "Other reason" }, "Root reason"],
+    [{ error: 42, detail: { message: "Nested detail" } }, "Nested detail"],
+    [{ error: null, detail: "Plain detail" }, "Plain detail"],
+    [{ error: [], detail: null }, "Upstream error (502)"],
+  ] as const) {
+    const response = fromAudioUtils(res(), JSON.stringify(payload));
+    assert.ok((await response.text()).includes(expected), expected);
+  }
 });

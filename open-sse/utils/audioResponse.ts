@@ -11,17 +11,20 @@ import { CORS_HEADERS } from "./cors.ts";
 import { errorResponse } from "./error.ts";
 import { sanitizeErrorMessage } from "./errorSanitization.ts";
 
+function nestedMessage(value: unknown): unknown {
+  if (typeof value === "string") return value;
+  return value !== null && typeof value === "object" && "message" in value ? value.message : null;
+}
+
 /**
  * Pull a human-readable error message out of a parsed upstream JSON error body.
  */
-function extractUpstreamErrorMessage(parsed) {
-  const detail = parsed?.detail;
+function extractUpstreamErrorMessage(parsed: object): string | null {
   const candidates = [
-    parsed?.err_msg,
-    parsed?.error?.message,
-    typeof parsed?.error === "string" ? parsed.error : null,
-    parsed?.message,
-    typeof detail === "string" ? detail : detail?.message,
+    "err_msg" in parsed ? parsed.err_msg : null,
+    "error" in parsed ? nestedMessage(parsed.error) : null,
+    "message" in parsed ? parsed.message : null,
+    "detail" in parsed ? nestedMessage(parsed.detail) : null,
   ];
 
   const raw = candidates.find(Boolean);
