@@ -10,8 +10,7 @@
  * - Discarding drops only the discarding attempt's own turn.
  * - Fusion panel calls never touch turns (see fusionPanelContext).
  */
-import { getDbInstance } from "@/lib/db/core";
-import { discardAgentSessionMessageAttempt } from "@/lib/db/agentSessionMessages";
+import { tryDiscardSessionTurnAttempt } from "@/lib/db/sessionTurnAttempts";
 
 import { isFusionPanelCall } from "../../utils/fusionPanelContext.ts";
 import { defaultLogger } from "../../utils/logger.ts";
@@ -52,10 +51,9 @@ export function discardSessionTurnAttempt(rawBody: unknown, agentContext: unknow
   if (isFusionPanelCall() || !isObject(rawBody) || !isObject(agentContext)) return;
   const requestKey = requestKeyByRawBody.get(rawBody);
   const attemptSeq = attemptSeqByContext.get(agentContext);
-  if (!requestKey || attemptSeq === undefined) return;
-  try {
-    discardAgentSessionMessageAttempt(getDbInstance(), requestKey, attemptSeq);
-  } catch (error) {
+  const failure = tryDiscardSessionTurnAttempt(requestKey, attemptSeq);
+  if (failure) {
+    const { error } = failure;
     defaultLogger.debug("AGENT_SESSION", "session turn discard failed", {
       error: error instanceof Error ? error.message : String(error),
     });
