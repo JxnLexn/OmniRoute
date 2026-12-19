@@ -106,3 +106,36 @@ test("closing the HTTP/2 stream releases its CONNECT socket after response heade
     await new Promise<void>((resolve) => proxy.server.close(() => resolve()));
   }
 });
+
+test("a synchronous HTTP/2 write failure closes the request and client in order", async () => {
+  const { module, req, client } = fakeHttp2();
+  const closed: string[] = [];
+  req.once("close", () => closed.push("request"));
+  client.once("close", () => closed.push("client"));
+  req.write = () => {
+    throw new Error("write failed");
+  };
+  await assert.rejects(
+    openCursorH2(module, "https://localhost/test", {}, Buffer.alloc(5)),
+    /write failed/
+  );
+  assert.deepEqual(closed, ["request", "client"]);
+});
+
+test("consuming an error response closes the stream after collecting all bytes", async () => {
+  const { module, req, client } = fakeHttp2();
+  const closed: string[] = [];
+  req.once("close", () => closed.push("request"));
+  client.once("close", () => closed.push("client"));
+  req.write = () => {
+    req.emit("data", Buffer.from("early"));
+    req.emit("response", { ":status": 502 });
+    return true;
+  };
+  const connection = await openCursorH2(module, "https://localhost/test", {}, Buffer.alloc(5));
+  const body = connection.consumeError();
+  req.emit("data", Buffer.from(" late"));
+  req.emit("end");
+  assert.equal((await body).toString(), "early late");
+  assert.deepEqual(closed, ["request", "client"]);
+});

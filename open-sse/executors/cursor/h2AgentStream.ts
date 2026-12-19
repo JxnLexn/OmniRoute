@@ -94,18 +94,22 @@ export async function openCursorH2(
     }
     if (tunnelSocket) releaseTunnel = bindTunnelLifecycle(tunnelSocket, client, req, signal);
 
-    const onAbort = () => {
-      if (!resolved) {
-        resolved = true;
-        reject(new Error("aborted"));
-      }
-      releaseTunnel();
+    const closeStream = () => {
       try {
         req.close();
         client.close();
       } catch {
         // The HTTP/2 session may already have closed.
       }
+    };
+
+    const onAbort = () => {
+      if (!resolved) {
+        resolved = true;
+        reject(new Error("aborted"));
+      }
+      releaseTunnel();
+      closeStream();
     };
     if (signal) {
       signal.addEventListener("abort", onAbort, { once: true });
@@ -119,7 +123,7 @@ export async function openCursorH2(
       releaseTunnel();
       if (!resolved) {
         resolved = true;
-        if (signal) signal.removeEventListener("abort", onAbort);
+        signal?.removeEventListener("abort", onAbort);
         reject(new Error("Cursor HTTP/2 session closed before response headers"));
       }
     };
@@ -135,13 +139,8 @@ export async function openCursorH2(
           const chunks = [...earlyChunks];
           req.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
           const finish = () => {
-            try {
-              req.close();
-              client.close();
-            } catch {
-              // The HTTP/2 session may already have closed.
-            }
-            if (signal) signal.removeEventListener("abort", onAbort);
+            closeStream();
+            signal?.removeEventListener("abort", onAbort);
             res(Buffer.concat(chunks));
           };
           req.once("end", finish);
@@ -164,7 +163,7 @@ export async function openCursorH2(
       releaseTunnel();
       if (!resolved) {
         resolved = true;
-        if (signal) signal.removeEventListener("abort", onAbort);
+        signal?.removeEventListener("abort", onAbort);
         reject(error);
       }
     });
@@ -173,18 +172,12 @@ export async function openCursorH2(
     try {
       req.write(body);
     } catch (error) {
-      if (!resolved) {
-        resolved = true;
-        if (signal) signal.removeEventListener("abort", onAbort);
-        releaseTunnel();
-        try {
-          req.close();
-          client.close();
-        } catch {
-          // The HTTP/2 session may already have closed.
-        }
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
+      if (resolved) return;
+      resolved = true;
+      signal?.removeEventListener("abort", onAbort);
+      releaseTunnel();
+      closeStream();
+      reject(error instanceof Error ? error : new Error(String(error)));
     }
   });
 }
