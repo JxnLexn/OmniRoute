@@ -26,6 +26,7 @@ import {
   registerQuotaWindows,
   type QuotaInfo,
 } from "./quotaPreflight.ts";
+import { scheduleQuotaCacheCleanup } from "./quotaCacheCleanup.ts";
 import { fetchWithConnectionProxy } from "./connectionProxyFetch.ts";
 import { registerMonitorFetcher } from "./quotaMonitor.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -123,18 +124,7 @@ interface CacheEntry {
 const quotaCache = new Map<string, CacheEntry>();
 const CACHE_TTL_MS = 60_000; // 60 seconds — matches codexQuotaFetcher
 
-const _cacheCleanup = setInterval(() => {
-  const now = Date.now();
-  for (const [key, entry] of quotaCache) {
-    if (now - entry.fetchedAt > CACHE_TTL_MS * 5) {
-      quotaCache.delete(key);
-    }
-  }
-}, 5 * 60_000);
-
-if (typeof _cacheCleanup === "object" && "unref" in _cacheCleanup) {
-  (_cacheCleanup as { unref?: () => void }).unref?.();
-}
+scheduleQuotaCacheCleanup(quotaCache, CACHE_TTL_MS);
 
 // ─── Auth helpers (mirrors pi-grok-usage / hermes-grok-usage patterns) ────────
 

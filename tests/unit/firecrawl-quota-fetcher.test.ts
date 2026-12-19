@@ -42,6 +42,12 @@ test("extractFirecrawlApiKey reads root and credentials shapes", () => {
   assert.equal(extractFirecrawlApiKey({ credentials: { apiKey: "nested-key" } }), "nested-key");
 });
 
+test("parseFirecrawlCreditUsage rejects arrays even with credit properties", () => {
+  const data = Object.assign([], { remainingCredits: 10, planCredits: 50 });
+  assert.equal(parseFirecrawlCreditUsage({ data }), null);
+  assert.equal(parseFirecrawlCreditUsage(null), null);
+});
+
 test("parseFirecrawlCreditUsage maps remaining/plan to percent used", () => {
   const q = parseFirecrawlCreditUsage({
     success: true,
