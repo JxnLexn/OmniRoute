@@ -31,3 +31,42 @@ test("parseMetaAiResponseText tolerates empty input", async () => {
   const out = parseMetaAiResponseText("", false);
   assert.equal(typeof out, "object");
 });
+
+test("Meta AI deltas skip repeats, preserve replacements and separate reasoning", async () => {
+  const { parseMetaAiResponseText } =
+    await import("../../open-sse/executors/muse-spark-web/response-parser.ts");
+  const frames = [
+    ["one", "step"],
+    ["one", "step"],
+    ["one two", "step two"],
+    ["new", "new"],
+  ]
+    .map(([content, reasoning]) => {
+      const sendMessageStream = { __typename: "AssistantMessage", content, reasoning };
+      return "data: " + JSON.stringify({ data: { sendMessageStream } }) + "\n\n";
+    })
+    .join("");
+  const result = parseMetaAiResponseText(frames, true);
+  assert.equal(result.content, "new");
+  assert.deepEqual(result.deltas, ["one", " two", "new"]);
+  assert.equal(result.reasoningContent, "step two");
+  assert.deepEqual(result.reasoningDeltas, ["step", " two"]);
+  assert.deepEqual(parseMetaAiResponseText(frames, false).reasoningDeltas, []);
+});
+
+test("payload errors survive non-assistant frames and yield to assistant errors", async () => {
+  const { parseMetaAiResponseText } =
+    await import("../../open-sse/executors/muse-spark-web/response-parser.ts");
+  const frame = (value: unknown) => "data: " + JSON.stringify(value) + "\n\n";
+  const prefix =
+    frame({ errors: [null, { message: " first " }, { message: "second" }] }) +
+    frame({ data: { sendMessageStream: { __typename: "UserMessage", content: "skip" } } });
+  const result = parseMetaAiResponseText(prefix, false);
+  assert.equal(result.content, "");
+  assert.equal(result.errorMessage, "Meta AI returned an error: first");
+  const error = { code: "FAILED", message: "later" };
+  const last = frame({ data: { sendMessageStream: { __typename: "AssistantMessage", error } } });
+  const final = parseMetaAiResponseText(prefix + last, false);
+  assert.equal(final.errorCode, "FAILED");
+  assert.equal(final.errorMessage, "Meta AI returned an error: later");
+});
