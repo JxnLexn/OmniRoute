@@ -41,6 +41,8 @@ import {
   type SuiteDraftErrors,
 } from "./evalSuiteDraft";
 
+type EvalFailure = { message?: string } | null | undefined;
+
 type EvalTargetType = "suite-default" | "model" | "combo";
 
 interface EvalTargetOption {
@@ -767,10 +769,10 @@ export default function EvalsTab() {
         isEditing ? t("suiteBuilderUpdated") : t("suiteBuilderCreated"),
         t("notifyEvalTitle", { name: suiteName })
       );
-    } catch (error: any) {
+    } catch (error: unknown) {
       notify.error(
         t("notifyEvalRunFailedWithReason", {
-          reason: error?.message || t("notAvailableSymbol"),
+          reason: (error as EvalFailure)?.message || t("notAvailableSymbol"),
         }),
         t("suiteBuilderSaveFailed")
       );
@@ -808,10 +810,10 @@ export default function EvalsTab() {
         t("suiteBuilderDeleted"),
         t("notifyEvalTitle", { name: suite.name || suite.id })
       );
-    } catch (error: any) {
+    } catch (error: unknown) {
       notify.error(
         t("notifyEvalRunFailedWithReason", {
-          reason: error?.message || t("notAvailableSymbol"),
+          reason: (error as EvalFailure)?.message || t("notAvailableSymbol"),
         }),
         t("suiteBuilderDeleteFailed")
       );
@@ -1006,10 +1008,10 @@ export default function EvalsTab() {
           t("notifyEvalTitle", { name: suite.name || suite.id })
         );
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       notify.error(
         t("notifyEvalRunFailedWithReason", {
-          reason: error?.message || t("notAvailableSymbol"),
+          reason: (error as EvalFailure)?.message || t("notAvailableSymbol"),
         }),
         t("notifyEvalTitle", { name: suite.name || suite.id })
       );
