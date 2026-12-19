@@ -51,10 +51,10 @@ function hookConfigToRow(config: HookConfig): HookConfigRow {
  * Get all hooks from DB.
  */
 export function getAllMiddlewareHooks(): HookConfig[] {
-  const db = getDbInstance() as any;
+  const db = getDbInstance();
   const rows = db
-    .prepare("SELECT * FROM middleware_hooks ORDER BY priority ASC, name ASC")
-    .all() as HookConfigRow[];
+    .prepare<HookConfigRow>("SELECT * FROM middleware_hooks ORDER BY priority ASC, name ASC")
+    .all();
   return rows.map(rowToHookConfig);
 }
 
@@ -62,10 +62,12 @@ export function getAllMiddlewareHooks(): HookConfig[] {
  * Get enabled hooks from DB (for runtime loading).
  */
 export function getEnabledMiddlewareHooks(): HookConfig[] {
-  const db = getDbInstance() as any;
+  const db = getDbInstance();
   const rows = db
-    .prepare("SELECT * FROM middleware_hooks WHERE enabled = 1 ORDER BY priority ASC")
-    .all() as HookConfigRow[];
+    .prepare<HookConfigRow>(
+      "SELECT * FROM middleware_hooks WHERE enabled = 1 ORDER BY priority ASC"
+    )
+    .all();
   return rows.map(rowToHookConfig);
 }
 
@@ -73,9 +75,8 @@ export function getEnabledMiddlewareHooks(): HookConfig[] {
  * Get a single hook by name.
  */
 export function getMiddlewareHook(name: string): HookConfig | undefined {
-  const db = getDbInstance() as any;
-  const row = db.prepare("SELECT * FROM middleware_hooks WHERE name = ?").get(name) as
-    HookConfigRow | undefined;
+  const db = getDbInstance();
+  const row = db.prepare<HookConfigRow>("SELECT * FROM middleware_hooks WHERE name = ?").get(name);
   return row ? rowToHookConfig(row) : undefined;
 }
 
@@ -83,7 +84,7 @@ export function getMiddlewareHook(name: string): HookConfig | undefined {
  * Create a new middleware hook.
  */
 export function createMiddlewareHook(config: HookConfig): HookConfig {
-  const db = getDbInstance() as any;
+  const db = getDbInstance();
   const row = hookConfigToRow(config);
   row.created_at = new Date().toISOString();
   row.updated_at = row.created_at;
@@ -110,7 +111,7 @@ export function updateMiddlewareHook(
 
   const updated = { ...existing, ...updates, updatedAt: new Date().toISOString() };
   const row = hookConfigToRow(updated);
-  const db = getDbInstance() as any;
+  const db = getDbInstance();
 
   db.prepare(
     `
@@ -135,7 +136,7 @@ export function updateMiddlewareHook(
  * Delete a middleware hook.
  */
 export function deleteMiddlewareHook(name: string): boolean {
-  const db = getDbInstance() as any;
+  const db = getDbInstance();
   const result = db.prepare("DELETE FROM middleware_hooks WHERE name = ?").run(name);
   return result.changes > 0;
 }
@@ -144,7 +145,7 @@ export function deleteMiddlewareHook(name: string): boolean {
  * Increment run count and optionally update last error.
  */
 export function recordHookExecution(name: string, error?: string): void {
-  const db = getDbInstance() as any;
+  const db = getDbInstance();
   if (error) {
     db.prepare(
       "UPDATE middleware_hooks SET run_count = run_count + 1, last_error = ?, updated_at = datetime('now') WHERE name = ?"
@@ -155,17 +156,33 @@ export function recordHookExecution(name: string, error?: string): void {
     ).run(name);
   }
 }
+
+interface HookLogRow {
+  id: string;
+  hook_name: string;
+  request_id: string;
+  duration_ms: number;
+  mutated: number;
+  skipped: number;
+  error: string | null;
+  timestamp: string;
+}
+
 export function getHookLogs(hookName?: string, limit = 50): HookLogEntry[] {
-  const db = getDbInstance() as any;
-  let rows: any[];
+  const db = getDbInstance();
+  let rows: HookLogRow[];
   if (hookName) {
     rows = db
-      .prepare("SELECT * FROM middleware_logs WHERE hook_name = ? ORDER BY timestamp DESC LIMIT ?")
+      .prepare<HookLogRow>(
+        "SELECT * FROM middleware_logs WHERE hook_name = ? ORDER BY timestamp DESC LIMIT ?"
+      )
       .all(hookName, limit);
   } else {
-    rows = db.prepare("SELECT * FROM middleware_logs ORDER BY timestamp DESC LIMIT ?").all(limit);
+    rows = db
+      .prepare<HookLogRow>("SELECT * FROM middleware_logs ORDER BY timestamp DESC LIMIT ?")
+      .all(limit);
   }
-  return rows.map((r: any) => ({
+  return rows.map((r) => ({
     id: r.id,
     hookName: r.hook_name,
     requestId: r.request_id,
