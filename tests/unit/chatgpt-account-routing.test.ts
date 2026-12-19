@@ -60,4 +60,9 @@ test("ChatGPT selects only the registration advertising the model and fails clos
   );
   await replaceSyncedAvailableModelsForConnection("chatgpt", firstId, []);
   assert.equal(selectedId(await select()), undefined, "an empty sync revokes model eligibility");
+  assert.equal(
+    selectedId(await getProviderCredentials("chatgpt", null, null, "different-model")),
+    secondId,
+    "clearing one registration preserves the other registration catalog"
+  );
 });
