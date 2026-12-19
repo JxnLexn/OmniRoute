@@ -234,3 +234,19 @@ test("re-seeding the catalog drops every entry the new read does not carry", () 
   assert.equal(getPublishedModelNpm("opencode-zen", "respond-model"), undefined);
   assert.equal(getPublishedModelNpm("opencode-zen", "only-model"), "@ai-sdk/anthropic");
 });
+
+test("a successful JSON refresh with no usable model data keeps the last catalog", async () => {
+  process.env[FLAG] = "true";
+  for (const payload of [
+    null,
+    ["unrelated"],
+    { opencode: { models: { invalid: { provider: { npm: 42 } } } } },
+  ]) {
+    configurePublishedCatalogForTests(catalogWithEntries(), {
+      fetchImpl: async () => Response.json(payload),
+    });
+    await refreshPublishedCatalog();
+    assert.equal(getPublishedModelNpm("opencode-zen", "respond-model"), "@ai-sdk/openai");
+    assert.equal(getPublishedModelNpm("opencode-zen", "invalid"), undefined);
+  }
+});
