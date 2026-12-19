@@ -5,10 +5,8 @@ export {
   getProviderConnectionById,
   createProviderConnection,
   updateProviderConnection,
-  deleteProviderConnection,
   deleteProviderConnections,
   getProviderNodes,
-  getProviderNodesCount,
   getProviderNodeById,
   resolveProviderNodeForConnection,
   createProviderNode,
@@ -25,6 +23,6 @@ export {
   setMitmAliasAll,
   getHiddenModelsByProvider,
 } from "@/lib/db/models";
-export { getApiKeys, createApiKey, deleteApiKey, validateApiKey } from "@/lib/db/apiKeys";
+export { validateApiKey } from "@/lib/db/apiKeys";
 export { isCloudEnabled } from "@/lib/db/settings";
 export { resolveProxyForProvider } from "@/lib/db/proxies";
