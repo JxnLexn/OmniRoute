@@ -346,6 +346,24 @@ async function generateOneImage(params: {
   }
 }
 
+function describeCursorImageFailure(
+  err: unknown,
+  provider: string,
+  log?: { error?: (...args: unknown[]) => void }
+) {
+  const errorText = sanitizeErrorMessage(err instanceof Error ? err.message : String(err));
+  if (log?.error) {
+    log.error("IMAGE", `${provider} cursor-agent-image error: ${errorText}`);
+  }
+  if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+    return {
+      status: 501,
+      error: "Cursor Agent CLI not found on PATH. Set CURSOR_AGENT_BIN to the `agent` binary.",
+    };
+  }
+  return { status: 502, error: errorText };
+}
+
 export async function handleCursorAgentImageGeneration({
   model,
   provider,
@@ -472,27 +490,7 @@ export async function handleCursorAgentImageGeneration({
       images,
     });
   } catch (err) {
-    const errorText = sanitizeErrorMessage(err instanceof Error ? err.message : String(err));
-    if (log?.error) {
-      log.error("IMAGE", `${provider} cursor-agent-image error: ${errorText}`);
-    }
-    // ENOENT from spawn → treat as missing CLI
-    const status =
-      err &&
-      typeof err === "object" &&
-      "code" in err &&
-      (err as { code?: string }).code === "ENOENT"
-        ? 501
-        : 502;
-    return saveImageErrorResult({
-      provider,
-      model,
-      status,
-      startTime,
-      error:
-        status === 501
-          ? "Cursor Agent CLI not found on PATH. Set CURSOR_AGENT_BIN to the `agent` binary."
-          : errorText,
-    });
+    const { status, error } = describeCursorImageFailure(err, provider, log);
+    return saveImageErrorResult({ provider, model, status, startTime, error });
   }
 }

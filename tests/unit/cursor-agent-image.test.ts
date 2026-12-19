@@ -302,3 +302,29 @@ test("resolveCursorImageTimeoutMs clamps caller timeout_ms to the 300s ceiling",
     else process.env.CURSOR_IMG_TIMEOUT_MS = prev;
   }
 });
+
+for (const [code, status] of [
+  ["ENOENT", 501],
+  ["EIO", 502],
+] as const) {
+  test(`Cursor image generation maps a simulated ${code} failure to ${status}`, async () => {
+    __resetCursorAgentImageConcurrencyForTests();
+    const result = await handleCursorAgentImageGeneration({
+      model: "auto",
+      provider: "cursor",
+      providerConfig: {},
+      body: { prompt: "a lantern" },
+      credentials: {
+        accessToken: "crsr_test",
+        providerSpecificData: { agentBin: process.execPath },
+      },
+      peerLocality: "loopback",
+      spawnImpl: () => {
+        throw Object.assign(new Error("simulated failure"), { code });
+      },
+    });
+    assert.equal(result.success, false);
+    assert.equal(result.status, status);
+    assert.match(String(result.error), status === 501 ? /CURSOR_AGENT_BIN/ : /simulated failure/);
+  });
+}
