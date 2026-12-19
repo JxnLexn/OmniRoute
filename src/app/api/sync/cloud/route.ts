@@ -66,7 +66,7 @@ export async function GET() {
  * POST /api/sync/cloud
  * Sync data with Cloud
  */
-export async function POST(request: any) {
+export async function POST(request: Request) {
   if (!(await isAuthenticated(request))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -116,7 +116,7 @@ export async function POST(request: any) {
         return enableResult;
       }
       case "sync": {
-        const syncResult: any = await syncToCloud(machineId);
+        const syncResult: Record<string, unknown> = await syncToCloud(machineId);
         if (syncResult.error) {
           return NextResponse.json(syncResult, { status: 502 });
         }
@@ -137,9 +137,15 @@ export async function POST(request: any) {
 /**
  * Sync and verify connection with ping (retry on verify)
  */
-async function syncAndVerify(machineId: string, createdKey: any, existingKeys: any[]) {
+async function syncAndVerify(
+  machineId: string,
+  createdKey: string | undefined,
+  existingKeys: Awaited<ReturnType<typeof getClientApiKeys>>
+) {
   // Step 1: Sync data to cloud
-  const syncResult: any = await syncToCloud(machineId, createdKey, { explicitEnable: true });
+  const syncResult: Record<string, unknown> = await syncToCloud(machineId, createdKey, {
+    explicitEnable: true,
+  });
   if (syncResult.error) {
     return NextResponse.json({ error: `Cloud sync failed: ${syncResult.error}` }, { status: 502 });
   }
@@ -207,7 +213,7 @@ async function syncAndVerify(machineId: string, createdKey: any, existingKeys: a
 /**
  * Disable Cloud - delete cache and update Claude CLI settings
  */
-async function handleDisable(machineId: string, request: any) {
+async function handleDisable(machineId: string, request: Request) {
   if (!CLOUD_URL) {
     return NextResponse.json({ error: "NEXT_PUBLIC_CLOUD_URL is not configured" }, { status: 500 });
   }
