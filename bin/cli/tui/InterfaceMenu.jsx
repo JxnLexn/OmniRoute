@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { render, Box, Text, useInput } from "ink";
+import React from "react";
+import { render, Box, Text } from "ink";
 import { MenuSelect } from "../tui-components/MenuSelect.jsx";
 
 function InterfaceMenuApp({ version, baseUrl, hasUpdate, latestVersion, onChoice }) {

@@ -79,3 +79,13 @@ test("commands/dashboard.mjs registra --tui flag", async () => {
   const tuiOpt = dashCmd?.options.find((o) => o.long === "--tui");
   assert.ok(tuiOpt, "--tui option deve estar registrada");
 });
+
+test("TUI entry points load without starting an interactive terminal", async () => {
+  const { showInterfaceMenu } = await import("../../bin/cli/tui/InterfaceMenu.jsx");
+  const { runRepl } = await import("../../bin/cli/tui/Repl.jsx");
+  const { default: Providers } = await import("../../bin/cli/tui/tabs/Providers.jsx");
+
+  assert.equal(typeof showInterfaceMenu, "function");
+  assert.equal(typeof runRepl, "function");
+  assert.equal(typeof Providers, "function");
+});
