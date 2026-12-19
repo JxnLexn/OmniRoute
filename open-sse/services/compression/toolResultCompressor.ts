@@ -125,24 +125,25 @@ function compressJson(content: string): string | null {
     const tail = arr.slice(-2);
     return JSON.stringify({ type: "array", total: arr.length, first5: head, last2: tail }, null, 2);
   }
-  if (typeof parsed === "object" && parsed !== null) {
-    const obj = parsed as Record<string, unknown>;
-    const keys = Object.keys(obj);
-    const summary: Record<string, unknown> = {};
-    for (const key of keys.slice(0, 20)) {
-      const val = obj[key];
-      if (typeof val === "object" && val !== null) {
-        summary[key] = `{…${Object.keys(val as Record<string, unknown>).length} keys}`;
-      } else {
-        summary[key] = val;
-      }
+  if (typeof parsed !== "object" || parsed === null) return null;
+  return summarizeJsonObject(parsed as Record<string, unknown>);
+}
+
+function summarizeJsonObject(obj: Record<string, unknown>): string {
+  const keys = Object.keys(obj);
+  const summary: Record<string, unknown> = {};
+  for (const key of keys.slice(0, 20)) {
+    const val = obj[key];
+    if (typeof val === "object" && val !== null) {
+      summary[key] = `{…${Object.keys(val as Record<string, unknown>).length} keys}`;
+    } else {
+      summary[key] = val;
     }
-    if (keys.length > 20) {
-      summary[`_remaining_${keys.length - 20}_keys`] = true;
-    }
-    return JSON.stringify(summary, null, 2);
   }
-  return null;
+  if (keys.length > 20) {
+    summary[`_remaining_${keys.length - 20}_keys`] = true;
+  }
+  return JSON.stringify(summary, null, 2);
 }
 
 function compressErrorMessage(content: string): string | null {
@@ -171,9 +172,7 @@ export interface AnthropicToolResultBlock {
 
 export function isAnthropicToolResultBlock(value: unknown): value is AnthropicToolResultBlock {
   return (
-    !!value &&
-    typeof value === "object" &&
-    (value as { type?: unknown }).type === "tool_result"
+    !!value && typeof value === "object" && (value as { type?: unknown }).type === "tool_result"
   );
 }
 
