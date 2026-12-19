@@ -372,3 +372,37 @@ test("GitlabExecutor falls back to the public Code Suggestions endpoint on an en
     globalThis.fetch = originalFetch;
   }
 });
+
+test("GitlabExecutor skips blank model fields in response priority order", async (t) => {
+  const executor = new GitlabExecutor();
+  const fallback = "gitlab-duo-code-suggestions";
+  const details = {
+    metadata: { model_details: { model_name: " ", name: " nested " } },
+    model_details: { model_name: " payload " },
+  };
+  const cases = [
+    [{ ...details, model: " direct " }, "direct"],
+    [{ ...details, model: { name: " ", id: " identifier " } }, "identifier"],
+    [{ ...details, model: { name: false } }, "nested"],
+    [{ model_details: details.model_details }, "payload"],
+    [{ model: "  " }, fallback],
+  ] as const;
+  let payload: unknown;
+  t.mock.method(globalThis, "fetch", async () => jsonResponse(payload));
+  for (const [fields, expected] of cases) {
+    payload = { ...fields, choices: [{ text: "ok", finish_reason: "stop" }] };
+    const result = await executor.execute({
+      model: fallback,
+      body: { messages: [{ role: "user", content: "test" }] },
+      stream: false,
+      credentials: {
+        apiKey: "test",
+        providerSpecificData: { baseUrl: "https://gitlab.example.com" },
+      },
+      signal: AbortSignal.timeout(10000),
+      log: null,
+    });
+    const data = (await result.response.json()) as GitLabResponseBody;
+    assert.equal(data.model, expected);
+  }
+});
