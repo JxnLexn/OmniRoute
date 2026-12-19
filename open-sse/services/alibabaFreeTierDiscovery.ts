@@ -31,6 +31,7 @@ import {
 import {
   buildAlibabaFreeTierTextFilterContext,
   getAlibabaFreeTierQuotaLastSyncAt,
+  runAlibabaFreeTierClassification,
 } from "./alibabaFreeTierQuotaFetcher.ts";
 
 export type AlibabaFreeTierProbeVerdict =
@@ -338,22 +339,7 @@ export function scheduleAlibabaFreeTierProbeRefresh(
     .filter((id) => id.length > 0);
   if (modelIds.length === 0) return;
 
-  void (async () => {
-    try {
-      const merged = await refreshAlibabaFreeTierModelClassification(
-        provider,
-        connection,
-        modelIds,
-        chatCompletionsUrl
-      );
-      if (!merged) return;
-      const { updateProviderConnection } = await import("../../src/lib/db/providers.ts");
-      await updateProviderConnection(connection.id, { providerSpecificData: merged });
-    } catch (error) {
-      console.warn("[alibaba-free-tier] background probe refresh failed", {
-        connectionId: connection.id,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  })();
+  void runAlibabaFreeTierClassification(provider, connection, "probe", () =>
+    refreshAlibabaFreeTierModelClassification(provider, connection, modelIds, chatCompletionsUrl)
+  );
 }
