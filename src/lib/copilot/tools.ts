@@ -86,6 +86,15 @@ function formatCodeGraphResult(result: CodeGraphQueryResult): string {
   );
 }
 
+function symbolQueryHandler(query: typeof findCallers): CopilotTool["handler"] {
+  return async (args) => {
+    const symbol = args.symbol as string;
+    const limit = (args.limit as number) || 20;
+    if (!symbol) return "Please provide a symbol name.";
+    return formatCodeGraphResult(query(symbol, limit));
+  };
+}
+
 // ── Helper: check if omniroute CLI is available ──────────────────────────────
 
 function getOmniRouteCliPath(): string | null {
@@ -310,13 +319,7 @@ export const COPILOT_TOOLS: CopilotTool[] = [
       },
       { name: "limit", type: "number", description: "Max results (default 20)", required: false },
     ],
-    handler: async (args) => {
-      const symbol = args.symbol as string;
-      const limit = (args.limit as number) || 20;
-      if (!symbol) return "Please provide a symbol name.";
-      const result = findCallers(symbol, limit);
-      return formatCodeGraphResult(result);
-    },
+    handler: symbolQueryHandler(findCallers),
   },
   {
     name: "findCallees",
@@ -331,13 +334,7 @@ export const COPILOT_TOOLS: CopilotTool[] = [
       },
       { name: "limit", type: "number", description: "Max results (default 20)", required: false },
     ],
-    handler: async (args) => {
-      const symbol = args.symbol as string;
-      const limit = (args.limit as number) || 20;
-      if (!symbol) return "Please provide a symbol name.";
-      const result = findCallees(symbol, limit);
-      return formatCodeGraphResult(result);
-    },
+    handler: symbolQueryHandler(findCallees),
   },
   {
     name: "getFileContext",
