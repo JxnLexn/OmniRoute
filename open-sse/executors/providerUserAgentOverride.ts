@@ -1,17 +1,4 @@
-import { getClaudeCodeClientVersion } from "../../src/shared/constants/claudeCodeClient.ts";
-
-const CLAUDE_CLI_UA = /^claude-cli\/(\d+)\.(\d+)\.(\d+)/;
-
-function parseVersion(v: string): number[] {
-  return v.split(".").map((n) => Number.parseInt(n, 10) || 0);
-}
-
-function isOlder(a: number[], b: number[]): boolean {
-  for (let i = 0; i < 3; i++) {
-    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0);
-  }
-  return false;
-}
+import { isStaleClaudeCliUserAgent } from "../config/claudeCodeVersionPolicy.ts";
 
 /**
  * Resolve the `<PROVIDER>_USER_AGENT` env override for a provider.
@@ -28,8 +15,5 @@ export function resolveProviderUserAgentOverride(
   const ua = envValue?.trim();
   if (!ua) return null;
   if (providerId.toLowerCase() !== "claude") return ua;
-  const m = ua.match(CLAUDE_CLI_UA);
-  if (!m) return ua;
-  const pinned = parseVersion(getClaudeCodeClientVersion());
-  return isOlder([Number(m[1]), Number(m[2]), Number(m[3])], pinned) ? null : ua;
+  return isStaleClaudeCliUserAgent(ua) ? null : ua;
 }
