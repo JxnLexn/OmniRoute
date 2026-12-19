@@ -49,7 +49,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
       secret: webhook.secret ? `${webhook.secret.slice(0, 10)}...` : null,
     };
     return NextResponse.json({ webhook: masked });
-  } catch (error: any) {
+  } catch (error: unknown) {
     return NextResponse.json({ error: sanitizeErrorMessage(error) }, { status: 500 });
   }
 }
@@ -95,7 +95,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
 
     const updateData: Parameters<typeof updateWebhookRecord>[1] = { ...rest };
     if (metadata !== undefined) {
-      (updateData as any).metadataEncrypted = encryptMetadata(metadata);
+      updateData.metadataEncrypted = encryptMetadata(metadata);
     }
 
     const webhook = updateWebhookRecord(id, updateData);
@@ -104,7 +104,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     }
     await emitWebhookAuditEvent(request, "webhook.update", webhook, existingWebhook);
     return NextResponse.json({ webhook });
-  } catch (error: any) {
+  } catch (error: unknown) {
     return NextResponse.json({ error: sanitizeErrorMessage(error) }, { status: 500 });
   }
 }
@@ -121,7 +121,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
     }
     await emitWebhookAuditEvent(request, "webhook.delete", webhook);
     return NextResponse.json({ success: true });
-  } catch (error: any) {
+  } catch (error: unknown) {
     return NextResponse.json({ error: sanitizeErrorMessage(error) }, { status: 500 });
   }
 }
