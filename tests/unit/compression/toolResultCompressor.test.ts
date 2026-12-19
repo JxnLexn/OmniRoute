@@ -85,6 +85,24 @@ describe("compressToolResult", () => {
     assert.ok(result.saved > 0);
   });
 
+  it("summarizes nested values and counts omitted keys after the first twenty", () => {
+    const input = {
+      nested: { large: "x".repeat(2200), flag: true },
+      items: [1, 2, 3],
+      empty: null,
+      ...Object.fromEntries(Array.from({ length: 19 }, (_, i) => ["field" + i, i])),
+    };
+    const result = compressToolResult(JSON.stringify(input), ALL_ON);
+    assert.equal(result.strategy, "json");
+    const summary = JSON.parse(result.compressed);
+    assert.equal(summary.nested, "{…2 keys}");
+    assert.equal(summary.items, "{…3 keys}");
+    assert.equal(summary.empty, null);
+    assert.equal(summary.field16, 16);
+    assert.ok(!("field17" in summary));
+    assert.equal(summary._remaining_2_keys, true);
+  });
+
   it("does not compress small JSON", () => {
     const content = JSON.stringify({ a: 1, b: 2 });
     const result = compressToolResult(content, ALL_ON);
