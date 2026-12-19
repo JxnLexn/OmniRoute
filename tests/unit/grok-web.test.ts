@@ -2857,3 +2857,36 @@ test("Statsig: x-statsig-id is valid base64", async () => {
     cap.restore();
   }
 });
+
+test("Grok skips invalid NDJSON and reads a split final token without a newline", async () => {
+  const encoder = new TextEncoder();
+  const last = JSON.stringify(SIMPLE_RESPONSE[1]);
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(
+        encoder.encode(JSON.stringify(SIMPLE_RESPONSE[0]) + "\ninvalid\n\n" + last.slice(0, 8))
+      );
+      controller.enqueue(encoder.encode(last.slice(8)));
+      controller.close();
+    },
+  });
+  __setTlsFetchOverrideForTesting(async () => ({
+    status: 200,
+    headers: new Headers({ "Content-Type": "application/x-ndjson" }),
+    text: null,
+    body,
+  }));
+  const result = await new GrokWebExecutor().execute({
+    model: "grok-4.1-fast",
+    body: { messages: [{ role: "user", content: "hi" }], stream: false },
+    stream: false,
+    credentials: { apiKey: "test-sso-token" },
+    signal: AbortSignal.timeout(10000),
+    log: null,
+  });
+  const json = (await result.response.json()) as {
+    choices: Array<{ message: { content: string } }>;
+  };
+  assert.equal(json.choices[0].message.content, "Hello world!");
+  assert.equal(body.locked, false);
+});
