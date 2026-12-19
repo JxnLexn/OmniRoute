@@ -6,7 +6,7 @@ import { markedTerminal } from "marked-terminal";
 import { apiFetch } from "../api.mjs";
 import { TokenCounter } from "../tui-components/TokenCounter.jsx";
 import { MarkdownView } from "../tui-components/MarkdownView.jsx";
-import { saveSession, loadSession, listSessions, autosave, deleteSession } from "./session.mjs";
+import { saveSession, loadSession, listSessions, autosave } from "./session.mjs";
 import { writeFileSync } from "node:fs";
 
 marked.use(markedTerminal({ width: 80 }));
