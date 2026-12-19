@@ -49,7 +49,7 @@ function collectUnionLiterals(
     }
     const literals = branchLiterals(branch);
     if (!literals) return null;
-    if (branch.type === "string") declaresString = true;
+    declaresString ||= branch.type === "string";
     for (const value of literals) {
       if (value === null) hasNull = true;
       else if (["string", "number", "boolean"].includes(typeof value))
