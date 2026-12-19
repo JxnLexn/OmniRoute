@@ -140,3 +140,16 @@ describe("services/webFetchInterception — supportsNativeWebFetchFallbackBypass
     );
   });
 });
+
+it("keeps a custom web_fetch choice and reuses a nested fallback", () => {
+  const custom = { name: "web_fetch", input_schema: { type: "object" } };
+  const existing = { type: "function", function: { name: OMNIROUTE_WEB_FETCH_FALLBACK_TOOL_NAME } };
+  const choice = { type: "tool", name: "web_fetch" };
+  const { body, fallback } = prepareWebFetchFallbackBody(
+    { tools: [existing, { type: "web_fetch_20250910" }, custom], tool_choice: choice },
+    { nativeCodexPassthrough: false, interceptFetchOverride: true }
+  );
+  assert.equal(fallback.convertedToolCount, 1);
+  assert.deepEqual(body.tools, [existing, custom]);
+  assert.strictEqual(body.tool_choice, choice);
+});

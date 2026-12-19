@@ -396,3 +396,18 @@ test("#3384 end-to-end: interceptSearchOverride=true converts the tool on the Cl
   assert.equal(fallback.enabled, true);
   assert.equal(fallback.toolName, OMNIROUTE_WEB_SEARCH_FALLBACK_TOOL_NAME);
 });
+
+test("search preserves a named custom choice and an existing fallback", () => {
+  const custom = { type: "function", function: { name: " web_search " } };
+  const existing = { type: "function", name: OMNIROUTE_WEB_SEARCH_FALLBACK_TOOL_NAME };
+  const choice = { type: "function", function: { name: "web_search" } };
+  const tools = [custom, { type: "web_search_preview" }, existing, { type: "web_search" }];
+  const { body, fallback } = prepareWebSearchFallbackBody(
+    { tools, tool_choice: choice },
+    { nativeCodexPassthrough: false, interceptSearchOverride: true }
+  );
+  assert.equal(fallback.convertedToolCount, 2);
+  assert.deepEqual(body.tools, [custom, existing]);
+  assert.strictEqual(body.tool_choice, choice);
+  assert.equal(tools.length, 4);
+});
