@@ -29,7 +29,12 @@ describe("memory-embedding-transformers", () => {
     const result = await embedTransformers("hello world");
 
     assert.ok("vector" in result, "Should return EmbeddingResult");
-    const r = result as { vector: Float32Array; source: string; dimensions: number; cached: boolean };
+    const r = result as {
+      vector: Float32Array;
+      source: string;
+      dimensions: number;
+      cached: boolean;
+    };
     assert.ok(r.vector instanceof Float32Array);
     assert.strictEqual(r.source, "transformers");
     assert.strictEqual(r.dimensions, 4);
@@ -50,7 +55,11 @@ describe("memory-embedding-transformers", () => {
 
     // Pipeline function was called twice (once per text), but init should
     // only happen once since _injectPipeline sets the singleton directly
-    assert.strictEqual(initCount, 2, "pipeline function called twice but init (inject) happened once");
+    assert.strictEqual(
+      initCount,
+      2,
+      "pipeline function called twice but init (inject) happened once"
+    );
   });
 
   it("returns EmbeddingError{reason:model_load_failed} when pipeline throws on load", async () => {
@@ -86,7 +95,7 @@ describe("memory-embedding-transformers", () => {
   it("handles Tensor with 2D dims [seq_len, hidden_size]", async () => {
     _injectPipeline(async () => {
       return {
-        dims: [2, 4],  // [seq_len=2, hidden=4]
+        dims: [2, 4], // [seq_len=2, hidden=4]
         data: new Float32Array([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
       };
     });
@@ -105,7 +114,7 @@ describe("memory-embedding-transformers", () => {
   it("handles 3D Tensor dims [batch=1, seq_len, hidden_size]", async () => {
     _injectPipeline(async () => {
       return {
-        dims: [1, 2, 4],  // [batch=1, seq_len=2, hidden=4]
+        dims: [1, 2, 4], // [batch=1, seq_len=2, hidden=4]
         data: new Float32Array([2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0]),
       };
     });
@@ -120,6 +129,22 @@ describe("memory-embedding-transformers", () => {
     assert.ok(Math.abs(r.vector[1] - 1.0) < 0.001);
   });
 
+  it("classifies aborts and case-insensitive timeout errors without matching plain strings", async () => {
+    const { embedTransformers } = await import("../../src/lib/memory/embedding/transformersLocal");
+    for (const [failure, reason] of [
+      [Object.assign(new Error("cancelled"), { name: "AbortError" }), "timeout"],
+      [new Error("Model TIMEOUT"), "timeout"],
+      ["timeout", "request_failed"],
+    ] as const) {
+      _injectPipeline(async () => {
+        throw failure;
+      });
+      const result = await embedTransformers("test");
+      assert.ok("reason" in result);
+      assert.equal(result.reason, reason);
+    }
+  });
+
   it("pipeline error in embed() returns EmbeddingError{reason:request_failed}", async () => {
     _injectPipeline(async () => {
       throw new Error("Unexpected model output");
@@ -131,7 +156,7 @@ describe("memory-embedding-transformers", () => {
     assert.ok("reason" in result);
     const r = result as { reason: string; source: string; message: string };
     assert.strictEqual(r.source, "transformers");
-    assert.ok(r.reason === "request_failed" || r.reason === "timeout");
+    assert.equal(r.reason, "request_failed");
     assert.ok(!r.message.includes("at /"), "No stack trace in sanitized message");
   });
 });

@@ -118,6 +118,21 @@ function tensorToFloat32Array(output: unknown): Float32Array {
   throw new Error("Cannot convert transformers output to Float32Array");
 }
 
+function embeddingFailure(
+  err: unknown,
+  fallback: "model_load_failed" | "request_failed"
+): EmbeddingError {
+  const isTimeout =
+    err instanceof Error &&
+    (err.name === "AbortError" || err.message.toLowerCase().includes("timeout"));
+  return {
+    source: "transformers",
+    model: TRANSFORMERS_MODEL,
+    reason: isTimeout ? "timeout" : fallback,
+    message: sanitizeErrorMessage(err instanceof Error ? err.message : String(err)),
+  };
+}
+
 export async function embedTransformers(text: string): Promise<EmbeddingResult | EmbeddingError> {
   const t0 = Date.now();
   let pipe: PipelineFn;
@@ -125,15 +140,7 @@ export async function embedTransformers(text: string): Promise<EmbeddingResult |
   try {
     pipe = await getOrLoadPipeline();
   } catch (err: unknown) {
-    const isTimeout =
-      err instanceof Error &&
-      (err.name === "AbortError" || err.message.toLowerCase().includes("timeout"));
-    return {
-      source: "transformers",
-      model: TRANSFORMERS_MODEL,
-      reason: isTimeout ? "timeout" : "model_load_failed",
-      message: sanitizeErrorMessage(err instanceof Error ? err.message : String(err)),
-    };
+    return embeddingFailure(err, "model_load_failed");
   }
 
   try {
@@ -148,14 +155,6 @@ export async function embedTransformers(text: string): Promise<EmbeddingResult |
       cached: false,
     };
   } catch (err: unknown) {
-    const isTimeout =
-      err instanceof Error &&
-      (err.name === "AbortError" || err.message.toLowerCase().includes("timeout"));
-    return {
-      source: "transformers",
-      model: TRANSFORMERS_MODEL,
-      reason: isTimeout ? "timeout" : "request_failed",
-      message: sanitizeErrorMessage(err instanceof Error ? err.message : String(err)),
-    };
+    return embeddingFailure(err, "request_failed");
   }
 }
