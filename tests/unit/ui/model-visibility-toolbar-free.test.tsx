@@ -3,16 +3,15 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, it, expect, vi, afterEach } from "vitest";
 
-const { ModelVisibilityToolbar } = await import(
-  "../../../src/app/(dashboard)/dashboard/providers/[id]/components/ModelRow"
-);
+const { ModelVisibilityToolbar } =
+  await import("../../../src/app/(dashboard)/dashboard/providers/[id]/components/ModelRow");
 
 // providerText() falls back to the English string when t.has(key) is false.
-const t: any = Object.assign((k: string) => k, { has: () => false });
+const t = Object.assign((k: string) => k, { has: () => false });
 
 const containers: Array<{ root: ReturnType<typeof createRoot>; el: HTMLDivElement }> = [];
 
-function render(extra: Record<string, unknown>) {
+function render(extra: Partial<React.ComponentProps<typeof ModelVisibilityToolbar>>) {
   const el = document.createElement("div");
   document.body.appendChild(el);
   const root = createRoot(el);
@@ -26,7 +25,7 @@ function render(extra: Record<string, unknown>) {
         totalCount={0}
         onSelectAll={() => {}}
         onDeselectAll={() => {}}
-        {...(extra as any)}
+        {...extra}
       />
     );
   });
