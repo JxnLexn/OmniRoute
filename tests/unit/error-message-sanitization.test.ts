@@ -299,6 +299,8 @@ test("types barrel keeps the model cooldown payload export only", async () => {
   assert.match(src, /ModelCooldownErrorPayload/);
   assert.doesNotMatch(src, /ProviderConnection/);
   assert.doesNotMatch(src, /ProviderNode/);
+  assert.doesNotMatch(src, /databaseSettings/i);
+  assert.doesNotMatch(src, /DEFAULT_DATABASE_SETTINGS/);
 });
 
 // ── sanitizeUpstreamDetails ──────────────────────────────────────────────────
