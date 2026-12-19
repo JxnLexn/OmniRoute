@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, Suspense } from "react";
+import { useState, useRef, Suspense, type ComponentRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { ConfirmModal, RequestLoggerV2 } from "@/shared/components";
 import { useTranslations } from "next-intl";
@@ -61,7 +61,7 @@ function LogsPageContent() {
   const [cleaningHistory, setCleaningHistory] = useState(false);
   const [cleanHistoryStatus, setCleanHistoryStatus] = useState<string | null>(null);
   const [requestLogKey, setRequestLogKey] = useState(0);
-  const requestLoggerRef = useRef<any>(null);
+  const requestLoggerRef = useRef<ComponentRef<typeof RequestLoggerV2>>(null);
   const t = useTranslations("logs") as LogsTranslator;
 
   async function handleExport(hours: number) {
