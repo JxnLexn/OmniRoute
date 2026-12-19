@@ -23,9 +23,13 @@ function isRecord(value: unknown): value is JsonRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
 function partsText(value: unknown): string {
   if (typeof value === "string") return value;
-  if (!Array.isArray(value)) return "";
+  if (!isUnknownArray(value)) return "";
   return value
     .map((part) => (isRecord(part) && typeof part.text === "string" ? part.text : ""))
     .join("");
@@ -47,7 +51,7 @@ function splitContentParts(parts: unknown[]): { text: string; thinking: string }
 
 function normalizeArrayContentMessage(message: JsonRecord): void {
   const parts = message.content;
-  if (!Array.isArray(parts) || parts.length === 0) return;
+  if (!isUnknownArray(parts) || parts.length === 0) return;
   // A string cannot represent image, audio, or other structured parts.
   if (
     !parts.every((part) => isRecord(part) && (part.type === "text" || part.type === "thinking"))
@@ -62,7 +66,7 @@ function normalizeArrayContentMessage(message: JsonRecord): void {
 
 /** Normalize plain typed content in each message of a Mistral Chat Completions response. */
 export function normalizeArrayContentCompletion(completion: JsonRecord): void {
-  if (!Array.isArray(completion.choices)) return;
+  if (!isUnknownArray(completion.choices)) return;
   for (const choice of completion.choices) {
     if (isRecord(choice) && isRecord(choice.message)) {
       normalizeArrayContentMessage(choice.message);
@@ -80,7 +84,7 @@ export function normalizeArrayContentDelta(delta: JsonRecord): boolean {
     delta.content = String(delta.content);
     return true;
   }
-  if (!Array.isArray(delta.content)) return false;
+  if (!isUnknownArray(delta.content)) return false;
 
   const { text, thinking } = splitContentParts(delta.content);
 
@@ -96,7 +100,7 @@ export function normalizeArrayContentDelta(delta: JsonRecord): boolean {
 
 /** Normalize every `choices[].delta` of an OpenAI chat-completion chunk. */
 export function normalizeArrayContentChunk(chunk: unknown): boolean {
-  if (!isRecord(chunk) || !Array.isArray(chunk.choices)) return false;
+  if (!isRecord(chunk) || !isUnknownArray(chunk.choices)) return false;
   let changed = false;
   for (const choice of chunk.choices) {
     if (isRecord(choice) && isRecord(choice.delta)) {

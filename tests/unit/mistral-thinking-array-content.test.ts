@@ -22,7 +22,8 @@ const core = await import("../../src/lib/db/core.ts");
 
 const { createSSEStream } = await import("../../open-sse/utils/stream.ts");
 const { FORMATS } = await import("../../open-sse/translator/formats.ts");
-const { normalizeArrayContentDelta } = await import("../../open-sse/utils/arrayContentDelta.ts");
+const { normalizeArrayContentChunk, normalizeArrayContentDelta } =
+  await import("../../open-sse/utils/arrayContentDelta.ts");
 const { translateNonStreamingClientResponse } =
   await import("../../open-sse/handlers/chatCore/nonStreamingClientTranslate.ts");
 
@@ -120,6 +121,19 @@ test("Chat-Completions passthrough clients get string content and reasoning_cont
   }
   assert.equal(deltas.map((d) => d.content ?? "").join(""), "Hi there!");
   assert.equal(deltas.map((d) => d.reasoning_content ?? "").join(""), "The user wants a greeting.");
+});
+
+test("array deltas skip malformed choices and preserve valid nested text in order", () => {
+  const delta = {
+    content: [
+      { type: "thinking", thinking: [null, { text: "one" }, 7, { text: false }, { text: " two" }] },
+      { type: "text", text: "answer" },
+    ],
+  };
+  const chunk = { choices: [null, { delta: [] }, "invalid", { delta }] };
+  assert.equal(normalizeArrayContentChunk(chunk), true);
+  assert.deepEqual(delta, { content: "answer", reasoning_content: "one two" });
+  assert.equal(normalizeArrayContentChunk(chunk), false);
 });
 
 test("normalizeArrayContentDelta leaves string content alone and splits mixed arrays", () => {
