@@ -15,6 +15,9 @@ import {
   buildOmniRouteSseMetadataComment,
 } from "../../src/domain/omnirouteResponseMeta.ts";
 import { OMNIROUTE_RESPONSE_HEADERS } from "../../src/shared/constants/headers.ts";
+import { resetDbInstance } from "../../src/lib/db/core.ts";
+
+test.after(() => resetDbInstance());
 
 test("#12616 tok/s excludes TTFT (200 tokens over 2s generation after 3s TTFT)", () => {
   const generationMs = generationDurationMs(5000, 3000);
@@ -118,4 +121,32 @@ test("#12616 StreamTiming.withTps anexa tok/s numa janela mensurável e omite nu
   tooShort.firstForwardAt = tooShort.startedAt + 1000; // janela ≈ 10 ms
   const usage = tooShort.withTps({ prompt_tokens: 1, completion_tokens: 100 });
   assert.equal("tokens_per_second" in usage, false);
+});
+
+test("throughput reads provider output counters without mutating usage", () => {
+  const keys = [
+    "completion_tokens",
+    "output_tokens",
+    "candidatesTokenCount",
+    "outputTokens",
+    "completionTokens",
+  ];
+  for (const key of keys) {
+    const usage = Object.freeze({ [key]: "10", provider: "example" });
+    assert.deepEqual(attachTokensPerSecond(usage, 3000), {
+      ...usage,
+      tokens_per_second: 3.333,
+    });
+  }
+});
+
+test("throughput skips null counters but preserves zero and invalid counter precedence", () => {
+  const fallback = { completion_tokens: null, output_tokens: 8, candidatesTokenCount: 20 };
+  assert.deepEqual(attachTokensPerSecond(fallback, 2000), { ...fallback, tokens_per_second: 4 });
+  for (const completion_tokens of [0, false, "bad"]) {
+    const usage = { ...fallback, completion_tokens };
+    assert.equal(attachTokensPerSecond(usage, 2000), usage);
+  }
+  const list = Object.assign([], { output_tokens: 8 });
+  assert.equal(attachTokensPerSecond(list, 2000), list);
 });

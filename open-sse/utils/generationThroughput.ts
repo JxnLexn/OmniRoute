@@ -42,7 +42,19 @@ export function tokensPerSecond(
   return rate > MAX_PLAUSIBLE_TOKENS_PER_SECOND ? null : rate;
 }
 
-function outputTokenCount(usage: Record<string, unknown>): number {
+interface OutputTokenUsage {
+  completion_tokens?: unknown;
+  output_tokens?: unknown;
+  candidatesTokenCount?: unknown;
+  outputTokens?: unknown;
+  completionTokens?: unknown;
+}
+
+function isUsageObject(value: unknown): value is OutputTokenUsage {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function outputTokenCount(usage: OutputTokenUsage): number {
   const raw =
     usage.completion_tokens ??
     usage.output_tokens ??
@@ -55,8 +67,8 @@ function outputTokenCount(usage: Record<string, unknown>): number {
 
 /** Attach `tokens_per_second` when generation duration (excluding TTFT) is known. */
 export function attachTokensPerSecond<T>(usage: T, generationMs: number | null | undefined): T {
-  if (!usage || typeof usage !== "object" || Array.isArray(usage)) return usage;
-  const tps = tokensPerSecond(outputTokenCount(usage as Record<string, unknown>), generationMs);
+  if (!isUsageObject(usage)) return usage;
+  const tps = tokensPerSecond(outputTokenCount(usage), generationMs);
   if (tps == null) return usage;
-  return { ...(usage as Record<string, unknown>), tokens_per_second: Number(tps.toFixed(3)) } as T;
+  return { ...usage, tokens_per_second: Number(tps.toFixed(3)) };
 }
