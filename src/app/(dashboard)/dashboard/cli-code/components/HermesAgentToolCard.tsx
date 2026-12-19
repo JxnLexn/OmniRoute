@@ -209,6 +209,21 @@ export default function HermesAgentToolCard({
     setSelections(newSel);
   };
 
+  const pendingSelections = () =>
+    Object.entries(selections).map(([role, { model }]) => ({ role, model }));
+
+  const postSettings = (roles: Array<{ role: string; model: string }>, mode: "preview" | "apply") =>
+    fetch("/api/cli-tools/hermes-agent-settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        baseUrl,
+        keyId: apiKeys?.[0]?.id,
+        selections: roles,
+        preview: mode === "preview" ? true : undefined,
+      }),
+    });
+
   const handleTogglePreview = async () => {
     setMessage(null);
 
@@ -219,14 +234,8 @@ export default function HermesAgentToolCard({
     }
 
     // Build payload: prefer pending selections, fall back to currently loaded roles
-    let payloadSelections: Array<{ role: string; model: string }>;
-
-    if (Object.keys(selections).length > 0) {
-      payloadSelections = Object.entries(selections).map(([role, sel]) => ({
-        role,
-        model: sel.model,
-      }));
-    } else {
+    let payloadSelections = pendingSelections();
+    if (payloadSelections.length === 0) {
       payloadSelections = Object.entries(displayRoles)
         .filter(([_, info]) => info && info.model)
         .map(([role, info]) => ({ role, model: info.model }));
@@ -239,17 +248,7 @@ export default function HermesAgentToolCard({
 
     setIsPreviewLoading(true);
     try {
-      const res = await fetch("/api/cli-tools/hermes-agent-settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          baseUrl,
-          keyId: apiKeys?.[0]?.id,
-          selections: payloadSelections,
-          preview: true,
-        }),
-      });
-
+      const res = await postSettings(payloadSelections, "preview");
       const data = await res.json();
       if (res.ok && data.yaml) {
         setPreviewYaml(data.yaml);
@@ -267,22 +266,10 @@ export default function HermesAgentToolCard({
     setIsSaving(true);
     setMessage(null);
 
-    const payloadSelections = Object.entries(selections).map(([role, sel]) => ({
-      role,
-      model: sel.model,
-    }));
+    const payloadSelections = pendingSelections();
 
     try {
-      const res = await fetch("/api/cli-tools/hermes-agent-settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          baseUrl,
-          keyId: apiKeys?.[0]?.id,
-          selections: payloadSelections,
-        }),
-      });
-
+      const res = await postSettings(payloadSelections, "apply");
       const data = await res.json();
       if (res.ok) {
         setMessage(t("hermesSavedTo", { path: data.configPath }));
