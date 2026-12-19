@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 
 const { openaiResponsesToOpenAIRequest } =
   await import("../../open-sse/translator/request/openai-responses.ts");
-const { collectCustomToolNamesForSourceFormat, collectResponsesCustomToolNames } =
-  await import("../../open-sse/translator/request/openai-responses/additionalTools.ts");
+const {
+  collectCustomToolNamesForSourceFormat,
+  collectResponsesCustomToolNames,
+  collectResponsesTools,
+} = await import("../../open-sse/translator/request/openai-responses/additionalTools.ts");
 
 interface ChatTool {
   function: {
@@ -370,4 +373,19 @@ test("Responses -> Chat validates tools supplied through additional_tools", () =
       return typedError.statusCode === 400 && typedError.errorType === "unsupported_feature";
     }
   );
+});
+
+test("later flat tools shadow namespace members without moving the first namespace", () => {
+  const read = { type: "function", name: "read" };
+  const write = { type: "function", name: "write" };
+  const hosted = { type: "web_search" };
+  const flat = { type: "function", name: "mcp__docs__read" };
+  const first = { type: "namespace", name: "mcp__docs", description: "first", tools: [read] };
+  const later = { ...first, description: "later", tools: [read, write] };
+  const result = collectResponsesTools(
+    [first, hosted],
+    [{ type: "additional_tools", tools: [later, flat, hosted] }]
+  );
+  assert.deepEqual(result, [{ ...first, tools: [write] }, hosted, flat, hosted]);
+  assert.deepEqual(first.tools, [read]);
 });
