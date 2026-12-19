@@ -23,16 +23,6 @@ export interface StreakData {
   streakStartDate: string;
 }
 
-interface StatementLike<TRow = unknown> {
-  get: (...params: unknown[]) => TRow | undefined;
-  run: (...params: unknown[]) => { changes?: number };
-  all: (...params: unknown[]) => TRow[];
-}
-
-interface DbLike {
-  prepare: <TRow = unknown>(sql: string) => StatementLike<TRow>;
-}
-
 interface KeyValueRow {
   value: string;
 }
@@ -108,10 +98,10 @@ export async function getStreak(apiKeyId: string): Promise<StreakData> {
 function readStreak(apiKeyId: string): StreakData {
   if (isBuildPhase || isCloud) return emptyStreak();
 
-  const db = getDbInstance() as unknown as DbLike;
+  const db = getDbInstance();
   const row = db
-    .prepare("SELECT value FROM key_value WHERE namespace = ? AND key = ?")
-    .get(NAMESPACE, apiKeyId) as KeyValueRow | undefined;
+    .prepare<KeyValueRow>("SELECT value FROM key_value WHERE namespace = ? AND key = ?")
+    .get(NAMESPACE, apiKeyId);
 
   if (!row?.value) return emptyStreak();
   return parseStreakJson(row.value);
@@ -135,10 +125,10 @@ export async function getAggregateStreak(): Promise<
   const aggregate = { currentStreak: 0, longestStreak: 0 };
   if (isBuildPhase || isCloud) return aggregate;
 
-  const db = getDbInstance() as unknown as DbLike;
+  const db = getDbInstance();
   const rows = db
-    .prepare("SELECT value FROM key_value WHERE namespace = ?")
-    .all(NAMESPACE) as KeyValueRow[];
+    .prepare<KeyValueRow>("SELECT value FROM key_value WHERE namespace = ?")
+    .all(NAMESPACE);
 
   for (const row of rows) {
     const streak = parseStreakJson(row.value);
@@ -201,7 +191,7 @@ export interface StreakAdvance {
 export async function advanceStreak(apiKeyId: string): Promise<StreakAdvance> {
   if (isBuildPhase || isCloud) return { currentStreak: 0, extended: false };
 
-  const db = getDbInstance() as unknown as DbLike;
+  const db = getDbInstance();
   const today = todayUtc();
   // No await between this read and the write below: concurrent calls must not both extend.
   const streak = readStreak(apiKeyId);
