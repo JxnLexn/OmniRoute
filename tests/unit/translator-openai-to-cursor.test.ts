@@ -250,3 +250,29 @@ test("#12689: non-array tool_calls is skipped instead of throwing TypeError", ()
     assert.ok(result);
   }
 });
+
+test("Cursor keeps tool result text ahead of images and pairs multiline call IDs", () => {
+  const id = "call_1\nsuffix";
+  const messages = [
+    { role: "assistant", content: [{ type: "tool_use", id, name: "lookup" }] },
+    {
+      role: "user",
+      content: [
+        { type: "image_url", image_url: "data:image/png;base64,AA==" },
+        { type: "text", text: "Result" },
+        { type: "tool_result", tool_use_id: id, content: "a & b" },
+      ],
+    },
+    { role: "user", content: [null, { type: "text", text: "" }] },
+  ];
+  const out = buildCursorRequest("model", { messages }, false, { _provider: "cursor" });
+  assert.equal(out.messages.length, 2);
+  assert.equal(out.messages[0].tool_calls[0].id, "call_1");
+  assert.deepEqual(out.messages[1].content, [
+    {
+      type: "text",
+      text: "Result\n<tool_result>\n<tool_name>lookup</tool_name>\n<tool_call_id>call_1</tool_call_id>\n<result>a &amp; b</result>\n</tool_result>",
+    },
+    { type: "image_url", image_url: { url: "data:image/png;base64,AA==" } },
+  ]);
+});
