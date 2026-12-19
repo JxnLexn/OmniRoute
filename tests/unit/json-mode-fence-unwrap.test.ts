@@ -11,6 +11,9 @@ import {
   wantsJsonOutput,
 } from "../../open-sse/utils/jsonFence.ts";
 import { openaiToClaudeRequest } from "../../open-sse/translator/request/openai-to-claude.ts";
+import { resetDbInstance } from "../../src/lib/db/core.ts";
+
+test.after(resetDbInstance);
 
 const SCHEMA = {
   type: "object",
@@ -194,4 +197,18 @@ test("openai→claude JSON-mode instructions forbid markdown code fences", () =>
     const systemText = (out.system || []).map((p) => p.text).join("\n");
     assert.match(systemText, /no markdown code fences/, response_format.type);
   }
+});
+
+test("mixed response arrays unwrap only message content and output text", () => {
+  const message = { content: FENCED };
+  const output = { type: "output_text", text: FENCED };
+  const refusal = { type: "refusal", text: FENCED };
+  const response = {
+    choices: [null, 0, { message: [] }, { message }],
+    output: [false, null, { type: "message", content: [[], "ignored", refusal, output] }],
+  };
+  assert.equal(unfenceJsonOutput(JSON_SCHEMA_BODY, response), response);
+  assert.equal(message.content, '{"facts":[]}');
+  assert.equal(output.text, '{"facts":[]}');
+  assert.equal(refusal.text, FENCED);
 });
