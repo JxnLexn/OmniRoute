@@ -343,3 +343,41 @@ test("route explainability API returns a routing decision document", async () =>
   assert.equal(body.decision.providerSelected, "openai");
   assert.equal(Array.isArray(body.decision.factors), true);
 });
+
+test("route factors keep their order and inclusive latency thresholds", async () => {
+  for (const [duration, expectedStatus, expectedContribution] of [
+    [5000, "positive", 0.1],
+    [5001, "warning", 0.05],
+    [15000, "warning", 0.05],
+    [15001, "negative", 0.02],
+  ] as const) {
+    const id = `latency-${duration}`;
+    await callLogs.saveCallLog({
+      id,
+      timestamp: "2026-05-20T12:00:00.000Z",
+      method: "POST",
+      path: "/v1/chat/completions",
+      status: 200,
+      model: "openai/gpt-4o-mini",
+      provider: "openai",
+      duration,
+    });
+    const explanation = await routeExplain.explainRouteByRequestId(id);
+    assert.ok(explanation);
+    const factors = explanation.decision.factors;
+    assert.deepEqual(
+      factors.map((factor) => factor.name),
+      [
+        "Direct routing",
+        "Provider target",
+        "Runtime health",
+        "Request outcome",
+        "Latency",
+        "Cache and tokens",
+      ]
+    );
+    assert.equal(factors[4].status, expectedStatus);
+    assert.equal(factors[4].contribution, expectedContribution);
+    assert.equal(factors[2].status, "positive");
+  }
+});

@@ -286,11 +286,8 @@ function buildTargetStats(selected: ExplainLog, relatedLogs: ExplainLog[]): Targ
   };
 }
 
-function buildFactors(log: ExplainLog, targetStats: TargetStats): ExplanationFactor[] {
-  const status = toNumber(log.status);
-  const factors: ExplanationFactor[] = [];
-
-  factors.push({
+function routingFactor(log: ExplainLog): ExplanationFactor {
+  return {
     name: log.comboName ? "Combo routing" : "Direct routing",
     value: log.comboName || "Direct provider request",
     status: log.comboName ? "positive" : "neutral",
@@ -299,74 +296,74 @@ function buildFactors(log: ExplainLog, targetStats: TargetStats): ExplanationFac
     details: log.comboName
       ? `Request matched combo ${log.comboName}${log.comboStepId ? ` at step ${log.comboStepId}` : ""}.`
       : "No combo metadata was persisted, so OmniRoute treated this as direct routing.",
-  });
+  };
+}
 
-  factors.push({
-    name: "Provider target",
-    value: [log.provider, log.model].filter(Boolean).join(" / ") || "unknown",
-    status: log.provider && log.model ? "positive" : "warning",
-    weight: 0.2,
-    contribution: log.provider && log.model ? 0.2 : 0.08,
-    details: `Selected provider ${log.provider || "unknown"} with resolved model ${log.model || "unknown"}.`,
-  });
+function runtimeHealthStatus(stats: TargetStats): ExplanationFactor["status"] {
+  if (stats.sampleSize === 0) return "neutral";
+  if (stats.successRate >= 90) return "positive";
+  if (stats.successRate >= 60) return "warning";
+  return "negative";
+}
 
-  factors.push({
-    name: "Runtime health",
-    value: targetStats.sampleSize > 0 ? `${targetStats.successRate}% recent success` : "No history",
-    status:
-      targetStats.sampleSize === 0
-        ? "neutral"
-        : targetStats.successRate >= 90
-          ? "positive"
-          : targetStats.successRate >= 60
-            ? "warning"
-            : "negative",
-    weight: 0.2,
-    contribution: Number(((targetStats.successRate / 100) * 0.2).toFixed(3)),
-    details: `${targetStats.sampleSize} comparable recent log entries, average latency ${targetStats.avgLatencyMs}ms.`,
-  });
-
-  factors.push({
-    name: "Request outcome",
-    value: status > 0 ? `HTTP ${status}` : "Unknown status",
-    status: isSuccessStatus(status) ? "positive" : "negative",
-    weight: 0.2,
-    contribution: isSuccessStatus(status) ? 0.2 : 0,
-    details: isSuccessStatus(status)
-      ? "The selected target completed successfully."
-      : getErrorText(log.error) ||
-        "The selected target failed or did not return a successful status.",
-  });
-
-  factors.push({
+function latencyFactor(duration: number): ExplanationFactor {
+  const fast = duration <= 5000;
+  const moderate = duration <= 15000;
+  return {
     name: "Latency",
-    value: `${toNumber(log.duration).toLocaleString()}ms`,
-    status:
-      toNumber(log.duration) <= 5000
-        ? "positive"
-        : toNumber(log.duration) <= 15000
-          ? "warning"
-          : "negative",
+    value: `${duration.toLocaleString()}ms`,
+    status: fast ? "positive" : moderate ? "warning" : "negative",
     weight: 0.1,
-    contribution:
-      toNumber(log.duration) <= 5000 ? 0.1 : toNumber(log.duration) <= 15000 ? 0.05 : 0.02,
+    contribution: fast ? 0.1 : moderate ? 0.05 : 0.02,
     details: "Measured end-to-end duration for the persisted call log.",
-  });
+  };
+}
 
-  factors.push({
-    name: "Cache and tokens",
-    value: `${log.cacheSource || "upstream"} · ${summarizeTokens(log)}`,
-    status:
-      log.cacheSource === "semantic" || toNumber(log.tokens?.compressed) > 0
-        ? "positive"
-        : "neutral",
-    weight: 0.05,
-    contribution:
-      log.cacheSource === "semantic" || toNumber(log.tokens?.compressed) > 0 ? 0.05 : 0.025,
-    details: "Shows whether OmniRoute cache or compression affected cost/latency for this route.",
-  });
-
-  return factors;
+function buildFactors(log: ExplainLog, targetStats: TargetStats): ExplanationFactor[] {
+  const status = toNumber(log.status);
+  const successful = isSuccessStatus(status);
+  const hasTarget = log.provider && log.model;
+  const optimized = log.cacheSource === "semantic" || toNumber(log.tokens?.compressed) > 0;
+  return [
+    routingFactor(log),
+    {
+      name: "Provider target",
+      value: [log.provider, log.model].filter(Boolean).join(" / ") || "unknown",
+      status: hasTarget ? "positive" : "warning",
+      weight: 0.2,
+      contribution: hasTarget ? 0.2 : 0.08,
+      details: `Selected provider ${log.provider || "unknown"} with resolved model ${log.model || "unknown"}.`,
+    },
+    {
+      name: "Runtime health",
+      value:
+        targetStats.sampleSize > 0 ? `${targetStats.successRate}% recent success` : "No history",
+      status: runtimeHealthStatus(targetStats),
+      weight: 0.2,
+      contribution: Number(((targetStats.successRate / 100) * 0.2).toFixed(3)),
+      details: `${targetStats.sampleSize} comparable recent log entries, average latency ${targetStats.avgLatencyMs}ms.`,
+    },
+    {
+      name: "Request outcome",
+      value: status > 0 ? `HTTP ${status}` : "Unknown status",
+      status: successful ? "positive" : "negative",
+      weight: 0.2,
+      contribution: successful ? 0.2 : 0,
+      details: successful
+        ? "The selected target completed successfully."
+        : getErrorText(log.error) ||
+          "The selected target failed or did not return a successful status.",
+    },
+    latencyFactor(toNumber(log.duration)),
+    {
+      name: "Cache and tokens",
+      value: `${log.cacheSource || "upstream"} · ${summarizeTokens(log)}`,
+      status: optimized ? "positive" : "neutral",
+      weight: 0.05,
+      contribution: optimized ? 0.05 : 0.025,
+      details: "Shows whether OmniRoute cache or compression affected cost/latency for this route.",
+    },
+  ];
 }
 
 function buildEvidence(
