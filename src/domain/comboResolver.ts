@@ -14,7 +14,15 @@
 import { getComboStepTarget, getComboStepWeight } from "@/lib/combos/steps";
 
 /** @type {Map<string, number>} Persistent round-robin counters per combo */
-const roundRobinCounters = new Map();
+const roundRobinCounters = new Map<string, number>();
+
+interface ComboInput {
+  id?: string;
+  name?: string;
+  strategy?: string;
+  models?: readonly unknown[] | null;
+  isActive?: boolean;
+}
 
 /**
  * Resolve which model to use from a combo based on its strategy.
@@ -24,7 +32,10 @@ const roundRobinCounters = new Map();
  * @returns {{ model: string, index: number }}
  * @throws {Error} If combo has no models
  */
-export function resolveComboModel(combo: any, context: any = {}) {
+export function resolveComboModel(
+  combo: ComboInput,
+  context: { modelUsageCounts?: Record<string, number> } = {}
+) {
   const models = combo.models || [];
   if (models.length === 0) {
     throw new Error(`Combo "${combo.name}" has no models configured`);
@@ -98,7 +109,7 @@ export function resolveComboModel(combo: any, context: any = {}) {
  * @param {number} primaryIndex - Index of the primary model
  * @returns {string[]} Remaining models in order
  */
-export function getComboFallbacks(combo, primaryIndex) {
+export function getComboFallbacks(combo: ComboInput, primaryIndex: number) {
   const models = (combo.models || [])
     .map((entry) => getComboStepTarget(entry))
     .filter((entry): entry is string => !!entry);
