@@ -48,6 +48,13 @@ const imageOptions = z.object({
 type XaiImageRequest =
   { success: true; body: Record<string, unknown> } | { success: false; error: string };
 
+function resolveImageQuality(quality: string): string {
+  if (!isGrokSubscriptionImagesEnabled()) return quality;
+  if (quality === "high" || quality === "hd") return "medium";
+  if (quality === "standard") return "low";
+  return quality;
+}
+
 /** xAI accepts aspect_ratio/resolution, not OpenAI's pixel size or style.
  * Contract: https://docs.x.ai/developers/model-capabilities/images/generation
  */
@@ -67,13 +74,7 @@ export function buildXaiImageRequest(model: string, input: unknown): XaiImageReq
     if (model !== "grok-imagine-image-2.0") {
       return { success: false, error: "xAI image quality requires grok-imagine-image-2.0" };
     }
-    body.quality = isGrokSubscriptionImagesEnabled()
-      ? quality === "high" || quality === "hd"
-        ? "medium"
-        : quality === "standard"
-          ? "low"
-          : quality
-      : quality;
+    body.quality = resolveImageQuality(quality);
   }
   return { success: true, body };
 }
