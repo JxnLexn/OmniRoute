@@ -5,25 +5,16 @@ import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
 import { buildComboHealthDashboardResponse } from "@/lib/usage/comboHealthDashboard";
 import { buildErrorBody } from "@omniroute/open-sse/utils/error.ts";
 
-const querySchema = z.object({
-  range: z.enum(["1h", "24h", "7d", "30d"]).default("24h"),
-  horizon: z.enum(["24h", "7d", "30d"]).default("30d"),
-  comboId: z.string().uuid().optional(),
-  taskType: z.string().trim().min(1).max(64).optional(),
-});
+import { createComboUsageQueryParser } from "../comboUsageQuery";
+
+const parseQuery = createComboUsageQueryParser(z.string().uuid());
 
 export async function GET(request: Request) {
   const authError = await requireManagementAuth(request);
   if (authError) return authError;
 
   try {
-    const { searchParams } = new URL(request.url);
-    const parsed = querySchema.safeParse({
-      range: searchParams.get("range") || undefined,
-      horizon: searchParams.get("horizon") || undefined,
-      comboId: searchParams.get("comboId") || undefined,
-      taskType: searchParams.get("taskType") || undefined,
-    });
+    const parsed = parseQuery(request);
 
     if (!parsed.success) {
       return NextResponse.json(
