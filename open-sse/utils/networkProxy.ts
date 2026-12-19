@@ -9,18 +9,25 @@
  *   const proxyUrl = await resolveProxy("openai");
  */
 
-let _cachedConfig = null;
+type ProxyValue = string | Record<string, unknown> | null;
+type ProxyConfig = {
+  global: ProxyValue;
+  providers: Record<string, ProxyValue>;
+};
+
+let _cachedConfig: ProxyConfig | null = null;
 let _cacheExpiry = 0;
 
 /**
  * Get proxy config from localDb (with caching)
  */
-async function getConfig() {
+async function getConfig(): Promise<ProxyConfig> {
   const now = Date.now();
   if (_cachedConfig && now < _cacheExpiry) return _cachedConfig;
 
   try {
-    const { getProxyConfig } = await import("@/lib/db/settings");
+    const { getProxyConfig }: { getProxyConfig: () => Promise<ProxyConfig> } =
+      await import("@/lib/db/settings");
     _cachedConfig = await getProxyConfig();
     _cacheExpiry = now + 30_000; // Cache for 30s
     return _cachedConfig;
@@ -29,13 +36,8 @@ async function getConfig() {
   }
 }
 
-/**
- * Resolve proxy URL for a given provider
- * @param {string} providerId - Provider ID (e.g., "openai", "anthropic")
- * @returns {string|null} Proxy URL or null if no proxy configured
- */
-/** @returns {Promise<unknown>} */
-export async function resolveProxy(providerId) {
+/** Resolve a provider's proxy settings, falling back to the environment. */
+export async function resolveProxy(providerId: string): Promise<ProxyValue> {
   const config = await getConfig();
 
   // 1. Provider-specific proxy
