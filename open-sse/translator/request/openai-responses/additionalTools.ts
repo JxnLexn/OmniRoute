@@ -43,6 +43,49 @@ function mergeNamespaceTools(first: unknown, second: unknown): unknown[] {
   return merged;
 }
 
+function collectToolSources(rootTools: unknown, inputItems: unknown[]): unknown[][] {
+  const rootToolList = Array.isArray(rootTools) ? rootTools : [];
+  const sources: unknown[][] = [rootToolList];
+
+  for (const itemValue of inputItems) {
+    const item = toRecord(itemValue);
+    if (item.type === "additional_tools" && Array.isArray(item.tools)) {
+      sources.push(item.tools);
+    }
+  }
+  return sources;
+}
+
+function mergeNamespace(
+  toolRecord: JsonRecord,
+  merged: unknown[],
+  namespaceIndexes: Map<string, number>,
+  explicitNames: ReadonlySet<string>
+): void {
+  const namespaceName = toolName(toolRecord);
+  const existingIndex = namespaceName ? namespaceIndexes.get(namespaceName) : undefined;
+  // A member yields to an explicit tool only when both get the same Chat wire name: the
+  // Chat conversion qualifies a member as `<namespace>__<leaf>` (the default `functions`
+  // namespace keeps the bare leaf), so a flat `search` does not shadow `mcp__x.search`.
+  const namespaceTools = Array.isArray(toolRecord.tools)
+    ? toolRecord.tools.filter((member) => {
+        const leaf = toolName(member);
+        return !(leaf && explicitNames.has(flattenNamespaceToolName(namespaceName, leaf)));
+      })
+    : toolRecord.tools;
+  if (existingIndex !== undefined) {
+    const existing = toRecord(merged[existingIndex]);
+    merged[existingIndex] = {
+      ...toolRecord,
+      ...existing,
+      tools: mergeNamespaceTools(existing.tools, namespaceTools),
+    };
+    return;
+  }
+  if (namespaceName) namespaceIndexes.set(namespaceName, merged.length);
+  merged.push({ ...toolRecord, tools: namespaceTools });
+}
+
 /**
  * Collect all Responses tool declarations before downgrading to Chat Completions.
  *
@@ -58,15 +101,7 @@ function mergeNamespaceTools(first: unknown, second: unknown): unknown[] {
  * function names from reaching strict upstreams.
  */
 export function collectResponsesTools(rootTools: unknown, inputItems: unknown[]): unknown[] {
-  const rootToolList = Array.isArray(rootTools) ? rootTools : [];
-  const sources: unknown[][] = [rootToolList];
-
-  for (const itemValue of inputItems) {
-    const item = toRecord(itemValue);
-    if (item.type === "additional_tools" && Array.isArray(item.tools)) {
-      sources.push(item.tools);
-    }
-  }
+  const sources = collectToolSources(rootTools, inputItems);
   const explicitNames = new Set(
     sources
       .flat()
@@ -84,28 +119,7 @@ export function collectResponsesTools(rootTools: unknown, inputItems: unknown[])
     for (const tool of source) {
       const toolRecord = toRecord(tool);
       if (toolRecord.type === "namespace") {
-        const namespaceName = toolName(tool);
-        const existingIndex = namespaceName ? namespaceIndexes.get(namespaceName) : undefined;
-        // A member yields to an explicit tool only when both get the same Chat wire name: the
-        // Chat conversion qualifies a member as `<namespace>__<leaf>` (the default `functions`
-        // namespace keeps the bare leaf), so a flat `search` does not shadow `mcp__x.search`.
-        const namespaceTools = Array.isArray(toolRecord.tools)
-          ? toolRecord.tools.filter((member) => {
-              const leaf = toolName(member);
-              return !(leaf && explicitNames.has(flattenNamespaceToolName(namespaceName, leaf)));
-            })
-          : toolRecord.tools;
-        if (existingIndex !== undefined) {
-          const existing = toRecord(merged[existingIndex]);
-          merged[existingIndex] = {
-            ...toolRecord,
-            ...existing,
-            tools: mergeNamespaceTools(existing.tools, namespaceTools),
-          };
-          continue;
-        }
-        if (namespaceName) namespaceIndexes.set(namespaceName, merged.length);
-        merged.push({ ...toolRecord, tools: namespaceTools });
+        mergeNamespace(toolRecord, merged, namespaceIndexes, explicitNames);
         continue;
       }
 
