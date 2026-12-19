@@ -142,3 +142,48 @@ test("processAntigravitySSEPayload collects text carrying thoughtSignature", () 
 
   assert.equal(collected.textContent, "visible reply after tool execution");
 });
+
+test("mixed Antigravity parts preserve tool precedence, visible text, usage and credits", () => {
+  const collected = emptyCollected();
+  const remainingCredits = [{ creditType: "test", creditAmount: "3" }];
+  processAntigravitySSEPayload(
+    JSON.stringify({
+      markdown: "prefix ",
+      remainingCredits,
+      response: {
+        markdown: "ignored",
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: {
+              parts: [
+                { thought: true, text: "hidden" },
+                { functionCall: { name: "lookup", id: "call-1" }, text: "ignored" },
+                { text: "answer" },
+              ],
+            },
+          },
+        ],
+        usageMetadata: {
+          promptTokenCount: 5,
+          candidatesTokenCount: 2,
+          thoughtsTokenCount: 3,
+          cachedContentTokenCount: 1,
+          totalTokenCount: 10,
+        },
+      },
+    }),
+    collected
+  );
+  assert.equal(collected.textContent, "prefix answer");
+  assert.equal(collected.finishReason, "tool_calls");
+  assert.equal(collected.toolCalls[0]?.id, "call-1");
+  assert.deepEqual(collected.remainingCredits, remainingCredits);
+  assert.deepEqual(collected.usage, {
+    prompt_tokens: 5,
+    completion_tokens: 5,
+    total_tokens: 10,
+    completion_tokens_details: { reasoning_tokens: 3 },
+    prompt_tokens_details: { cached_tokens: 1 },
+  });
+});
