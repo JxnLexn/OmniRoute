@@ -295,10 +295,14 @@ async function refreshAfterCommit(
   }
 }
 
-export async function listGlmResetCards(connectionId: string): Promise<GlmResetCardListResult> {
+function assertConnectionId(connectionId: string): void {
   if (!connectionId || typeof connectionId !== "string") {
     throw new GlmResetCardError(400, "connection_id_required", "connectionId is required.");
   }
+}
+
+export async function listGlmResetCards(connectionId: string): Promise<GlmResetCardListResult> {
+  assertConnectionId(connectionId);
 
   try {
     const connection = await loadGlmConnection(connectionId);
@@ -379,19 +383,21 @@ async function executeRedemption(
   );
 }
 
+function requireRequestId(idempotencyKey: string): string {
+  if (!idempotencyKey || typeof idempotencyKey !== "string" || !idempotencyKey.trim()) {
+    throw new GlmResetCardError(400, "idempotency_key_required", "idempotencyKey is required.");
+  }
+
+  return idempotencyKey.trim();
+}
+
 export async function consumeGlmResetCard(
   connectionId: string,
   idempotencyKey: string,
   selectionToken?: string
 ): Promise<GlmResetCardConsumeResult> {
-  if (!connectionId || typeof connectionId !== "string") {
-    throw new GlmResetCardError(400, "connection_id_required", "connectionId is required.");
-  }
-  if (!idempotencyKey || typeof idempotencyKey !== "string" || !idempotencyKey.trim()) {
-    throw new GlmResetCardError(400, "idempotency_key_required", "idempotencyKey is required.");
-  }
-
-  const requestId = idempotencyKey.trim();
+  assertConnectionId(connectionId);
+  const requestId = requireRequestId(idempotencyKey);
   const requestedSelection = normalizeSelection(selectionToken);
   const key = attemptKey(connectionId, requestId);
 

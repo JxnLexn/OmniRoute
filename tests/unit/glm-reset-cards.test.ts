@@ -515,7 +515,7 @@ test("consumeGlmResetCard coalesces concurrent requests with one idempotency key
   };
 
   const [first, second] = await Promise.all([
-    glmResetCards.consumeGlmResetCard(connection.id, "redeem-concurrent"),
+    glmResetCards.consumeGlmResetCard(connection.id, "  redeem-concurrent  "),
     glmResetCards.consumeGlmResetCard(connection.id, "redeem-concurrent"),
   ]);
   assert.deepEqual(second, first);
@@ -752,4 +752,20 @@ test("the redeem button unlocks for the GLM family, not only for Codex", () => {
   }
   assert.equal(uiUtils.getResetCreditEndpoint("openai"), null);
   assert.equal(uiUtils.getResetCreditEndpoint("opencode-go"), null);
+});
+
+test("GLM reset cards reject missing connection IDs before checking the redemption key", async () => {
+  const expected = {
+    name: "GlmResetCardError",
+    status: 400,
+    code: "connection_id_required",
+    message: "connectionId is required.",
+  };
+  await assert.rejects(glmResetCards.listGlmResetCards(""), expected);
+  await assert.rejects(glmResetCards.consumeGlmResetCard("", ""), expected);
+  await assert.rejects(glmResetCards.consumeGlmResetCard("connection", "  "), {
+    status: 400,
+    code: "idempotency_key_required",
+    message: "idempotencyKey is required.",
+  });
 });
