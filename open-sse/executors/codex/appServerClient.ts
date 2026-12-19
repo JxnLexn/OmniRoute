@@ -198,6 +198,21 @@ export class CodexAppServerClient {
     }
   }
 
+  private settleResponse(msg: Record<string, unknown>): void {
+    const id = msg.id as number;
+    const pending = this.pending.get(id);
+    if (!pending) return;
+    this.pending.delete(id);
+    if (msg.error) {
+      const err = msg.error as { code?: unknown; message?: unknown };
+      pending.reject(
+        new Error(`${String(err.code ?? "error")}: ${String(err.message ?? "unknown")}`)
+      );
+    } else {
+      pending.resolve(msg.result);
+    }
+  }
+
   /** Parse one inbound frame and dispatch by JSON-RPC shape. */
   private onFrame(raw: unknown): void {
     let msg: Record<string, unknown>;
@@ -213,19 +228,7 @@ export class CodexAppServerClient {
     const hasMethod = typeof msg.method === "string";
 
     if (hasId && !hasMethod) {
-      // A RESPONSE to one of our ClientRequests → settle the pending map.
-      const id = msg.id as number;
-      const pending = this.pending.get(id);
-      if (!pending) return;
-      this.pending.delete(id);
-      if (msg.error) {
-        const err = msg.error as { code?: unknown; message?: unknown };
-        pending.reject(
-          new Error(`${String(err.code ?? "error")}: ${String(err.message ?? "unknown")}`)
-        );
-      } else {
-        pending.resolve(msg.result);
-      }
+      this.settleResponse(msg);
       return;
     }
 
