@@ -70,7 +70,7 @@ describe("AnimatedNumber", () => {
   let root: Root | undefined;
 
   beforeEach(() => {
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     frames = new Map();
     nextFrameId = 0;
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
