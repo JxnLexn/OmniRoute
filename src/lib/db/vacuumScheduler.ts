@@ -6,6 +6,7 @@ import type { SqliteAdapter } from "./adapters/types";
 import { getDbInstance } from "./core";
 import {
   getAutoVacuumModeForDb,
+  normalizeVacuumHour,
   setAutoVacuumForDb,
   type AutoVacuumDrift,
 } from "./optimizationSettings";
@@ -139,12 +140,6 @@ function normalizeSchedule(value: unknown, fallback: ScheduledVacuum): Scheduled
   return typeof value === "string" && VALID_SCHEDULES.has(value as ScheduledVacuum)
     ? (value as ScheduledVacuum)
     : fallback;
-}
-
-function normalizeVacuumHour(value: unknown, fallback: number): number {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return fallback;
-  return Math.min(23, Math.max(0, Math.floor(numeric)));
 }
 
 function mergeOptimization(target: VacuumScheduleSettings, value: unknown): VacuumScheduleSettings {
