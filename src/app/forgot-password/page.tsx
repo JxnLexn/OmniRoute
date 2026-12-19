@@ -25,8 +25,8 @@ export default function ForgotPasswordPage() {
   const [dataDir, setDataDir] = useState<string | null>(null);
 
   useEffect(() => {
-    if (isElectron && typeof window !== "undefined" && (window as any).electronAPI?.getDataDir) {
-      (window as any).electronAPI
+    if (isElectron && typeof window !== "undefined" && window.electronAPI?.getDataDir) {
+      window.electronAPI
         .getDataDir()
         .then((dir: string) => setDataDir(dir))
         .catch(() => {});
