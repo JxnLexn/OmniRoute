@@ -1,40 +1,78 @@
-/**
- * chatCore quota-share consumption POST-hook (Quality Gate v2 / Fase 9 — chatCore god-file
- * decomposition, #3501).
- *
- * Extracted from handleChatCore's non-streaming success path (B/F7): schedules a shared-quota
- * consumption record for a completed non-streaming response. Fire-and-forget and fail-open — guards
- * on a missing api-key id / connection id and never throws to the caller. Behaviour is
- * byte-identical to the previous inline block.
- */
-
-type LoggerLike = { warn?: (...args: unknown[]) => void } | null | undefined;
-
-export async function scheduleQuotaShareConsumption(args: {
+/** Quota-share accounting for completed chat responses. */
+type QuotaContext = {
   apiKeyId: string | null | undefined;
   connectionId: string | null | undefined;
   provider: string | null | undefined;
+  log?: { warn?: (...args: unknown[]) => void } | null;
+};
+
+type PricedResponse = QuotaContext & {
   model?: string | null | undefined;
   usage: unknown;
   estimatedCost: number;
-  log?: LoggerLike;
-}): Promise<void> {
-  if (!args.apiKeyId || !args.connectionId) return;
+};
+
+export type StreamingQuotaShareArgs = QuotaContext & {
+  model: string | null | undefined;
+  streamUsage: unknown;
+  streamStatus: number;
+  billFailedUsage?: boolean;
+  serviceTier?: string;
+  calculateCost: (
+    provider: string,
+    model: string,
+    usage: Record<string, number | undefined> | null | undefined,
+    options: { serviceTier?: string }
+  ) => Promise<number>;
+};
+
+type QuotaIds = { apiKeyId: string; connectionId: string };
+
+export function hasQuotaShareIds(args: QuotaContext): args is QuotaContext & QuotaIds {
+  return Boolean(args.apiKeyId && args.connectionId);
+}
+
+export async function scheduleQuotaShareConsumption(args: PricedResponse): Promise<void> {
+  if (!hasQuotaShareIds(args)) return;
+  return recordQuotaShareCompletion({ kind: "priced", args });
+}
+
+type Completion =
+  | { kind: "priced"; args: PricedResponse & QuotaIds }
+  | { kind: "stream"; args: StreamingQuotaShareArgs; ids: QuotaIds };
+
+/** Schedule exactly one charge. Streams resolve their cost from final usage and service tier. */
+export async function recordQuotaShareCompletion(completion: Completion): Promise<void> {
   try {
-    const { scheduleRecordConsumption, buildConsumptionCost } =
-      await import("@/lib/quota/spendRecorder");
-    scheduleRecordConsumption(
+    const recorder = await import("@/lib/quota/spendRecorder");
+    if (completion.kind === "stream") {
+      const { args, ids } = completion;
+      await recorder.recordStreamingConsumption(
+        {
+          ...ids,
+          provider: args.provider,
+          model: args.model,
+          streamUsage: args.streamUsage,
+          streamStatus: args.streamStatus,
+          billFailedUsage: args.billFailedUsage,
+          serviceTier: args.serviceTier,
+        },
+        { calculateCost: args.calculateCost, log: args.log }
+      );
+      return;
+    }
+    const { args } = completion;
+    recorder.scheduleRecordConsumption(
       {
         apiKeyId: args.apiKeyId,
         connectionId: args.connectionId,
         provider: args.provider ?? "unknown",
-        // Per-(key,model) cap accounting — same resolved model id used at enforce time.
         model: args.model ?? undefined,
-        cost: buildConsumptionCost(args.usage, args.estimatedCost),
+        cost: recorder.buildConsumptionCost(args.usage, args.estimatedCost),
       },
       args.log
     );
-  } catch (_) {
-    // Outer fail-open — never throws to caller
+  } catch {
+    // Accounting failures must never fail a completed chat response.
   }
 }
