@@ -53,6 +53,15 @@ export interface FreeCatalogCounts {
 
 const STEADY_MONTHLY = freeTypesInBucket("steady-monthly");
 
+function mapAccessTypes<T>(valueFor: (access: FreeAccessType) => T): Record<FreeAccessType, T> {
+  return {
+    "api-key": valueFor("api-key"),
+    keyless: valueFor("keyless"),
+    "tool-account": valueFor("tool-account"),
+    "web-chat": valueFor("web-chat"),
+  };
+}
+
 export function computeFreeCatalogCounts(opts: {
   entries?: Array<FreeModelBudget & { enabled?: boolean }>;
   membershipOf: (providerId: string) => ProviderAccessMembership;
@@ -68,9 +77,7 @@ export function computeFreeCatalogCounts(opts: {
     .map((m) => ({ m, access: resolveFreeAccessType(m, opts.membershipOf(m.provider)) }))
     .filter((r) => include.has(r.access));
 
-  const byAccessSets = Object.fromEntries(
-    FREE_ACCESS_TYPES.map((t) => [t, new Set<string>()])
-  ) as Record<FreeAccessType, Set<string>>;
+  const byAccessSets = mapAccessTypes(() => new Set<string>());
   for (const { m, access } of rows) byAccessSets[access].add(m.provider);
 
   const pools = new Set<string>();
@@ -85,9 +92,7 @@ export function computeFreeCatalogCounts(opts: {
   return {
     providersWithFreeOffer: {
       total: new Set(rows.map((r) => r.m.provider)).size,
-      byAccess: Object.fromEntries(
-        FREE_ACCESS_TYPES.map((t) => [t, byAccessSets[t].size])
-      ) as Record<FreeAccessType, number>,
+      byAccess: mapAccessTypes((access) => byAccessSets[access].size),
     },
     freeModels: new Set(rows.map((r) => r.m.modelId)).size,
     accessRows: rows.length,
