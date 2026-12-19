@@ -89,6 +89,28 @@ function getAlibabaImageError(payload: unknown, fallback: string): string {
   return sanitizeErrorMessage(message) || fallback;
 }
 
+function buildImageParameters(body: AlibabaImageOptions["body"]): Record<string, unknown> {
+  const parameters: Record<string, unknown> = isJsonObject(body.parameters)
+    ? { ...body.parameters }
+    : {};
+  const size = normalizeImageSize(body.size);
+  if (size) parameters.size = size;
+  if (Number.isInteger(body.n) && Number(body.n) > 0) parameters.n = Number(body.n);
+
+  for (const key of [
+    "negative_prompt",
+    "prompt_extend",
+    "watermark",
+    "seed",
+    "enable_sequential",
+    "thinking_mode",
+    "color_palette",
+  ] as const) {
+    if (body[key] !== undefined) parameters[key] = body[key];
+  }
+  return parameters;
+}
+
 export async function handleAlibabaImageGeneration({
   model,
   provider,
@@ -120,24 +142,7 @@ export async function handleAlibabaImageGeneration({
     ...collectImageUrls(body).map((image) => ({ image })),
     ...(prompt ? [{ text: prompt }] : []),
   ];
-  const parameters: Record<string, unknown> = isJsonObject(body.parameters)
-    ? { ...body.parameters }
-    : {};
-  const size = normalizeImageSize(body.size);
-  if (size) parameters.size = size;
-  if (Number.isInteger(body.n) && Number(body.n) > 0) parameters.n = Number(body.n);
-
-  for (const key of [
-    "negative_prompt",
-    "prompt_extend",
-    "watermark",
-    "seed",
-    "enable_sequential",
-    "thinking_mode",
-    "color_palette",
-  ] as const) {
-    if (body[key] !== undefined) parameters[key] = body[key];
-  }
+  const parameters = buildImageParameters(body);
 
   const mediaBaseUrl = resolveAlibabaProviderMediaBaseUrl(
     provider,

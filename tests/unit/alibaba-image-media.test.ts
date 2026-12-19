@@ -106,6 +106,7 @@ test("All five Alibaba image models use the Alibaba multimodal endpoint and key"
         body: {
           model: `alibaba/${model}`,
           prompt: "A cinematic horse portrait",
+          parameters: { seed: 7, watermark: true, custom: "retained" },
           size: "2048x2048",
           n: 1,
           negative_prompt: "blurry",
@@ -133,6 +134,7 @@ test("All five Alibaba image models use the Alibaba multimodal endpoint and key"
         { text: "A cinematic horse portrait" },
       ]);
       assert.deepEqual(capture.body.parameters, {
+        custom: "retained",
         size: "2048*2048",
         n: 1,
         negative_prompt: "blurry",
