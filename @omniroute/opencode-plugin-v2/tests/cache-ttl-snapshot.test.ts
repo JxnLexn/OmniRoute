@@ -99,23 +99,6 @@ function publishedOf(added: unknown[]): Map<string, Record<string, unknown>> {
   return published;
 }
 
-function stubDraft(): { draft: unknown; published: Map<string, Record<string, unknown>> } {
-  const published = new Map<string, Record<string, unknown>>();
-  return {
-    published,
-    draft: {
-      provider: { update: (_id: string, fn: (p: Record<string, unknown>) => void) => fn({}) },
-      model: {
-        update: (pid: string, mid: string, fn: (m: Record<string, unknown>) => void) => {
-          const entry: Record<string, unknown> = { id: mid, providerID: pid };
-          fn(entry);
-          published.set(pid + "/" + mid, entry);
-        },
-      },
-    },
-  };
-}
-
 function isolateDisk(): { dir: string; restore: () => void } {
   const dir = mkdtempSync(join(tmpdir(), "omniroute-p1-"));
   const prev = process.env.OPENCODE_DATA_DIR;
