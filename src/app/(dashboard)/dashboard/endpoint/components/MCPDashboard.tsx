@@ -15,6 +15,7 @@ import Input from "@/shared/components/Input";
 import Select from "@/shared/components/Select";
 import { useTranslations } from "next-intl";
 import { useConfirmDialog } from "@/shared/hooks/useConfirmDialog";
+import EndpointPagination from "./EndpointPagination";
 
 type McpTransport = "stdio" | "sse" | "streamable-http";
 
@@ -665,28 +666,15 @@ export default function McpDashboardPage() {
           </div>
         )}
 
-        <div className="flex items-center justify-end gap-2 mt-4">
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={auditOffset === 0}
-            onClick={() => setAuditOffset((current) => Math.max(0, current - AUDIT_PAGE_SIZE))}
-          >
-            {t("previous")}
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={auditOffset + AUDIT_PAGE_SIZE >= auditData.total}
-            onClick={() =>
-              setAuditOffset((current) =>
-                current + AUDIT_PAGE_SIZE < auditData.total ? current + AUDIT_PAGE_SIZE : current
-              )
-            }
-          >
-            {t("next")}
-          </Button>
-        </div>
+        <EndpointPagination
+          className="flex items-center justify-end gap-2 mt-4"
+          offset={auditOffset}
+          pageSize={AUDIT_PAGE_SIZE}
+          total={auditData.total}
+          setOffset={setAuditOffset}
+          previousLabel={t("previous")}
+          nextLabel={t("next")}
+        />
       </Card>
       {confirmDialog}
     </div>
