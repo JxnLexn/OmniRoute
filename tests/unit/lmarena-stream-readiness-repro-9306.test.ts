@@ -12,6 +12,24 @@ import { ensureStreamReadiness } from "../../open-sse/utils/streamReadiness.ts";
 import { createOpenAIArenaStream } from "../../open-sse/executors/lmarena/response.ts";
 
 describe("Arena AI stream readiness (#9306)", () => {
+  it("skips blank lines and stops at a prefixed done event within a chunk", async () => {
+    const encoder = new TextEncoder();
+    const reader = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('  \ndata: a0:{"text":"first"}\na0:{"te'));
+        controller.enqueue(encoder.encode('xt":"second"}\ndata: ad:{}\na0:{"text":"ignored"}\n'));
+        controller.close();
+      },
+    }).getReader();
+
+    const output = await new Response(
+      createOpenAIArenaStream({ reader, model: "test-model" })
+    ).text();
+    assert.match(output, /"content":"first"[\s\S]*"content":"second"/);
+    assert.doesNotMatch(output, /ignored/);
+    assert.equal(output.split("[DONE]").length, 2);
+  });
+
   it("produces Uint8Array chunks consumable by ensureStreamReadiness", async () => {
     // Simulate the upstream Arena TLS reader returning Uint8Array chunks
     const upstreamReader = new ReadableStream<Uint8Array>({
