@@ -631,6 +631,20 @@ test("scoring inspector route requires auth, validates query, and returns 404", 
   );
   assert.equal(invalid.status, 400);
 
+  const versionSeven = await route.GET(
+    await makeManagementSessionRequest(
+      "http://localhost/api/usage/combo-scoring-inspector?comboId=11111111-1111-7111-8111-111111111111"
+    )
+  );
+  assert.equal(versionSeven.status, 400);
+
+  const blankTask = await route.GET(
+    await makeManagementSessionRequest(
+      "http://localhost/api/usage/combo-scoring-inspector?taskType=%20"
+    )
+  );
+  assert.equal(blankTask.status, 400);
+
   const missing = await route.GET(
     await makeManagementSessionRequest(
       "http://localhost/api/usage/combo-scoring-inspector?comboId=11111111-1111-4111-8111-111111111111"
