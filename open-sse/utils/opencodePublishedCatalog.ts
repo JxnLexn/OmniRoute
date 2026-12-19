@@ -195,7 +195,7 @@ export function refreshPublishedCatalog(): Promise<void> {
         await response.body?.cancel().catch(() => {});
         return;
       }
-      const catalog = await response.json();
+      const catalog: unknown = await response.json();
       const next = readPublishedNpmByModel(catalog);
       const nextApiByModel = readPublishedApiByModel(catalog);
       const nextApiBySection = readPublishedApiBySection(catalog);
