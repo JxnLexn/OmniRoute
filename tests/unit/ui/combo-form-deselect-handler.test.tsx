@@ -14,11 +14,7 @@ type Step = { model: string; providerId?: string; weight?: number };
 // Kept in lockstep so the same filter behavior is checked here, leaf-only.
 function deselectModel(models: Step[], model: { value?: string } | string): Step[] {
   const value =
-    typeof (model as any)?.value === "string"
-      ? (model as any).value
-      : typeof model === "string"
-        ? model
-        : "";
+    typeof model === "string" ? model : typeof model?.value === "string" ? model.value : "";
   if (!value) return models;
   return models.filter((m) => m.model !== value);
 }
