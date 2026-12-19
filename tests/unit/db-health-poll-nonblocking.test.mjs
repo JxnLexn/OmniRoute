@@ -103,3 +103,23 @@ test("unauthenticated polling and repair do not touch the database", async () =>
   }
   assert.equal(calls.length, 0);
 });
+
+test("failed diagnosis and repair log the operation and return a sanitized message", async () => {
+  const { context } = loadCheck(undefined);
+  const logs = [];
+  context.console = { error: (...args) => logs.push(args) };
+  const ContextError = vm.runInContext("Error", context);
+  context.runManagedDbHealthCheck = async () => {
+    throw new ContextError("internal detail");
+  };
+  context.sanitizeErrorMessage = () => "Unavailable";
+  for (const [method, operation] of [
+    ["GET", "diagnosis"],
+    ["POST", "repair"],
+  ]) {
+    const response = await vm.runInContext(`${method}({})`, context);
+    assert.equal(response.status, 500);
+    assert.equal(response.body.error.message, "Unavailable");
+    assert.deepEqual(logs.shift(), [`[API] DB health ${operation} failed:`, "internal detail"]);
+  }
+});
