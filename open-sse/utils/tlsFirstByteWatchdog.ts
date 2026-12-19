@@ -18,12 +18,10 @@ type BodyReader = ReadableStreamDefaultReader<Uint8Array>;
 type FirstReadResult = ReadableStreamReadResult<Uint8Array>;
 
 function createWatchdogTimeoutError(timeoutMs: number): Error & { code: string } {
-  const err = new Error(
-    `TLS fingerprint transport produced no first byte within ${timeoutMs}ms`
-  ) as Error & { code: string };
-  err.name = "TimeoutError";
-  err.code = TLS_FIRST_BYTE_WATCHDOG_TIMEOUT_CODE;
-  return err;
+  return Object.assign(
+    new Error(`TLS fingerprint transport produced no first byte within ${timeoutMs}ms`),
+    { name: "TimeoutError", code: TLS_FIRST_BYTE_WATCHDOG_TIMEOUT_CODE }
+  );
 }
 
 export function isTlsFirstByteWatchdogTimeout(err: unknown): boolean {
@@ -31,7 +29,7 @@ export function isTlsFirstByteWatchdogTimeout(err: unknown): boolean {
     !!err &&
     typeof err === "object" &&
     "code" in err &&
-    (err as { code?: unknown }).code === TLS_FIRST_BYTE_WATCHDOG_TIMEOUT_CODE
+    err.code === TLS_FIRST_BYTE_WATCHDOG_TIMEOUT_CODE
   );
 }
 
@@ -61,7 +59,7 @@ async function pumpRemainingChunks(
       }
       if (value) controller.enqueue(value);
     }
-  } catch (error) {
+  } catch (error: unknown) {
     controller.error(error);
   }
 }
@@ -79,7 +77,7 @@ function buildPassthroughStream(
       }
       void pumpRemainingChunks(reader, controller);
     },
-    cancel(reason) {
+    cancel(reason: unknown) {
       void reader.cancel(reason).catch(() => {});
     },
   });
@@ -102,7 +100,7 @@ export async function guardTlsFirstByte(
   let firstChunk: FirstReadResult;
   try {
     firstChunk = await raceFirstChunk(reader, timeoutMs);
-  } catch (error) {
+  } catch (error: unknown) {
     await reader.cancel(error).catch(() => {});
     throw error;
   }
