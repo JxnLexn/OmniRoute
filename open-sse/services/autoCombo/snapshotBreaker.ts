@@ -2,6 +2,33 @@ import { getCircuitBreaker } from "../../../src/shared/utils/circuitBreaker.ts";
 
 export type BreakerState = "CLOSED" | "HALF_OPEN" | "OPEN";
 
+export interface BreakerInspectionState {
+  state: string;
+  reachable: boolean;
+}
+
+function readLiveBreakerState(provider: string): BreakerInspectionState {
+  const breaker = getCircuitBreaker(provider);
+  return { state: String(breaker.getStatus().state), reachable: breaker.canExecute() };
+}
+
+/** Live candidate inspection exposes all states and propagates breaker errors. */
+export function readLiveBreakerStates(
+  accountCandidates: Iterable<{ providerId: string }>,
+  readBreakerState?: (provider: string) => BreakerInspectionState
+): Map<string, BreakerInspectionState> {
+  // Circuit breakers are provider-scoped, so inspecting them once per candidate
+  // was redundant and could also observe inconsistent lazy transitions mid-list.
+  const breakerByProvider = new Map<string, BreakerInspectionState>();
+  const readBreaker = readBreakerState ?? readLiveBreakerState;
+  for (const candidate of accountCandidates) {
+    if (!breakerByProvider.has(candidate.providerId)) {
+      breakerByProvider.set(candidate.providerId, readBreaker(candidate.providerId));
+    }
+  }
+  return breakerByProvider;
+}
+
 /**
  * Build-time breaker state per provider. Any other state (e.g. DEGRADED) and a
  * failed lookup leave the provider absent, so it scores neutral.
