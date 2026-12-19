@@ -137,3 +137,11 @@ test("response_format literal union reaches Gemini as a typed integer property",
   assert.equal(rating.maximum, 2);
   assert.equal(rating.nullable, true);
 });
+
+test("an early string declaration applies to later numeric literals and nullable enums", () => {
+  const out = cleanJSONSchemaForAntigravity(
+    { oneOf: [{ type: "string", const: 1 }, { enum: [2, null, 1] }, { const: 3 }] },
+    { preserveNullable: true }
+  );
+  assert.deepEqual(out, { type: "string", enum: ["1", "2", "3"], nullable: true });
+});
