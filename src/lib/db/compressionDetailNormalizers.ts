@@ -14,20 +14,7 @@ import {
   type CompressionConfig,
   type SessionDedupConfig,
 } from "@omniroute/open-sse/services/compression/types.ts";
-
-function toRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
-}
-
-function boundedInt(value: unknown, fallback: number, min: number, max: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  return Math.min(max, Math.max(min, Math.floor(value)));
-}
-
-function boundedNumber(value: unknown, fallback: number, min: number, max: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  return Math.min(max, Math.max(min, value));
-}
+import { boundedInt, boundedNumber, toRecord } from "./compressionValues";
 
 /** Matches SESSION_DEDUP_SCHEMA bounds (engines/session-dedup/index.ts). */
 export function normalizeSessionDedupConfig(value: unknown): SessionDedupConfig {
