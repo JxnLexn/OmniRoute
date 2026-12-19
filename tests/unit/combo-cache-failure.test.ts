@@ -79,3 +79,32 @@ test("a successful proxy-config read is cached for the TTL", async () => {
   assert.equal(first.mode, "fallback");
   assert.equal(second.mode, "fallback", "the cached value is served inside the TTL");
 });
+
+test("concurrent readers share a pending read and its late rejection cannot clear a replacement", async (t) => {
+  const { routingConfigRepositories } =
+    await import("../../src/lib/db/repositories/routingConfigRepositories.ts");
+  const started = Promise.withResolvers<void>();
+  const first = Promise.withResolvers<never[]>();
+  const replacement: never[] = [];
+  let reads = 0;
+  t.mock.method(routingConfigRepositories.combos, "list", () => {
+    if (++reads === 1) {
+      started.resolve();
+      return first.promise;
+    }
+    return Promise.resolve(replacement);
+  });
+
+  const pending = [getCombosCached(), getCombosCached()];
+  await started.promise;
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(reads, 1);
+  assert.equal(clearCombosCache(), undefined);
+  assert.equal(await getCombosCached(), replacement);
+  const failure = new Error("superseded read");
+  const rejected = pending.map((read) => assert.rejects(read, (error) => error === failure));
+  first.reject(failure);
+  await Promise.all(rejected);
+  assert.equal(await getCombosCached(), replacement);
+  assert.equal(reads, 2);
+});

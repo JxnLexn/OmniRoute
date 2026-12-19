@@ -1,3 +1,4 @@
+import { createComboSnapshotCache } from "@/lib/db/comboSnapshotCache";
 import { FallbackBackend, getUpstreamProxyConfig } from "@/lib/db/upstreamProxy";
 
 /**
@@ -16,47 +17,8 @@ type UpstreamProxyConfigCacheEntry = {
 const _proxyConfigCache = new Map<string, UpstreamProxyConfigCacheEntry>();
 const PROXY_CONFIG_CACHE_TTL = 10_000;
 
-/**
- * Module-level cache for all combos data (shared across all requests).
- * Uses cached promises to prevent thundering herd — all concurrent callers
- * wait for the same underlying DB query while it's in flight.
- */
-let _combosPromise: Promise<unknown[]> | null = null;
-let _combosCacheTs = 0;
-let _combosCacheVersionSnapshot = -1;
-const COMBOS_CACHE_TTL = 10_000;
-
-export async function getCombosCached(): Promise<unknown[]> {
-  const now = Date.now();
-  const { getCombos } = await import("@/lib/db/combos");
-  const { getCombosCacheVersion } = await import("@/lib/db/readCache");
-  const version = getCombosCacheVersion();
-  // A combo write (create/update/delete/reorder) bumps the shared version via
-  // invalidateDbCache("combos"); when it no longer matches our snapshot we drop
-  // the cached promise so the nested-combo expansion stops serving removed
-  // targets/models within the 10s TTL window (#3147).
-  if (version !== _combosCacheVersionSnapshot) {
-    clearCombosCache();
-  }
-  if (_combosPromise && now - _combosCacheTs < COMBOS_CACHE_TTL) {
-    return _combosPromise;
-  }
-  _combosCacheTs = now;
-  _combosCacheVersionSnapshot = version;
-  // A rejected read must not stay cached for the TTL: drop it so the next caller reads again.
-  const pending = getCombos();
-  _combosPromise = pending;
-  pending.catch(() => {
-    if (_combosPromise === pending) clearCombosCache();
-  });
-  return pending;
-}
-
-export function clearCombosCache() {
-  _combosPromise = null;
-  _combosCacheTs = 0;
-  _combosCacheVersionSnapshot = -1;
-}
+// Share the nested-combo snapshot across requests handled by this module.
+export const { getCombosCached, clearCombosCache } = createComboSnapshotCache(10_000);
 
 export function clearUpstreamProxyConfigCache(providerId?: string) {
   if (providerId) {
