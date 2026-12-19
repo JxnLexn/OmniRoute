@@ -6,7 +6,6 @@ import {
   computeCoverage,
   fetchSkillMarkdown,
 } from "@/lib/agentSkills/catalog";
-import type { AgentSkill, SkillCoverage } from "@/lib/agentSkills/types";
 
 // ── Input Schemas ────────────────────────────────────────────────────────────
 
@@ -34,7 +33,7 @@ export const agentSkillTools = {
     inputSchema: AgentSkillsListSchema,
     scopes: ["read:catalog"],
     handler: async (args: z.infer<typeof AgentSkillsListSchema>) => {
-      const skills: AgentSkill[] =
+      const skills =
         args.category || args.area
           ? filterCatalog({ category: args.category, area: args.area })
           : getCatalog();
@@ -67,7 +66,7 @@ export const agentSkillTools = {
     inputSchema: AgentSkillsGetSchema,
     scopes: ["read:catalog"],
     handler: async (args: z.infer<typeof AgentSkillsGetSchema>) => {
-      const skill: AgentSkill | null = getSkillById(args.id);
+      const skill = getSkillById(args.id);
       if (!skill) {
         throw new Error(`Skill not found: ${args.id}`);
       }
@@ -88,7 +87,7 @@ export const agentSkillTools = {
     inputSchema: AgentSkillsCoverageSchema,
     scopes: ["read:catalog"],
     handler: async (_args: z.infer<typeof AgentSkillsCoverageSchema>) => {
-      const coverage: SkillCoverage = computeCoverage();
+      const coverage = computeCoverage();
       return coverage;
     },
   },

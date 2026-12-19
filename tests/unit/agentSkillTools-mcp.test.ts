@@ -125,24 +125,17 @@ test("AgentSkillsListSchema rejects invalid category", () => {
 
 // ─── omniroute_agent_skills_get ─────────────────────────────────────────────
 
-// NOTE: omniroute_agent_skills_get calls fetchSkillMarkdown which tries:
-//   1. local filesystem skills/{id}/SKILL.md
-//   2. GitHub raw URL
-// In unit test environment, SKILL.md files are not yet generated and GitHub
-// raw URLs are 404 on feature branches. We test the shape contract by
-// verifying: (a) metadata fields are correct, (b) a real GitHub-hosted skill
-// (main branch) resolves, or (c) a skill not found throws correctly.
-// The deep integration (fetch round-trip) is covered by e2e/ecosystem tests.
-
-test("omniroute_agent_skills_get({id:'omni-providers'}) returns correct skill metadata before markdown fetch", async () => {
-  const { getSkillById } = await import("../../src/lib/agentSkills/catalog.ts");
-  const skill = getSkillById("omni-providers");
-  assert.ok(skill != null, "omni-providers should exist in catalog");
-  assert.equal(skill!.id, "omni-providers");
-  assert.equal(skill!.category, "api");
-  assert.ok(typeof skill!.name === "string" && skill!.name.length > 0);
-  assert.ok(typeof skill!.rawUrl === "string");
-  assert.ok(typeof skill!.githubUrl === "string");
+test("omniroute_agent_skills_get combines provider metadata with local markdown", async (t) => {
+  t.mock.method(globalThis, "fetch", () => assert.fail("expected the local skill document"));
+  const skill = await agentSkillTools.omniroute_agent_skills_get.handler({ id: "omni-providers" });
+  assert.equal(skill.id, "omni-providers");
+  assert.equal(skill.category, "api");
+  assert.ok(typeof skill.name === "string" && skill.name.length > 0);
+  assert.equal(typeof skill.rawUrl, "string");
+  assert.equal(typeof skill.githubUrl, "string");
+  assert.equal(skill.markdown.id, skill.id);
+  assert.equal(skill.markdown.source, "filesystem");
+  assert.ok(skill.markdown.body.trim().length > 0);
 });
 
 test("omniroute_agent_skills_get({id:'cli-serve'}) resolves correct cli skill metadata", async () => {
