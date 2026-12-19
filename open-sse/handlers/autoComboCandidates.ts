@@ -27,7 +27,10 @@
  * unchanged and keeps excluding these candidates before dispatch.
  */
 import { buildErrorBody } from "@omniroute/open-sse/utils/error.ts";
-import { getCircuitBreaker } from "@/shared/utils/circuitBreaker";
+import {
+  readLiveBreakerStates,
+  type BreakerInspectionState,
+} from "@omniroute/open-sse/services/autoCombo/snapshotBreaker.ts";
 import { isModelLocked } from "@omniroute/open-sse/services/accountFallback.ts";
 import { parseModel } from "@omniroute/open-sse/services/model.ts";
 import type { StrictZeroCostExclusionReason } from "@omniroute/open-sse/services/autoCombo/strictZeroCostFilter.ts";
@@ -72,11 +75,6 @@ function hasFutureRateLimit(value: unknown): boolean {
   return Number.isFinite(time) && time > Date.now();
 }
 
-interface BreakerInspectionState {
-  state: string;
-  reachable: boolean;
-}
-
 export interface ProviderConnectionReachabilityMetadata {
   id: string;
   rateLimitedUntil: string | null;
@@ -88,11 +86,6 @@ export interface AutoComboCandidateInspectionDependencies {
     connectionIds: readonly string[]
   ) => Promise<ProviderConnectionReachabilityMetadata[]>;
   readBreakerState?: (provider: string) => BreakerInspectionState;
-}
-
-function readLiveBreakerState(provider: string): BreakerInspectionState {
-  const breaker = getCircuitBreaker(provider);
-  return { state: String(breaker.getStatus().state), reachable: breaker.canExecute() };
 }
 
 export async function loadLiveConnectionStates(
@@ -246,15 +239,7 @@ export async function getAutoComboCandidates(
   }
   const connectionById = new Map(connectionStates.map((connection) => [connection.id, connection]));
 
-  // Circuit breakers are provider-scoped, so inspecting them once per candidate
-  // was redundant and could also observe inconsistent lazy transitions mid-list.
-  const breakerByProvider = new Map<string, BreakerInspectionState>();
-  const readBreaker = dependencies.readBreakerState ?? readLiveBreakerState;
-  for (const candidate of accountCandidates) {
-    if (!breakerByProvider.has(candidate.providerId)) {
-      breakerByProvider.set(candidate.providerId, readBreaker(candidate.providerId));
-    }
-  }
+  const breakerByProvider = readLiveBreakerStates(accountCandidates, dependencies.readBreakerState);
 
   const candidates = accountCandidates.map((candidate) => {
     const decorated = decorateCandidate(
