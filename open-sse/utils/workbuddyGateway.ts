@@ -161,8 +161,12 @@ function fitNulPattern(obj: Record<string, unknown>): boolean {
   return true;
 }
 
+function isSchemaArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
 function fitTupleItems(obj: Record<string, unknown>): boolean {
-  if (!Array.isArray(obj.items)) return false;
+  if (!isSchemaArray(obj.items)) return false;
   const list = obj.items.filter((v) => v && typeof v === "object");
   obj.items = list.length === 0 ? {} : list.length === 1 ? list[0] : { anyOf: list };
   delete obj.additionalItems;
@@ -262,9 +266,9 @@ function subSchema(v: unknown, key: string): unknown {
 
 function fitType(obj: Record<string, unknown>): boolean {
   if (!("type" in obj)) return false;
-  const list = (Array.isArray(obj.type) ? obj.type : [obj.type])
+  const list = (isSchemaArray(obj.type) ? obj.type : [obj.type])
     .map((t) => (typeof t === "string" ? t.toLowerCase() : t))
-    .filter((t) => TYPES.has(t as string));
+    .filter((t): t is string => typeof t === "string" && TYPES.has(t));
   const uniq = [...new Set(list)];
   const want = uniq.length === 0 ? undefined : uniq.length === 1 ? uniq[0] : uniq;
   if (JSON.stringify(want) === JSON.stringify(obj.type)) return false;
@@ -274,11 +278,11 @@ function fitType(obj: Record<string, unknown>): boolean {
 }
 
 function fitRequired(obj: Record<string, unknown>): boolean {
-  if ("required" in obj && !Array.isArray(obj.required)) {
+  if ("required" in obj && !isSchemaArray(obj.required)) {
     delete obj.required;
     return true;
   }
-  if (Array.isArray(obj.required) && obj.required.some((k) => typeof k !== "string")) {
+  if (isSchemaArray(obj.required) && obj.required.some((k) => typeof k !== "string")) {
     obj.required = obj.required.filter((k) => typeof k === "string");
     return true;
   }
@@ -286,9 +290,9 @@ function fitRequired(obj: Record<string, unknown>): boolean {
 }
 
 /** Normalize one sub-schema slot in place, then recurse into it. */
-function fitSlot(
-  container: Record<string | number, unknown>,
-  slot: string | number,
+function fitSlot<K extends string | number>(
+  container: Record<K, unknown>,
+  slot: K,
   key: string,
   depth: number
 ): boolean {
@@ -312,9 +316,9 @@ function fitSubList(obj: Record<string, unknown>, depth: number): boolean {
   let changed = false;
   for (const k of SUB_LIST) {
     const list = obj[k];
-    if (!Array.isArray(list)) continue;
+    if (!isSchemaArray(list)) continue;
     list.forEach((_, i) => {
-      if (fitSlot(list as unknown as Record<number, unknown>, i, k, depth)) changed = true;
+      if (fitSlot(list, i, k, depth)) changed = true;
     });
   }
   return changed;

@@ -174,6 +174,8 @@ test("fitSchema and fitShape normalize nested schemas and report whether they ch
 test("workbuddy token refresh sends the same User-Agent as chat", async (t) => {
   const { refreshWorkbuddyToken } =
     await import("../../open-sse/services/tokenRefresh/providers/workbuddy.ts");
+  const { resetDbInstance } = await import("../../src/lib/db/core.ts");
+  t.after(resetDbInstance);
   let sent: Record<string, string> = {};
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
     sent = init.headers as Record<string, string>;
@@ -184,4 +186,21 @@ test("workbuddy token refresh sends the same User-Agent as chat", async (t) => {
 
   assert.equal(sent["User-Agent"], WORKBUDDY_USER_AGENT);
   assert.equal(sent["X-Refresh-Token"], "refresh-token");
+});
+
+test("schema arrays discard invalid entries and normalize nested alternatives once", () => {
+  const schema = {
+    type: ["ARRAY", null, 3, "array", "NULL", "invalid"],
+    required: [false, "name", {}, "value"],
+    items: [null, 1, { type: "STRING" }, { oneOf: [false, { type: ["INTEGER", 4] }] }],
+  };
+  assert.equal(fitSchema(schema), true);
+  assert.equal(fitShape(schema), true);
+  assert.deepEqual(schema, {
+    type: ["array", "null"],
+    required: ["name", "value"],
+    items: { anyOf: [{ type: "string" }, { oneOf: [{ not: {} }, { type: "integer" }] }] },
+  });
+  assert.equal(fitSchema(schema), false);
+  assert.equal(fitShape(schema), false);
 });
