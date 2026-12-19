@@ -24,6 +24,14 @@ function resolveBypassReplyText(body: unknown, shouldBypass: boolean): string | 
   return reply ? reply.text : null;
 }
 
+type MessageContent = string | Array<{ type?: unknown; text?: unknown }> | null;
+
+type BypassRequest = {
+  messages?: readonly { role?: unknown; content?: MessageContent }[];
+  max_tokens?: unknown;
+  stream?: unknown;
+};
+
 /**
  * Check for bypass patterns — return fake response without calling provider.
  *
@@ -45,13 +53,13 @@ function resolveBypassReplyText(body: unknown, shouldBypass: boolean): string | 
  * @param {string} userAgent - User-Agent header
  * @returns {object|null} Bypass response or null to proceed normally
  */
-export function handleBypassRequest(body, model, userAgent = "") {
+export function handleBypassRequest(body: BypassRequest, model: string, userAgent = "") {
   const normalizedUserAgent = typeof userAgent === "string" ? userAgent : "";
   if (!normalizedUserAgent.includes("claude-cli")) return null;
   if (!body.messages?.length) return null;
 
   const messages = body.messages;
-  const getText = (content) => {
+  const getText = (content: MessageContent | undefined): string => {
     if (typeof content === "string") return content;
     if (Array.isArray(content)) {
       return content
@@ -66,7 +74,11 @@ export function handleBypassRequest(body, model, userAgent = "") {
 
   // Pattern 1: Title extraction (assistant message = "{")
   const lastMsg = messages[messages.length - 1];
-  if (lastMsg?.role === "assistant" && lastMsg.content?.[0]?.text === "{") {
+  if (
+    lastMsg?.role === "assistant" &&
+    typeof lastMsg.content !== "string" &&
+    lastMsg.content?.[0]?.text === "{"
+  ) {
     shouldBypass = true;
   }
 
