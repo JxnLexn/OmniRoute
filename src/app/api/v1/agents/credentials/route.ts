@@ -7,7 +7,7 @@ import {
 } from "@/lib/cloudAgent/credentials";
 import { getCloudAgentCorsHeaders, requireCloudAgentManagementAuth } from "@/lib/cloudAgent/api";
 import pino from "pino";
-import { sanitizeErrorMessage } from "@omniroute/open-sse/utils/error";
+import { cloudAgentErrorResponse } from "@/app/api/v1/agents/errorResponse";
 
 const logger = pino({ name: "cloud-agents-credentials-api" });
 
@@ -31,14 +31,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ data }, { headers: getCloudAgentCorsHeaders(request) });
   } catch (error) {
     logger.error({ err: error }, "Failed to list cloud agent credentials");
-    return NextResponse.json(
-      {
-        error:
-          sanitizeErrorMessage(error instanceof Error ? error.message : "Unknown error") ||
-          "Internal server error",
-      },
-      { status: 500, headers: getCloudAgentCorsHeaders(request) }
-    );
+    return cloudAgentErrorResponse(request, error);
   }
 }
 
@@ -80,13 +73,6 @@ export async function POST(request: NextRequest) {
     );
   } catch (error) {
     logger.error({ err: error }, "Failed to save cloud agent credentials");
-    return NextResponse.json(
-      {
-        error:
-          sanitizeErrorMessage(error instanceof Error ? error.message : "Unknown error") ||
-          "Internal server error",
-      },
-      { status: 500, headers: getCloudAgentCorsHeaders(request) }
-    );
+    return cloudAgentErrorResponse(request, error);
   }
 }

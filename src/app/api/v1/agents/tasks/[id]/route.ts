@@ -14,7 +14,7 @@ import {
 } from "@/lib/cloudAgent/api";
 import { z } from "zod";
 import pino from "pino";
-import { sanitizeErrorMessage } from "@omniroute/open-sse/utils/error";
+import { cloudAgentErrorResponse } from "@/app/api/v1/agents/errorResponse";
 
 const logger = pino({ name: "cloud-agents-api" });
 
@@ -124,14 +124,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       { headers: getCloudAgentCorsHeaders(request) }
     );
   } catch (error) {
-    return NextResponse.json(
-      {
-        error:
-          sanitizeErrorMessage(error instanceof Error ? error.message : "Unknown error") ||
-          "Internal server error",
-      },
-      { status: 500, headers: getCloudAgentCorsHeaders(request) }
-    );
+    return cloudAgentErrorResponse(request, error);
   }
 }
 
@@ -196,14 +189,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     );
   } catch (error) {
     logger.error({ err: error }, "Failed to process task action");
-    return NextResponse.json(
-      {
-        error:
-          sanitizeErrorMessage(error instanceof Error ? error.message : "Unknown error") ||
-          "Internal server error",
-      },
-      { status: 500, headers: getCloudAgentCorsHeaders(request) }
-    );
+    return cloudAgentErrorResponse(request, error);
   }
 }
 
@@ -228,13 +214,6 @@ export async function DELETE(
     deleteCloudAgentTask(id);
     return NextResponse.json({ success: true }, { headers: getCloudAgentCorsHeaders(request) });
   } catch (error) {
-    return NextResponse.json(
-      {
-        error:
-          sanitizeErrorMessage(error instanceof Error ? error.message : "Unknown error") ||
-          "Internal server error",
-      },
-      { status: 500, headers: getCloudAgentCorsHeaders(request) }
-    );
+    return cloudAgentErrorResponse(request, error);
   }
 }
