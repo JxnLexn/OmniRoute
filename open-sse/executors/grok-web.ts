@@ -141,6 +141,16 @@ function randomHex(bytes: number): string {
 
 // ─── NDJSON parsing ─────────────────────────────────────────────────────────
 
+function* parseGrokEventLine(line: string): Generator<GrokStreamEvent> {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  try {
+    yield JSON.parse(trimmed) as GrokStreamEvent;
+  } catch {
+    // Skip non-JSON lines.
+  }
+}
+
 async function* readGrokNdjsonEvents(
   body: ReadableStream<Uint8Array>,
   signal?: AbortSignal | null
@@ -173,33 +183,18 @@ async function* readGrokNdjsonEvents(
       }
       buffer += decoder.decode(value, { stream: true });
 
-      while (true) {
-        const idx = buffer.indexOf("\n");
-        if (idx < 0) break;
-        const line = buffer.slice(0, idx).trim();
+      let idx = buffer.indexOf("\n");
+      while (idx >= 0) {
+        const line = buffer.slice(0, idx);
         buffer = buffer.slice(idx + 1);
-
-        if (!line) continue;
-        try {
-          yield JSON.parse(line) as GrokStreamEvent;
-        } catch {
-          // Skip non-JSON lines
-        }
+        yield* parseGrokEventLine(line);
+        idx = buffer.indexOf("\n");
       }
     }
 
     if (signal?.aborted) return;
 
-    // Flush remaining buffer
-    buffer += decoder.decode();
-    const remaining = buffer.trim();
-    if (remaining) {
-      try {
-        yield JSON.parse(remaining) as GrokStreamEvent;
-      } catch {
-        // ignore
-      }
-    }
+    yield* parseGrokEventLine(buffer + decoder.decode());
   } finally {
     signal?.removeEventListener("abort", handleAbort);
     if (!reachedEnd) requestReaderCancel(signal?.reason ?? "Grok stream reader closed early");
