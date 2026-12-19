@@ -5,6 +5,7 @@
  */
 
 import crypto from "crypto";
+import type { SqliteAdapter } from "../db/adapters/types";
 
 export interface ServerConnection {
   id: string;
@@ -50,6 +51,14 @@ export async function listServers(): Promise<ServerConnection[]> {
   return dbList() as ServerConnection[];
 }
 
+function findConnectedServer(db: SqliteAdapter, serverId: string) {
+  return db
+    .prepare<{ url: string; api_key_hash: string }>(
+      "SELECT url, api_key_hash FROM community_servers WHERE id = ? AND status = 'connected'"
+    )
+    .get(serverId);
+}
+
 /**
  * Sync leaderboard with a community server.
  * Fetches remote scores and merges into local leaderboard.
@@ -59,11 +68,7 @@ export async function syncLeaderboard(
 ): Promise<{ synced: number; errors: string[] }> {
   const db = (await import("../db/core")).getDbInstance();
 
-  const server = db
-    .prepare(
-      "SELECT url, api_key_hash FROM community_servers WHERE id = ? AND status = 'connected'"
-    )
-    .get(serverId) as { url: string; api_key_hash: string } | undefined;
+  const server = findConnectedServer(db, serverId);
 
   if (!server) {
     return { synced: 0, errors: ["Server not found or not connected"] };
@@ -122,11 +127,7 @@ export async function pushScore(
 ): Promise<{ success: boolean; error?: string }> {
   const db = (await import("../db/core")).getDbInstance();
 
-  const server = db
-    .prepare(
-      "SELECT url, api_key_hash FROM community_servers WHERE id = ? AND status = 'connected'"
-    )
-    .get(serverId) as { url: string; api_key_hash: string } | undefined;
+  const server = findConnectedServer(db, serverId);
 
   if (!server) {
     return { success: false, error: "Server not found or not connected" };
@@ -162,8 +163,7 @@ export async function healthCheck(
   const db = (await import("../db/core")).getDbInstance();
 
   const server = db.prepare("SELECT url FROM community_servers WHERE id = ?").get(serverId) as
-    | { url: string }
-    | undefined;
+    { url: string } | undefined;
 
   if (!server) return { healthy: false, latencyMs: 0 };
 
