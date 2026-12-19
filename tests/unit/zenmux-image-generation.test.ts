@@ -146,6 +146,30 @@ test("Vertex maps dimensions to an exact aspect ratio and preserves optional set
   });
 });
 
+test("Vertex preserves explicit ratio, zero compression and inline prediction priority", async () => {
+  const requests = captureResponse({
+    predictions: [
+      { bytesBase64Encoded: image, gcsUri: "https://cdn.example.com/other.png", prompt: "revised" },
+      { bytesBase64Encoded: image, raiFilteredReason: "filtered" },
+    ],
+  });
+  const result = await generate("zm/meta/muse-image-1.0", {
+    size: "1536x1024",
+    aspect_ratio: "1:1",
+    output_compression: 0,
+    response_format: "url",
+  });
+  assert.equal(result.success, true);
+  assert.deepEqual(requests[0].body.parameters, {
+    sampleCount: 1,
+    aspectRatio: "1:1",
+    outputOptions: { mimeType: "image/png", compressionQuality: 0 },
+  });
+  assert.deepEqual(result.data.data, [
+    { url: `data:image/png;base64,${image}`, revised_prompt: "revised" },
+  ]);
+});
+
 test("OpenAI models use Images API without dropping output settings", async () => {
   const requests = captureResponse({ created: 123, data: [{ b64_json: image }] });
   const options = {
