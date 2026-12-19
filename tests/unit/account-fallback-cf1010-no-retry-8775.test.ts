@@ -79,3 +79,15 @@ test("#8775: retryable:false + cloudflare_error string body (non-pretty JSON) is
   const result = checkFallbackError(403, compact, 0, null, "groq");
   assert.equal(result.cooldownMs, 0);
 });
+
+test("owner action requires an explicit no-retry flag and log text still falls back", () => {
+  assert.equal(
+    isNonRetryableCloudflareError(JSON.stringify({ ownerActionRequired: true, retryable: false })),
+    true
+  );
+  assert.equal(
+    isNonRetryableCloudflareError(JSON.stringify({ ownerActionRequired: true, retryable: true })),
+    false
+  );
+  assert.equal(isNonRetryableCloudflareError('upstream: {"error_code":1010}'), true);
+});
