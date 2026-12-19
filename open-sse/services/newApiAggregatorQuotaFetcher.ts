@@ -32,6 +32,8 @@
  */
 
 import type { QuotaInfo } from "./quotaPreflight.ts";
+import { parseNewApiQuotaBalance } from "./newApiQuotaBalance.ts";
+import { toRecord } from "./usage/scalars.ts";
 import { throttleQuotaFetch } from "./quotaFetchThrottle.ts";
 import { fetchWithConnectionProxy } from "./connectionProxyFetch.ts";
 import { toNumber } from "../utils/numeric.ts";
@@ -68,12 +70,6 @@ const _cacheCleanup = setInterval(() => {
 
 if (typeof _cacheCleanup === "object" && "unref" in _cacheCleanup) {
   (_cacheCleanup as { unref?: () => void }).unref?.();
-}
-
-function toRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
 }
 
 /**
@@ -116,36 +112,6 @@ function extractCredentials(connection?: Record<string, unknown>): {
   const aggregatorFlag = providerSpecificData.newApiAggregatorBalance === true;
 
   return { systemAccessToken, userId, baseUrl, quotaPerUnit, aggregatorFlag };
-}
-
-function parseNewApiAggregatorQuotaResponse(
-  data: unknown,
-  quotaPerUnit: number
-): NewApiAggregatorQuota | null {
-  const obj = toRecord(data);
-  const dataObj = toRecord(obj.data);
-
-  const rawQuotaValue = "quota" in dataObj ? dataObj.quota : obj.quota;
-  if (rawQuotaValue === undefined) return null;
-
-  const rawQuota = toNumber(rawQuotaValue, -1);
-  if (rawQuota < 0) return null;
-
-  const dollarBalance = rawQuota / quotaPerUnit;
-  const limitReached = rawQuota <= 0;
-  // No known upstream "total" grant to compute a real percentage against — follow
-  // DeepSeek's boolean-availability precedent (0% used = has balance, 100% = exhausted).
-  const percentUsed = limitReached ? 1 : 0;
-
-  return {
-    used: percentUsed * 100,
-    total: 100,
-    percentUsed,
-    resetAt: null,
-    rawQuota,
-    dollarBalance,
-    limitReached,
-  };
 }
 
 /**
@@ -197,7 +163,7 @@ export async function fetchNewApiAggregatorQuota(
     }
 
     const data = await response.json();
-    const quota = parseNewApiAggregatorQuotaResponse(data, quotaPerUnit);
+    const quota = parseNewApiQuotaBalance(data, quotaPerUnit, toNumber);
 
     if (!quota) return null;
 

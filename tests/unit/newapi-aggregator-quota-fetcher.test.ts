@@ -121,6 +121,21 @@ test("fetchNewApiAggregatorQuota works with baseUrl without /v1", async () => {
   invalidateNewApiAggregatorQuotaCache(connectionId);
 });
 
+test("New API rejects a malformed nested quota even if the root balance is valid", async () => {
+  const id = "aggregator-nested-quota";
+  globalThis.fetch = async () => Response.json({ quota: 0, data: { quota: "250000 units" } });
+  const result = await fetchNewApiAggregatorQuota(id, {
+    providerSpecificData: {
+      consoleApiKey: "sat",
+      newApiUserId: "7",
+      newApiAggregatorBalance: true,
+      baseUrl: "https://my-newapi.example.com",
+    },
+  });
+  assert.equal(result, null);
+  invalidateNewApiAggregatorQuotaCache(id);
+});
+
 test("fetchNewApiAggregatorQuota marks quota exhausted when balance is zero", async () => {
   const connectionId = `agg-zero-${Date.now()}`;
 
