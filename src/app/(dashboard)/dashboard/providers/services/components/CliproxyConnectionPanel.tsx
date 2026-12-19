@@ -5,15 +5,7 @@ import Icon from "@/shared/components/Icon";
 import { useState, useEffect, useCallback } from "react";
 import { useTranslations } from "next-intl";
 import { Card, Toggle, Input, IconChip } from "@/shared/components";
-
-function isValidUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
+import { isHttpUrl } from "@/shared/validation/schemas/misc";
 
 interface FallbackSettings {
   cliproxyapi_fallback_enabled: boolean;
@@ -55,7 +47,7 @@ export function CliproxyConnectionPanel() {
   const saveSetting = useCallback(
     async (key: string, value: boolean | string) => {
       if (key === "cliproxyapi_url" && typeof value === "string" && value.trim() !== "") {
-        if (!isValidUrl(value)) {
+        if (!isHttpUrl(value)) {
           setMsg({ ok: false, text: t("invalidUrl") });
           return;
         }

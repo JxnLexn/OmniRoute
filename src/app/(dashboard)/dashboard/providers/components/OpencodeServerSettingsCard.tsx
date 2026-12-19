@@ -4,17 +4,9 @@ import { useState, useEffect, useCallback } from "react";
 import { useTranslations } from "next-intl";
 import Icon from "@/shared/components/Icon";
 import { Card, Input, IconChip } from "@/shared/components";
+import { isHttpUrl } from "@/shared/validation/schemas/misc";
 
 const DEFAULT_URL = "http://127.0.0.1:4096";
-
-function isValidUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
 
 function StatusBanner({ ok, text }: { ok: boolean; text: string }) {
   return (
@@ -64,7 +56,7 @@ export default function OpencodeServerSettingsCard() {
   const commitUrl = useCallback(async () => {
     const trimmed = url.trim();
     if (trimmed === savedUrl) return;
-    if (trimmed !== "" && !isValidUrl(trimmed)) {
+    if (trimmed !== "" && !isHttpUrl(trimmed)) {
       setMsg({ ok: false, text: t("invalidUrl") });
       return;
     }

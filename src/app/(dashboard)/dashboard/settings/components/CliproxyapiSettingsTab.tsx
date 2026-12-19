@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { Card, Button, Input, Toggle, Spinner } from "@/shared/components";
 import Icon from "@/shared/components/Icon";
+import { isHttpUrl } from "@/shared/validation/schemas/misc";
 
 interface Settings {
   cliproxyapi_fallback_enabled?: boolean;
@@ -19,15 +20,6 @@ interface VersionManagerEntry {
   installedVersion: string | null;
   healthStatus: string;
   port: number;
-}
-
-function isValidUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:";
-  } catch {
-    return false;
-  }
 }
 
 export default function CliproxyapiSettingsTab() {
@@ -103,7 +95,7 @@ export default function CliproxyapiSettingsTab() {
   const updateSetting = useCallback(
     async (key: string, value: boolean | string) => {
       if (key === "cliproxyapi_url" && typeof value === "string" && value.trim() !== "") {
-        if (!isValidUrl(value)) {
+        if (!isHttpUrl(value)) {
           setMessage({ type: "error", text: t("cliproxyapiInvalidUrl") });
           return;
         }
