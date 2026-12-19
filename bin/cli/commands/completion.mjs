@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import { t } from "../i18n.mjs";
@@ -14,22 +14,8 @@ const RUN_TARGET_WORDS = listManifestTargets("run").join(" ");
 const CONFIGURE_TARGET_WORDS = listManifestTargets("configure").join(" ");
 const LAUNCH_TARGET_WORDS = launchToolWords();
 
-const CACHE_TTL_MS = 60 * 60 * 1000; // 1h
-
 function cachePath() {
   return join(resolveDataDir(), "completion-cache.json");
-}
-
-function readCache() {
-  try {
-    const raw = JSON.parse(readFileSync(cachePath(), "utf8"));
-    if (raw && typeof raw.ts === "number" && Date.now() - raw.ts < CACHE_TTL_MS) return raw;
-  } catch (err) {
-    if (process.env.OMNIROUTE_DEBUG_COMPLETION) {
-      console.error("[omniroute completion] readCache failed:", err?.message ?? err);
-    }
-  }
-  return null;
 }
 
 async function refreshCache(opts = {}) {
