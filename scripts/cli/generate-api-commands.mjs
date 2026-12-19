@@ -191,7 +191,7 @@ for (const [tag, ops] of Object.entries(byTag)) {
     }
     const bodyArg = hasBody ? ", body" : "";
     lines.push(
-      `      const res = await apiFetch(url, { method: "${method.toUpperCase()}"${hasBody ? ", body" : ""}, baseUrl: gOpts.baseUrl, apiKey: gOpts.apiKey });`
+      `      const res = await apiFetch(url, { method: "${method.toUpperCase()}"${bodyArg}, baseUrl: gOpts.baseUrl, apiKey: gOpts.apiKey });`
     );
     lines.push(`      const data = res.ok ? await res.json() : await res.text();`);
     lines.push(`      emit(data, gOpts);`);
