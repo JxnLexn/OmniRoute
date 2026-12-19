@@ -136,7 +136,7 @@ export function unknownAutoComboResponse(model: string): Response {
 
 export async function createVirtualAutoCombo(
   state: AutoRoutingState,
-  combo: any,
+  combo: unknown,
   apiKeyId?: string
 ): Promise<any | Response> {
   if (!state.isAutoRouting) return combo;
