@@ -14,9 +14,11 @@ import {
 } from "@/shared/components";
 import Icon from "@/shared/components/Icon";
 import { Spinner } from "@/shared/components/Loading";
+import type { DatabaseSettings } from "@/types/databaseSettings";
 import DatabaseBackupRetentionCard from "./DatabaseBackupRetentionCard";
 import ProviderTransferPanel from "./ProviderTransferPanel";
 import {
+  type DatabaseSettingsFetchResult,
   fetchDatabaseSettingsData,
   isAuthRequiredResponse,
   AuthRequiredBanner,
@@ -112,7 +114,7 @@ export default function SystemStorageTab() {
   });
 
   // Database settings state (tasks 23-26)
-  const [dbSettings, setDbSettings] = useState<any>(null);
+  const [dbSettings, setDbSettings] = useState<DatabaseSettings | null>(null);
   const [dbSettingsLoading, setDbSettingsLoading] = useState(true);
   const [dbSettingsAuthRequired, setDbSettingsAuthRequired] = useState(false);
   const [dbSettingsSaving, setDbSettingsSaving] = useState(false);
@@ -144,8 +146,8 @@ export default function SystemStorageTab() {
     applyStorageHealth(await fetchStorageHealthData());
   };
 
-  const applyDatabaseSettings = useCallback((result: { data: any; authRequired: boolean }) => {
-    if (result.data) setDbSettings(result.data);
+  const applyDatabaseSettings = useCallback((result: DatabaseSettingsFetchResult) => {
+    if (result.data) setDbSettings(result.data as DatabaseSettings);
     setDbSettingsAuthRequired(result.authRequired);
     setDbSettingsLoading(false);
   }, []);
