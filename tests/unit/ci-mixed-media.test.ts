@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { resetDbInstance } from "../../src/lib/db/core.ts";
 import { normalizeCIMixedMedia } from "../../open-sse/utils/ciMixedMedia.ts";
 import { detectMediaParts } from "../../open-sse/utils/mediaParts.ts";
 import { CheaperInferenceExecutor } from "../../open-sse/executors/cheaperinference.ts";
+
+test.after(() => resetDbInstance());
 
 const parts = [
   {
@@ -73,5 +76,28 @@ test("CI executor applies mixed inline normalization to Chat requests", () => {
   assert.equal(
     (result.messages[0].content as typeof parts)[2].file?.file_data,
     parts[2].video_url?.url
+  );
+});
+
+test("nested arrays preserve unrelated entries and number converted files in order", () => {
+  const request = body([parts[0], null, [false, parts[1], 42], parts[2]]);
+  assert.deepEqual(
+    normalizeCIMixedMedia(request),
+    body([
+      parts[0],
+      null,
+      [
+        false,
+        {
+          type: "file",
+          file: { filename: "audio-1.wav", file_data: "data:audio/wav;base64,audio-bytes" },
+        },
+        42,
+      ],
+      {
+        type: "file",
+        file: { filename: "video-2.mp4", file_data: "data:video/mp4;base64,video-bytes" },
+      },
+    ])
   );
 });
