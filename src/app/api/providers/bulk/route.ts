@@ -86,7 +86,7 @@ export async function POST(request: Request) {
 
   let baseProviderSpecificData: Record<string, unknown> | null = incomingPsd || null;
   if (isOpenAICompatibleProvider(provider) || isAnthropicCompatibleProvider(provider)) {
-    const node: any = await getProviderNodeById(provider);
+    const node = await getProviderNodeById(provider);
     if (!node) {
       return NextResponse.json({ error: "Provider node not found" }, { status: 404 });
     }
