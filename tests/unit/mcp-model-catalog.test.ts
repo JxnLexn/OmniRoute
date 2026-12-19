@@ -501,3 +501,28 @@ test("listModelsCatalogInput rejects invalid bounds and getMcpModelsCatalog reje
     /Invalid catalog cursor/
   );
 });
+
+test("catalog uses no-auth registry membership only after looking for active connections", async () => {
+  for (const [provider, connection, expectedPath] of [
+    ["ddgw", false, "/api/v1/providers/duckduckgo-web/models"],
+    // Rosebud belongs to the no-auth registry even though its noAuth flag is false.
+    ["rosebud", false, "/api/v1/providers/rosebud/models"],
+    ["ddgw", true, "/api/providers/conn-ddg/models?excludeHidden=true"],
+  ] as const) {
+    const calls: string[] = [];
+    await getMcpModelsCatalog(
+      { provider },
+      {
+        listProviderConnections: async () => {
+          calls.push("connections");
+          return [{ id: "conn-ddg", provider: "duckduckgo-web", isActive: connection }];
+        },
+        fetchJson: async (path) => {
+          calls.push(path);
+          return { models: [{ id: "test-model" }] };
+        },
+      }
+    );
+    assert.deepEqual(calls, ["connections", expectedPath]);
+  }
+});
