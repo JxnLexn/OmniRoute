@@ -6,7 +6,14 @@ import {
   runWithTlsTracking,
   setTlsClientForTest,
 } from "../../open-sse/utils/proxyFetch.ts";
+import {
+  guardTlsFirstByte,
+  isTlsFirstByteWatchdogTimeout,
+} from "../../open-sse/utils/tlsFirstByteWatchdog.ts";
 import type { TlsFetchOptions } from "../../open-sse/utils/tlsClient.ts";
+import { resetDbInstance } from "../../src/lib/db/core.ts";
+
+test.after(resetDbInstance);
 
 // #12656 — when ENABLE_TLS_FINGERPRINT=true, the wreq-js TLS-fingerprint
 // transport used to return the Response as soon as headers resolved, with no
@@ -159,5 +166,23 @@ test("#12656 (c) a non-replay-safe POST throws on watchdog timeout instead of si
         error.message === "TLS fingerprint request failed; request is not safe to replay"
     );
     assert.equal(dispatcherCalls, 0);
+  });
+});
+
+test("a read failure after the first TLS chunk preserves the original rejection", async () => {
+  const failure = { code: "upstream_closed" };
+  const stream = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = stream.writable.getWriter();
+  const pending = guardTlsFirstByte(new Response(stream.readable), 1000);
+  await writer.write(Uint8Array.of(42));
+  const response = await pending;
+  assert.ok(response.body);
+  const reader = response.body.getReader();
+  assert.deepEqual((await reader.read()).value, Uint8Array.of(42));
+  await writer.abort(failure);
+  await assert.rejects(reader.read(), (reason: unknown) => {
+    assert.equal(reason, failure);
+    assert.equal(isTlsFirstByteWatchdogTimeout(reason), false);
+    return true;
   });
 });
