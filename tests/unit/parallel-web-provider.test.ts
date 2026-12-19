@@ -150,6 +150,21 @@ test("clamps max_results into 1..20", () => {
   }
 });
 
+test("accepts a one-character excerpt and rejects zero or fractional budgets", () => {
+  const request = (maxCharacters: number) =>
+    buildParallelSearchRequest(config, {
+      ...params,
+      country: "DE",
+      contentOptions: { max_characters: maxCharacters },
+    });
+
+  const settings = bodyOf(request(1).init).advanced_settings as Record<string, unknown>;
+  assert.deepEqual(settings.excerpt_settings, { max_chars_per_result: 1 });
+  assert.equal(settings.location, "de");
+  assert.throws(() => request(0), /max_characters must be a positive integer/);
+  assert.throws(() => request(1.5), /max_characters must be a positive integer/);
+});
+
 test("maps domains, excerpt budget, date, location and session", () => {
   const req = buildParallelSearchRequest(config, {
     ...params,

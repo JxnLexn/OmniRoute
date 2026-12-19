@@ -142,6 +142,29 @@ function buildSourcePolicy(
   return Object.keys(policy).length ? policy : undefined;
 }
 
+function buildAdvancedSettings(
+  params: ParallelSearchParams,
+  mode: string
+): Record<string, unknown> {
+  const advanced: Record<string, unknown> = {
+    max_results: Math.min(Math.max(Math.trunc(params.maxResults) || 1, 1), MAX_RESULTS),
+  };
+  const sourcePolicy = buildSourcePolicy(params, mode);
+  if (sourcePolicy) advanced.source_policy = sourcePolicy;
+  const maxChars = params.contentOptions?.max_characters;
+  if (maxChars !== undefined) {
+    if (!Number.isInteger(maxChars) || maxChars < 1) {
+      throw new Error("Parallel max_characters must be a positive integer");
+    }
+    advanced.excerpt_settings = { max_chars_per_result: maxChars };
+  }
+  if (params.country) {
+    const location = params.country.toLowerCase();
+    advanced.location = location === "uk" ? "gb" : location;
+  }
+  return advanced;
+}
+
 export function buildParallelSearchRequest(
   config: SearchProviderConfig,
   params: ParallelSearchParams
@@ -162,23 +185,7 @@ export function buildParallelSearchRequest(
     throw new Error(`Parallel session_id must not exceed ${SESSION_ID_MAX_CHARS} characters`);
   }
 
-  const advanced: Record<string, unknown> = {
-    max_results: Math.min(Math.max(Math.trunc(params.maxResults) || 1, 1), MAX_RESULTS),
-  };
-  const sourcePolicy = buildSourcePolicy(params, mode);
-  if (sourcePolicy) advanced.source_policy = sourcePolicy;
-  const maxChars = params.contentOptions?.max_characters;
-  if (maxChars !== undefined) {
-    if (!Number.isInteger(maxChars) || maxChars < 1) {
-      throw new Error("Parallel max_characters must be a positive integer");
-    }
-    advanced.excerpt_settings = { max_chars_per_result: maxChars };
-  }
-  if (params.country) {
-    const location = params.country.toLowerCase();
-    advanced.location = location === "uk" ? "gb" : location;
-  }
-
+  const advanced = buildAdvancedSettings(params, mode);
   const body: Record<string, unknown> = {
     search_queries: [shortenQuery(params.query)],
     ...(objective ? { objective } : {}),
