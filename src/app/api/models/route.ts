@@ -82,14 +82,14 @@ export async function handleGetModels(request: Request, dependencies: GetModelsD
     if (!showAll) {
       try {
         const connections = await getProviderConnections();
-        const active = connections.filter((c: any) => c.isActive !== false);
+        const active = connections.filter((c) => c.isActive !== false);
         // Include both provider IDs and their aliases in the active set.
         // PROVIDER_MODELS keys are aliases (e.g. 'cc' for 'claude', 'gh' for 'github').
         // DB connections are stored under provider IDs ('claude', 'github').
         // Without this, models for aliased providers always appear unconfigured.
         activeProviders = new Set<string>();
         for (const c of active) {
-          const pId = String((c as Record<string, unknown>).provider);
+          const pId = String(c.provider);
           activeProviders.add(pId);
           const alias = PROVIDER_ID_TO_ALIAS[pId];
           if (alias) activeProviders.add(alias);
@@ -123,7 +123,7 @@ export async function handleGetModels(request: Request, dependencies: GetModelsD
         };
 
         activeProviders = new Set(
-          AI_MODELS.flatMap((model: any) => {
+          AI_MODELS.flatMap((model) => {
             const providerKeys = [model.provider, PROVIDER_ID_TO_ALIAS[model.provider]];
             return hasEligibleConnectionForModel(
               getConnectionsForProvider(...providerKeys),
@@ -151,7 +151,7 @@ export async function handleGetModels(request: Request, dependencies: GetModelsD
     // Filter before capability resolution so unavailable/paid rows cannot trigger
     // needless capability work. One request-local snapshot supplies all persisted
     // capability and custom-vision rows to the remaining resolutions.
-    const candidates = AI_MODELS.filter((model: any) => {
+    const candidates = AI_MODELS.filter((model) => {
       if (!showAll && activeProviders && !activeProviders.has(model.provider)) return false;
       return (
         !hidePaid ||
@@ -192,7 +192,7 @@ export async function handleGetModels(request: Request, dependencies: GetModelsD
     // (avoids a per-provider catalog + customModels read for every static provider).
     const authoritativeLive = await loadAuthoritativeLiveCatalogs(
       candidates
-        .map((m: any) => m.provider as string)
+        .map((m) => m.provider)
         .filter(
           (provider: string) =>
             (syncedModelIdsByCanonicalProvider.get(resolveCanonicalProviderIdForStatic(provider))
@@ -200,7 +200,7 @@ export async function handleGetModels(request: Request, dependencies: GetModelsD
         )
     );
 
-    const models = candidates.map((m: any) => {
+    const models = candidates.map((m) => {
       const fullModel = `${m.provider}/${m.model}`;
       const canonicalProviderId = resolveCanonicalProviderIdForStatic(m.provider);
       const syncedForProvider = syncedModelIdsByCanonicalProvider.get(canonicalProviderId);
