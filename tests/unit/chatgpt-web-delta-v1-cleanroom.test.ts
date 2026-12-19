@@ -155,3 +155,18 @@ describe("ChatGPT Web clean-room delta_encoding v1", () => {
     );
   });
 });
+
+test("patch entries require their own string path and preserve nested values", () => {
+  const decoder = new ChatGptWebDeltaV1Decoder();
+  decoder.ingest(sse("delta", { p: "", o: "add", v: { parts: [] } }));
+  for (const entry of [null, 7, [], { p: 0, o: "append", v: "invalid" }]) {
+    assert.throws(
+      () => decoder.ingest(sse("delta", { p: "", o: "patch", v: [entry] })),
+      /explicit path and operation/
+    );
+    assert.deepEqual(decoder.snapshot(), { parts: [] });
+  }
+  const parts = [null, ["nested", 1], { text: "ok" }];
+  decoder.ingest(sse("delta", { p: "", o: "patch", v: [{ p: "/parts", o: "replace", v: parts }] }));
+  assert.deepEqual(decoder.snapshot(), { parts });
+});

@@ -15,12 +15,6 @@ export interface ChatGptWebDeltaV1IngestResult {
 
 type DeltaOperation = "add" | "append" | "patch" | "replace";
 
-interface DeltaV1Payload {
-  p?: unknown;
-  o?: unknown;
-  v?: unknown;
-}
-
 const DELTA_OPERATIONS: ReadonlySet<string> = new Set(["add", "append", "patch", "replace"]);
 const UNSAFE_POINTER_SEGMENTS: ReadonlySet<string> = new Set([
   "__proto__",
@@ -36,8 +30,12 @@ function cloneValue<T>(value: T): T {
   return structuredClone(value);
 }
 
+function isValueArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
 function assertSafeValue(value: unknown): void {
-  if (Array.isArray(value)) {
+  if (isValueArray(value)) {
     for (const item of value) assertSafeValue(item);
     return;
   }
@@ -197,9 +195,8 @@ export class ChatGptWebDeltaV1Decoder {
     return { events, changed, done: this.streamDone };
   }
 
-  private applyDelta(value: unknown): void {
-    if (!isRecord(value)) throw new Error("ChatGPT Web delta payload must be an object");
-    const delta = value as DeltaV1Payload;
+  private applyDelta(delta: unknown): void {
+    if (!isRecord(delta)) throw new Error("ChatGPT Web delta payload must be an object");
     const path = delta.p === undefined ? this.lastPath : delta.p;
     const operation = delta.o === undefined ? this.lastOperation : requireOperation(delta.o);
     if (typeof path !== "string" || operation === null) {
@@ -247,7 +244,7 @@ export class ChatGptWebDeltaV1Decoder {
       this.document = appendValue(this.document, value);
       return;
     }
-    if (!Array.isArray(value)) throw new Error("ChatGPT Web patch value must be an array");
+    if (!isValueArray(value)) throw new Error("ChatGPT Web patch value must be an array");
     for (const entry of value) {
       if (!isRecord(entry) || typeof entry.p !== "string") {
         throw new Error("ChatGPT Web patch entry requires an explicit path and operation");
