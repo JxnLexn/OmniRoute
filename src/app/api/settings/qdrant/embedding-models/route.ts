@@ -74,8 +74,10 @@ export async function GET(request: NextRequest) {
           clearTimeout(timeout);
         }
         if (res.ok) {
-          const data = (await res.json().catch(() => null)) as any;
-          const rows = Array.isArray(data?.data) ? data.data : [];
+          const data: { data?: unknown } | null = await res.json().catch(() => null);
+          const rows: Array<{ id?: unknown; name?: unknown } | null> = Array.isArray(data?.data)
+            ? data.data
+            : [];
           for (const row of rows) {
             const id = typeof row?.id === "string" ? row.id.trim() : "";
             if (!id) continue;
