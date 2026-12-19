@@ -2,7 +2,10 @@ import { healthyResponse } from "./quota-availability-fixtures";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { useAvailability } from "@/app/(dashboard)/dashboard/usage/components/ProviderLimits/useAvailability";
-import { buildHealthAccount } from "@/app/(dashboard)/dashboard/usage/components/ProviderLimits/healthOverview";
+import {
+  buildHealthAccount,
+  type HealthCooldown,
+} from "@/app/(dashboard)/dashboard/usage/components/ProviderLimits/healthOverview";
 import { displayAccount } from "@/app/(dashboard)/dashboard/usage/components/ProviderLimits/availabilityDisplay";
 const t0 = Date.parse("2099-01-01T00:00:00Z"),
   H = 3600000;
@@ -20,7 +23,10 @@ const flush = (ms = 0) =>
   act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
   });
-function setup(makeRow: () => any, generatedAt: () => any = () => iso(Date.now())) {
+function setup(
+  makeRow: () => HealthCooldown,
+  generatedAt: () => string | number = () => iso(Date.now())
+) {
   vi.useFakeTimers();
   vi.setSystemTime(t0);
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
@@ -34,7 +40,7 @@ function setup(makeRow: () => any, generatedAt: () => any = () => iso(Date.now()
     })
   );
 }
-const row = (extra = {}) => ({
+const row = (extra: Partial<HealthCooldown> = {}): HealthCooldown => ({
   id: "a",
   status: "cooling_down",
   testStatus: "unavailable",
@@ -86,7 +92,7 @@ it.each([String(t0 + H), `${t0 + H}.0`, t0 + H, iso(t0 + H)])(
   (deadline) => {
     const a = displayAccount(
       buildHealthAccount(
-        { ...connection, rateLimitedUntil: deadline as any, lastErrorAt: String(t0) },
+        { ...connection, rateLimitedUntil: deadline, lastErrorAt: String(t0) },
         data,
         {},
         t0,
