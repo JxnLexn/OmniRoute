@@ -1,5 +1,5 @@
 import { handleComboChat } from "@omniroute/open-sse/services/combo.ts";
-import type { ComboLike, ResolvedComboTarget } from "@omniroute/open-sse/services/combo/types.ts";
+import type { ResolvedComboTarget } from "@omniroute/open-sse/services/combo/types.ts";
 import {
   narrowMediaConnectionScope,
   pinnedConnectionIds,
@@ -11,6 +11,7 @@ import { createComboTargetKeyGate } from "@/sse/services/keyConnectionScope";
 import * as log from "@/sse/utils/logger";
 import type { ApiKeyPolicyResult } from "@/shared/utils/apiKeyPolicy";
 import type { ComboEndpoint } from "@omniroute/open-sse/config/comboEndpoints.ts";
+import { asCombo } from "./asCombo";
 
 interface ModelEndpointComboOptions {
   name: string;
@@ -25,15 +26,6 @@ interface ModelEndpointComboOptions {
     allowedConnections: string[] | null,
     target: ResolvedComboTarget
   ) => Promise<Response>;
-}
-
-/** Adapt a persisted combo record to the runtime combo contract. */
-function asCombo(record: Record<string, unknown>): ComboLike {
-  return {
-    ...record,
-    name: String(record.name || ""),
-    models: Array.isArray(record.models) ? record.models : [],
-  };
 }
 
 /** Execute a non-web endpoint combo with policy and account scope preserved. */
