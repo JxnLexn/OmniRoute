@@ -56,7 +56,13 @@ function handlesFromDomainFilter(domainFilter?: string[]): string[] | undefined 
   if (!domainFilter?.length) return undefined;
   const handles = domainFilter
     .filter((d) => !d.startsWith("-"))
-    .map((d) => d.replace(/^@/, "").replace(/^(?:www\.)?(?:x|twitter)\.com\//i, "").split("/")[0])
+    .map(
+      (d) =>
+        d
+          .replace(/^@/, "")
+          .replace(/^(?:www\.)?(?:x|twitter)\.com\//i, "")
+          .split("/")[0]
+    )
     .filter((h) => /^[A-Za-z0-9_]{1,15}$/.test(h))
     .slice(0, 20);
   return handles.length ? handles : undefined;
@@ -101,11 +107,27 @@ function walkForUrls(value: unknown, urls: string[], seen: Set<string>, depth = 
   for (const nested of Object.values(rec)) walkForUrls(nested, urls, seen, depth + 1);
 }
 
-export function extractXSearchHits(
-  data: unknown,
-  query: string,
-  maxResults: number
-): XSearchHit[] {
+function trimmedText(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function firstOutputText(output: unknown): string {
+  if (!Array.isArray(output)) return "";
+  for (const item of output) {
+    const row = asRecord(item);
+    if (!row) continue;
+    const direct = trimmedText(row.text);
+    if (direct) return direct;
+    if (!Array.isArray(row.content)) continue;
+    for (const part of row.content) {
+      const text = trimmedText(asRecord(part)?.text);
+      if (text) return text;
+    }
+  }
+  return "";
+}
+
+export function extractXSearchHits(data: unknown, query: string, maxResults: number): XSearchHit[] {
   const rec = asRecord(data) ?? {};
   const urls: string[] = [];
   const seen = new Set<string>();
@@ -117,29 +139,7 @@ export function extractXSearchHits(
   walkForUrls(rec.output, urls, seen);
   walkForUrls(rec.output_text, urls, seen);
 
-  let snippet = "";
-  if (typeof rec.output_text === "string") snippet = rec.output_text.trim();
-  if (!snippet && Array.isArray(rec.output)) {
-    for (const item of rec.output) {
-      const row = asRecord(item);
-      if (!row) continue;
-      if (typeof row.text === "string" && row.text.trim()) {
-        snippet = row.text.trim();
-        break;
-      }
-      if (Array.isArray(row.content)) {
-        for (const part of row.content) {
-          const p = asRecord(part);
-          if (p && typeof p.text === "string" && p.text.trim()) {
-            snippet = p.text.trim();
-            break;
-          }
-        }
-      }
-      if (snippet) break;
-    }
-  }
-  if (!snippet) snippet = query;
+  const snippet = trimmedText(rec.output_text) || firstOutputText(rec.output) || query;
 
   const xUrls = urls.filter((u) => /(?:x|twitter)\.com\//i.test(u));
   const chosen = (xUrls.length ? xUrls : urls).slice(0, maxResults);
