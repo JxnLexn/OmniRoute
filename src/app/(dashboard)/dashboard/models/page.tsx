@@ -812,30 +812,42 @@ function CatalogModelsBulkActions({ context }: { context: CatalogPageContext }) 
   );
 }
 
+function CatalogLoading({ label }: { label: string }) {
+  return (
+    <div role="status" aria-live="polite" className="flex min-h-64 flex-col gap-2 p-4">
+      {/* Skeleton rows (CSS only): the kit TableLoadingState brand loader animates on timers. */}
+      <span className="ci-sr-only">{label}</span>
+      {Array.from({ length: 6 }, (_, i) => (
+        <Skeleton key={i} className="h-9 w-full" />
+      ))}
+    </div>
+  );
+}
+
+function CatalogLoadError({ context, message }: { context: CatalogPageContext; message: string }) {
+  const { t, refreshAll } = context;
+  return (
+    <div
+      role="alert"
+      className="flex min-h-64 flex-col items-center justify-center gap-3 p-8 text-center"
+    >
+      <p className="text-sm text-text-main">{message}</p>
+      <p className="text-sm text-text-muted">{t("checkConnection")}</p>
+      <Button variant="secondary" onClick={refreshAll}>
+        {t("retry")}
+      </Button>
+    </div>
+  );
+}
+
 function CatalogModelsContent({ context }: { context: CatalogPageContext }) {
-  const { t, refreshAll, clearModelFilters, visibleModels, models, modelsLoading, modelsError } =
-    context;
+  const { t, clearModelFilters, visibleModels, models, modelsLoading, modelsError } = context;
   return (
     <>
       {modelsLoading && models.length === 0 ? (
-        <div role="status" aria-live="polite" className="flex min-h-64 flex-col gap-2 p-4">
-          {/* Skeleton rows (CSS only): the kit TableLoadingState brand loader animates on timers. */}
-          <span className="ci-sr-only">{t("loading")}</span>
-          {Array.from({ length: 6 }, (_, i) => (
-            <Skeleton key={i} className="h-9 w-full" />
-          ))}
-        </div>
+        <CatalogLoading label={t("loading")} />
       ) : modelsError && models.length === 0 ? (
-        <div
-          role="alert"
-          className="flex min-h-64 flex-col items-center justify-center gap-3 p-8 text-center"
-        >
-          <p className="text-sm text-text-main">{t("unableToLoad")}</p>
-          <p className="text-sm text-text-muted">{t("checkConnection")}</p>
-          <Button variant="secondary" onClick={refreshAll}>
-            {t("retry")}
-          </Button>
-        </div>
+        <CatalogLoadError context={context} message={t("unableToLoad")} />
       ) : visibleModels.length === 0 ? (
         <EmptyState
           className="min-h-64"
@@ -1012,29 +1024,13 @@ function CatalogCombosBulkActions({ context }: { context: CatalogPageContext }) 
 }
 
 function CatalogCombosContent({ context }: { context: CatalogPageContext }) {
-  const { t, refreshAll, clearComboFilters, visibleCombos, combos, combosLoading, combosError } =
-    context;
+  const { t, clearComboFilters, visibleCombos, combos, combosLoading, combosError } = context;
   return (
     <>
       {combosLoading && combos.length === 0 ? (
-        <div role="status" aria-live="polite" className="flex min-h-64 flex-col gap-2 p-4">
-          {/* Skeleton rows (CSS only): the kit TableLoadingState brand loader animates on timers. */}
-          <span className="ci-sr-only">{t("loading")}</span>
-          {Array.from({ length: 6 }, (_, i) => (
-            <Skeleton key={i} className="h-9 w-full" />
-          ))}
-        </div>
+        <CatalogLoading label={t("loading")} />
       ) : combosError && combos.length === 0 ? (
-        <div
-          role="alert"
-          className="flex min-h-64 flex-col items-center justify-center gap-3 p-8 text-center"
-        >
-          <p className="text-sm text-text-main">{t("unableToLoadCombos")}</p>
-          <p className="text-sm text-text-muted">{t("checkConnection")}</p>
-          <Button variant="secondary" onClick={refreshAll}>
-            {t("retry")}
-          </Button>
-        </div>
+        <CatalogLoadError context={context} message={t("unableToLoadCombos")} />
       ) : visibleCombos.length === 0 ? (
         <EmptyState
           className="min-h-64"

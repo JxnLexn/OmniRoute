@@ -304,6 +304,27 @@ describe("Models and Combos Catalog Page UI", () => {
     await flush();
   }
 
+  it("shows a live loading status for the initial model catalog", async () => {
+    installFetch({ catalogResponse: () => new Promise<Response>(() => {}) });
+    await renderPage();
+    const status = container.querySelector('[role="status"][aria-live="polite"] .ci-sr-only');
+    expect(status?.textContent).toMatch(/loading/i);
+  });
+
+  it("retries the combo catalog after showing its own load error", async () => {
+    window.history.replaceState(null, "", "/dashboard/models?tab=combos");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("network down")));
+    await renderPage();
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Unable to load combos.");
+    const fetchMock = installFetch();
+    await click(alert?.querySelector("button") ?? null);
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/combos"))).toBe(
+      true
+    );
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it("renders tabs and switches between Models and Combos with deep linking", async () => {
     installFetch();
     await renderPage();
