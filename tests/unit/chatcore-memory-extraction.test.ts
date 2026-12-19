@@ -17,11 +17,7 @@ test("extractMemoryTextFromResponse reads OpenAI choices[0].message.content (tri
 test("extractMemoryTextFromResponse joins Claude content text blocks and skips non-text", () => {
   assert.equal(
     extractMemoryTextFromResponse({
-      content: [
-        { type: "text", text: " a " },
-        { type: "image" },
-        { type: "text", text: "b" },
-      ],
+      content: [{ type: "text", text: " a " }, { type: "image" }, { type: "text", text: "b" }],
     }),
     "a\nb"
   );
@@ -65,11 +61,7 @@ test("extractMemoryTextFromRequestBody joins array content parts of the last use
     messages: [
       {
         role: "user",
-        content: [
-          { type: "input_text", text: " a " },
-          { text: "b" },
-          { type: "image_url" },
-        ],
+        content: [{ type: "input_text", text: " a " }, { text: "b" }, { type: "image_url" }],
       },
     ],
   };
@@ -133,4 +125,35 @@ test("resolveMemoryOwnerId returns the id when present, null otherwise", () => {
   // missing id / null info
   assert.equal(resolveMemoryOwnerId({}), null);
   assert.equal(resolveMemoryOwnerId(null), null);
+});
+
+test("chat messages require the exact user role and take precedence over input", () => {
+  assert.equal(
+    extractMemoryTextFromRequestBody({
+      messages: [
+        { role: "user", content: " earlier " },
+        { role: " User ", content: "wrong role" },
+        { role: "user", content: [null, { text: "  " }] },
+      ],
+      input: [{ content: "fallback" }],
+    }),
+    "earlier"
+  );
+});
+
+test("input normalizes role and type and skips non-message items and blank parts", () => {
+  assert.equal(
+    extractMemoryTextFromRequestBody({
+      messages: [{ role: "assistant", content: "skip" }],
+      input: [
+        {
+          role: " USER ",
+          type: " Message ",
+          content: [{ text: " a " }, null, { text: 2 }, { type: "input_text", text: " b " }],
+        },
+        { role: "user", type: "function_call_output", content: "skip" },
+      ],
+    }),
+    "a\nb"
+  );
 });
