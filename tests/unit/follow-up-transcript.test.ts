@@ -703,3 +703,21 @@ test("Claude: mismatched IDs fail closed even when response content would filter
   });
   assert.throws(() => buildFollowUpSourceBody(input), /matching result/);
 });
+
+test("duplicate IDs take precedence over a wrong name in both response formats", () => {
+  const openai = openaiInput();
+  const call = { id: "call_1", function: { name: "wrong" } };
+  (openai.previousResponse.choices[0].message as UnknownRecord).tool_calls = [call, call];
+  assert.throws(() => buildFollowUpSourceBody(openai), {
+    message:
+      'buildFollowUpSourceBody: previous response tool_calls must contain exactly one match per call ID (id "call_1" has 2)',
+  });
+
+  const claude = claudeInput();
+  const block = { type: "tool_use", id: "toolu_1", name: "wrong" };
+  (claude.previousResponse as UnknownRecord).content = [block, block];
+  assert.throws(() => buildFollowUpSourceBody(claude), {
+    message:
+      'buildFollowUpSourceBody: previous response content must contain exactly one tool_use match per call ID (id "toolu_1" has 2)',
+  });
+});
