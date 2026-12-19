@@ -40,20 +40,24 @@ function unmountAll() {
   }
 }
 
-function renderAdd(props: Record<string, unknown>) {
+function renderAdd(props: Partial<React.ComponentProps<typeof AddApiKeyModal>>) {
   return mount(
-    <AddApiKeyModal isOpen onSave={async () => undefined} onClose={() => {}} {...(props as any)} />
+    <AddApiKeyModal isOpen onSave={async () => undefined} onClose={() => {}} {...props} />
   );
 }
 
-function renderEdit(props: Record<string, unknown>) {
+type EditProps = React.ComponentProps<typeof EditConnectionModal>;
+
+function renderEdit(
+  props: Pick<EditProps, "connection"> & Partial<Pick<EditProps, "providerId" | "onSave">>
+) {
   return mount(
     <EditConnectionModal
       isOpen
-      providerId={(props.providerId as string) || "command-code"}
+      providerId={props.providerId || "command-code"}
       onSave={async () => undefined}
       onClose={() => {}}
-      {...(props as any)}
+      {...props}
     />
   );
 }
@@ -87,7 +91,7 @@ async function waitFor(fn: () => boolean, timeoutMs = 2000) {
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.clearAllMocks();
   fetchMock = vi.fn(() =>
     Promise.resolve({
