@@ -5,7 +5,7 @@ import { logger } from "../../../open-sse/utils/logger.ts";
 
 const log = logger("DB_BATCHES");
 
-function parseBatchRow(row: any): BatchRecord {
+function parseBatchRow(row: unknown): BatchRecord {
   const camel = rowToCamel(row) as any;
   if (camel.metadata && typeof camel.metadata === "string") {
     try {
@@ -29,7 +29,7 @@ function parseBatchRow(row: any): BatchRecord {
     }
   }
   // Normalize numeric date fields to ensure they are valid numbers
-  const coerceNum = (v: any): number | null => {
+  const coerceNum = (v: unknown): number | null => {
     if (typeof v === "number" && Number.isFinite(v)) return v;
     if (v == null) return null;
     const n = Number(v);
@@ -98,7 +98,7 @@ export interface BatchItemCheckpoint {
   updatedAt: number;
 }
 
-function parseJsonColumn(value: unknown): any | null {
+function parseJsonColumn(value: unknown): unknown {
   if (value == null) return null;
   if (typeof value !== "string") return value;
   try {
@@ -108,7 +108,18 @@ function parseJsonColumn(value: unknown): any | null {
   }
 }
 
-function parseBatchItemCheckpoint(row: any): BatchItemCheckpoint {
+interface BatchItemCheckpointRow {
+  batch_id: string;
+  line_number: number;
+  custom_id: string | null;
+  status: BatchItemCheckpointStatus;
+  result_json: string | null;
+  error_json: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+function parseBatchItemCheckpoint(row: BatchItemCheckpointRow): BatchItemCheckpoint {
   return {
     batchId: row.batch_id,
     lineNumber: Number(row.line_number),
@@ -236,7 +247,7 @@ export function countBatchItemCheckpoints(batchId: string): number {
 export function listBatchItemCheckpoints(batchId: string): BatchItemCheckpoint[] {
   const db = getDbInstance();
   const rows = db
-    .prepare(
+    .prepare<BatchItemCheckpointRow>(
       `
       SELECT batch_id, line_number, custom_id, status, result_json, error_json, created_at, updated_at
       FROM batch_item_checkpoints
@@ -280,7 +291,7 @@ export function markBatchItemProcessing(
 export function markBatchItemResult(
   batchId: string,
   item: { lineNumber: number; customId: string | null },
-  result: any
+  result: unknown
 ): void {
   const db = getDbInstance();
   const now = Math.floor(Date.now() / 1000);
@@ -300,7 +311,7 @@ export function markBatchItemResult(
 export function markBatchItemError(
   batchId: string,
   item: { lineNumber: number; customId: string | null },
-  error: any
+  error: unknown
 ): void {
   const db = getDbInstance();
   const now = Math.floor(Date.now() / 1000);
@@ -330,7 +341,7 @@ export function listBatches(apiKeyId?: string, limit: number = 20, after?: strin
     apiKeyId && resolvedAfterBatch && resolvedAfterBatch.apiKeyId !== apiKeyId
       ? null
       : resolvedAfterBatch;
-  let rows: any[];
+  let rows: unknown[];
   if (apiKeyId) {
     if (afterBatch) {
       rows = db
