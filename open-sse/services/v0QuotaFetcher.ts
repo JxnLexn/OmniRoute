@@ -27,6 +27,8 @@ import {
 } from "./quotaPreflight.ts";
 import { registerMonitorFetcher } from "./quotaMonitor.ts";
 import { throttleQuotaFetch } from "./quotaFetchThrottle.ts";
+import { toRecord } from "./usage/scalars.ts";
+import { scheduleQuotaCacheCleanup } from "./quotaCacheCleanup.ts";
 import { fetchWithConnectionProxy } from "./connectionProxyFetch.ts";
 
 const V0_CONFIG = {
@@ -52,24 +54,7 @@ interface CacheEntry {
 
 const quotaCache = new Map<string, CacheEntry>();
 
-const _cacheCleanup = setInterval(() => {
-  const now = Date.now();
-  for (const [key, entry] of quotaCache) {
-    if (now - entry.fetchedAt > CACHE_TTL_MS * 5) {
-      quotaCache.delete(key);
-    }
-  }
-}, 5 * 60_000);
-
-if (typeof _cacheCleanup === "object" && "unref" in _cacheCleanup) {
-  (_cacheCleanup as { unref?: () => void }).unref?.();
-}
-
-function toRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
+scheduleQuotaCacheCleanup(quotaCache, CACHE_TTL_MS);
 
 function toNumber(value: unknown, fallback = 0): number {
   if (typeof value === "number" && Number.isFinite(value)) return value;
