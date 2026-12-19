@@ -12,16 +12,9 @@ import { resolveGenerationMs, resolveTpsOutputTokens } from "@/shared/utils/logT
 // Same plausibility rules (minimum window, maximum rate) as the per-call tok/s.
 import { tokensPerSecond } from "@omniroute/open-sse/utils/generationThroughput";
 import { toNumber as toNumberValue } from "@/shared/utils/numeric";
+import { asRecord, toStringOrNull, type JsonRecord } from "../valueCoercion";
 
-type JsonRecord = Record<string, unknown>;
-
-export function asRecord(value: unknown): JsonRecord {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonRecord) : {};
-}
-
-export function toStringOrNull(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0 ? value : null;
-}
+export { asRecord, toStringOrNull };
 
 export function normalizeServiceTier(value: unknown): string {
   const tier = typeof value === "string" ? value.trim().toLowerCase() : "";

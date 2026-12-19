@@ -28,6 +28,15 @@ import {
 } from "../../src/lib/usage/usageHistory/helpers.ts";
 
 describe("usageHistory/helpers — coercers", () => {
+  it("keeps nonblank text verbatim and isolates fallback records for each row", () => {
+    const row = asRecord(undefined);
+    row.provider = "first";
+    assert.deepEqual(asRecord(undefined), {});
+    assert.equal(toStringOrNull("  model name  "), "  model name  ");
+    assert.equal(toStringOrNull("\t\n"), null);
+    assert.equal(toStringOrNull(["model"]), null);
+  });
+
   it("asRecord keeps plain objects, rejects arrays/primitives", () => {
     const o = { a: 1 };
     assert.equal(asRecord(o), o);
