@@ -20,6 +20,11 @@ import VscodeTokenAliasCard from "./VscodeTokenAliasCard";
 import { matchesSearch } from "@/shared/utils/turkishText";
 
 /* ─── Types ──────────────────────────────────────────── */
+type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+type EndpointParameter =
+  | { $ref: string }
+  | { name: string; in: "query" | "header" | "path" | "cookie"; [key: string]: JsonValue };
+
 interface Endpoint {
   method: string;
   path: string;
@@ -27,9 +32,9 @@ interface Endpoint {
   summary: string;
   description: string;
   security: boolean;
-  parameters: any[];
+  parameters: EndpointParameter[];
   requestBody: boolean;
-  exampleBody?: any;
+  exampleBody?: JsonValue;
   responses: string[];
   loopbackOnly?: boolean;
   alwaysProtected?: boolean;
@@ -48,7 +53,7 @@ interface TryItResult {
   status: number;
   statusText: string;
   headers: Record<string, string>;
-  body: any;
+  body: JsonValue;
   latencyMs: number;
   contentType: string;
 }
@@ -299,12 +304,12 @@ export default function ApiEndpointsTab() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || t("requestFailed", { status: res.status }));
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setTryResult({
         status: 0,
         statusText: t("errorStatus"),
         headers: {},
-        body: { error: err.message },
+        body: { error: (err as { message?: string }).message },
         latencyMs: 0,
         contentType: "application/json",
       });
