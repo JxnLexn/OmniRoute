@@ -5,6 +5,7 @@
  * into the standard `{ plan, quotas }` response.
  */
 
+import { monthlyCreditUsage } from "./monthlyCredits.ts";
 import { fetchContext7Quota, type Context7Quota } from "../context7QuotaFetcher.ts";
 import { createQuotaFromUsage } from "./quota.ts";
 import { sanitizeErrorMessage } from "../../utils/error.ts";
@@ -49,17 +50,7 @@ export async function getContext7Usage(
     const q = live as Context7Quota;
     const monthly = createContext7PlanQuota(q);
 
-    return {
-      plan: "Context7 · Search Tier",
-      quotas: {
-        monthly,
-      },
-      remainingCredits: q.remainingCredits,
-      planCredits: q.planCredits,
-      extraCreditsInferred: q.extraCreditsInferred,
-      overPlan: q.overPlan,
-      limitReached: q.limitReached,
-    };
+    return monthlyCreditUsage("Context7 · Search Tier", monthly, q);
   } catch (error) {
     return {
       message: `Context7 usage error: ${sanitizeErrorMessage(

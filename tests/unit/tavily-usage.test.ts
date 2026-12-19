@@ -115,6 +115,30 @@ describe("Tavily usage dispatch", () => {
     assert.equal(r.limitReached, false);
   });
 
+  it("keeps the plan baseline separate from pay-as-you-go capacity", async () => {
+    globalThis.fetch = async () =>
+      Response.json({
+        key: {},
+        account: { current_plan: "Pro", plan_limit: 100, plan_usage: 10, paygo_limit: 50 },
+      });
+    const usage = (await getTavilyUsage("conn-live", "mock-token")) as {
+      plan: string;
+      quotas: { monthly: { total: number; extraCreditsInferred: number; overPlan: boolean } };
+      planCredits: number;
+      remainingCredits: number;
+      extraCreditsInferred: number;
+      overPlan: boolean;
+    };
+    assert.equal(usage.plan, "Tavily · Pro");
+    assert.equal(usage.planCredits, 100);
+    assert.equal(usage.remainingCredits, 140);
+    assert.equal(usage.quotas.monthly.total, 150);
+    for (const summary of [usage, usage.quotas.monthly]) {
+      assert.equal(summary.extraCreditsInferred, 40);
+      assert.equal(summary.overPlan, true);
+    }
+  });
+
   it("getTavilyUsage reports limitReached when remaining credits is 0", async () => {
     globalThis.fetch = async () => tavilyUsageResponse(1000, 1000, "Free");
 
