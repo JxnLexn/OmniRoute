@@ -877,9 +877,9 @@ export class TlsClient {
     this.circuits.set(key, state);
     const maxCircuitEntries = this.maxSessions * 2;
     while (this.circuits.size > maxCircuitEntries) {
-      const oldestKey = this.circuits.keys().next().value;
-      if (typeof oldestKey !== "string") break;
-      this.circuits.delete(oldestKey);
+      const oldest = this.circuits.keys().next();
+      if (oldest.done === true) break;
+      this.circuits.delete(oldest.value);
     }
   }
 
