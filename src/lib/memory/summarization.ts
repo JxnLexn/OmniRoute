@@ -1,3 +1,4 @@
+import { rowToMemory, type MemoryRow } from "./memoryRow";
 import { Memory, MemoryType } from "./types";
 import { getDbInstance } from "../db/core";
 import { deleteMemory, createMemory } from "./store";
@@ -62,49 +63,6 @@ export async function summarizeMemories(
     originalCount: memories.length,
     summarizedCount,
     tokensSaved,
-  };
-}
-
-// ──────────────── Types ────────────────
-
-interface MemoryRow {
-  id: string;
-  api_key_id: string;
-  session_id: string | null;
-  type: MemoryType;
-  key: string | null;
-  content: string;
-  metadata: string | null;
-  created_at: string;
-  updated_at: string;
-  expires_at: string | null;
-  access_count?: number | null;
-  last_accessed_at?: string | null;
-}
-
-function rowToMemory(row: MemoryRow): Memory {
-  return {
-    id: String(row.id),
-    apiKeyId: String(row.api_key_id),
-    sessionId: typeof row.session_id === "string" ? row.session_id : "",
-    type: row.type as MemoryType,
-    key: typeof row.key === "string" ? row.key : "",
-    content: String(row.content),
-    metadata: row.metadata
-      ? (() => {
-          try {
-            const p = JSON.parse(row.metadata);
-            return typeof p === "object" && p !== null ? p : {};
-          } catch {
-            return {};
-          }
-        })()
-      : {},
-    createdAt: new Date(String(row.created_at)),
-    updatedAt: new Date(String(row.updated_at)),
-    expiresAt: row.expires_at ? new Date(String(row.expires_at)) : null,
-    accessCount: typeof row.access_count === "number" ? row.access_count : 0,
-    lastAccessedAt: row.last_accessed_at ? new Date(String(row.last_accessed_at)) : null,
   };
 }
 

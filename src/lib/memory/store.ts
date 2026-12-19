@@ -4,6 +4,7 @@
 
 import { getDbInstance } from "../db/core";
 import { upsertSemanticMemoryPoint, deleteSemanticMemoryPoint } from "./qdrant";
+import { parseMemoryMetadata, rowToMemory, type MemoryRow } from "./memoryRow";
 import { Memory, MemoryType } from "./types";
 import { logger } from "../../../open-sse/utils/logger.ts";
 import { sanitizeErrorMessage } from "../../../open-sse/utils/error.ts";
@@ -19,41 +20,12 @@ interface CacheEntry<T> {
   timestamp: number;
 }
 
-interface MemoryRow {
-  id: string;
-  api_key_id: string;
-  session_id: string | null;
-  type: MemoryType;
-  key: string | null;
-  content: string;
-  metadata: string | null;
-  created_at: string;
-  updated_at: string;
-  expires_at: string | null;
-  // TV6 typed-decay columns (migration 111). Optional so a pre-migration row still maps.
-  access_count?: number | null;
-  last_accessed_at?: string | null;
-}
-
 // Memory cache configuration
 const MEMORY_CACHE_TTL = 60_000; // 1 minute
 const MEMORY_MAX_CACHE_SIZE = 500;
 
 // Cache for recently accessed memories
 const _memoryCache = new Map<string, CacheEntry<Memory | null>>();
-
-// Helper function to safely parse JSON strings
-function parseJSON(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "string" || value.trim() === "") {
-    return {};
-  }
-  try {
-    const parsed = JSON.parse(value);
-    return typeof parsed === "object" && parsed !== null ? parsed : {};
-  } catch {
-    return {};
-  }
-}
 
 function invalidateMemoryCache(key: string) {
   _memoryCache.delete(key);
@@ -68,23 +40,6 @@ function evictIfNeeded<TKey, TValue>(cache: Map<TKey, TValue>) {
       cache.delete(keysArray[i]);
     }
   }
-}
-
-function rowToMemory(row: MemoryRow): Memory {
-  return {
-    id: String(row.id),
-    apiKeyId: String(row.api_key_id),
-    sessionId: typeof row.session_id === "string" ? row.session_id : "",
-    type: row.type as MemoryType,
-    key: typeof row.key === "string" ? row.key : "",
-    content: String(row.content),
-    metadata: parseJSON(row.metadata),
-    createdAt: new Date(String(row.created_at)),
-    updatedAt: new Date(String(row.updated_at)),
-    expiresAt: row.expires_at ? new Date(String(row.expires_at)) : null,
-    accessCount: typeof row.access_count === "number" ? row.access_count : 0,
-    lastAccessedAt: row.last_accessed_at ? new Date(String(row.last_accessed_at)) : null,
-  };
 }
 
 /**
@@ -194,7 +149,7 @@ export async function createMemory(
 
   if (existing) {
     // UPDATE existing record
-    const updatedMetadata = { ...parseJSON(existing.metadata), ...memory.metadata };
+    const updatedMetadata = { ...parseMemoryMetadata(existing.metadata), ...memory.metadata };
     const stmt = db.prepare(
       "UPDATE memories SET content = ?, metadata = ?, updated_at = ?, session_id = ?, type = ?, expires_at = ? WHERE id = ?"
     );
