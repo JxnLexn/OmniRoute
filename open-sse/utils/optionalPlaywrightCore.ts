@@ -16,12 +16,15 @@ export async function loadPlaywrightCore(): Promise<PlaywrightCore> {
   }
   try {
     return await import("playwright-core");
-  } catch (error) {
-    const missing = error as NodeJS.ErrnoException;
+  } catch (error: unknown) {
     if (
-      missing.message?.includes("Cannot find package 'playwright-core'") &&
-      (missing.code === "ERR_MODULE_NOT_FOUND" ||
-        missing.message.startsWith("Failed to load external module playwright-core:"))
+      error !== null &&
+      typeof error === "object" &&
+      "message" in error &&
+      typeof error.message === "string" &&
+      error.message.includes("Cannot find package 'playwright-core'") &&
+      (("code" in error && error.code === "ERR_MODULE_NOT_FOUND") ||
+        error.message.startsWith("Failed to load external module playwright-core:"))
     ) {
       throw new Error(
         "The browser-runtime optional pack is missing. Install it to use browser features."
