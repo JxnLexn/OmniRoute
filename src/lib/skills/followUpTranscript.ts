@@ -174,6 +174,34 @@ function extractOpenAIMessage(response: Record<string, unknown>): Record<string,
   return null;
 }
 
+function validateResponseMatches(
+  kind: "tool_call" | "tool_use",
+  toolCalls: ToolCall[],
+  matchedIds: ReadonlySet<string>,
+  idCounts: ReadonlyMap<string, number>,
+  idNames: ReadonlyMap<string, string>
+): void {
+  for (const call of toolCalls) {
+    if (!matchedIds.has(call.id)) continue;
+    const count = idCounts.get(call.id) ?? 0;
+    if (count !== 1) {
+      const requirement =
+        kind === "tool_call"
+          ? "tool_calls must contain exactly one match per call ID"
+          : "content must contain exactly one tool_use match per call ID";
+      throw new Error(
+        `buildFollowUpSourceBody: previous response ${requirement} (id "${call.id}" has ${count})`
+      );
+    }
+    const prevName = idNames.get(call.id);
+    if (prevName !== undefined && prevName !== call.name) {
+      throw new Error(
+        `buildFollowUpSourceBody: previous response ${kind} "${call.id}" name "${prevName}" does not match tool call name "${call.name}"`
+      );
+    }
+  }
+}
+
 /**
  * Returns the assistant tool_calls exactly as the previous response carried
  * them (provenance preserved), restricted to calls with a matching result.
@@ -224,21 +252,7 @@ function resolveOpenAIAssistantToolCalls(
         idNames.set(id, (fn as Record<string, unknown>).name as string);
       }
     }
-    for (const call of toolCalls) {
-      if (!matchedIds.has(call.id)) continue;
-      const count = idCounts.get(call.id) ?? 0;
-      if (count !== 1) {
-        throw new Error(
-          `buildFollowUpSourceBody: previous response tool_calls must contain exactly one match per call ID (id "${call.id}" has ${count})`
-        );
-      }
-      const prevName = idNames.get(call.id);
-      if (prevName !== undefined && prevName !== call.name) {
-        throw new Error(
-          `buildFollowUpSourceBody: previous response tool_call "${call.id}" name "${prevName}" does not match tool call name "${call.name}"`
-        );
-      }
-    }
+    validateResponseMatches("tool_call", toolCalls, matchedIds, idCounts, idNames);
   }
 
   return originalToolCalls.filter((call) => {
@@ -278,21 +292,7 @@ function resolveClaudeToolUseBlocks(
         idNames.set(rec.id, rec.name);
       }
     }
-    for (const call of toolCalls) {
-      if (!matchedIds.has(call.id)) continue;
-      const count = idCounts.get(call.id) ?? 0;
-      if (count !== 1) {
-        throw new Error(
-          `buildFollowUpSourceBody: previous response content must contain exactly one tool_use match per call ID (id "${call.id}" has ${count})`
-        );
-      }
-      const prevName = idNames.get(call.id);
-      if (prevName !== undefined && prevName !== call.name) {
-        throw new Error(
-          `buildFollowUpSourceBody: previous response tool_use "${call.id}" name "${prevName}" does not match tool call name "${call.name}"`
-        );
-      }
-    }
+    validateResponseMatches("tool_use", toolCalls, matchedIds, idCounts, idNames);
 
     // Match prepareClaudeRequest: keep all thinking/signature blocks, keep
     // ordinary content only before the first tool_use, and retain only the
