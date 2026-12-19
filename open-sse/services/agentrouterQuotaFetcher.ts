@@ -31,6 +31,8 @@ import {
   type QuotaInfo,
 } from "./quotaPreflight.ts";
 import { registerMonitorFetcher } from "./quotaMonitor.ts";
+import { parseNewApiQuotaBalance } from "./newApiQuotaBalance.ts";
+import { toRecord } from "./usage/scalars.ts";
 import { throttleQuotaFetch } from "./quotaFetchThrottle.ts";
 import { fetchWithConnectionProxy } from "./connectionProxyFetch.ts";
 
@@ -71,12 +73,6 @@ if (typeof _cacheCleanup === "object" && "unref" in _cacheCleanup) {
   (_cacheCleanup as { unref?: () => void }).unref?.();
 }
 
-function toRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
 function toNumber(value: unknown, fallback = 0): number {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "string") {
@@ -102,33 +98,6 @@ function extractCredentials(connection?: Record<string, unknown>): {
       ? providerSpecificData.newApiUserId
       : null;
   return { systemAccessToken, userId };
-}
-
-function parseAgentrouterQuotaResponse(data: unknown): AgentrouterQuota | null {
-  const obj = toRecord(data);
-  const dataObj = toRecord(obj.data);
-
-  const rawQuotaValue = "quota" in dataObj ? dataObj.quota : obj.quota;
-  if (rawQuotaValue === undefined) return null;
-
-  const rawQuota = toNumber(rawQuotaValue, -1);
-  if (rawQuota < 0) return null;
-
-  const dollarBalance = rawQuota / QUOTA_PER_UNIT;
-  const limitReached = rawQuota <= 0;
-  // No known upstream "total" grant to compute a real percentage against — follow
-  // DeepSeek's boolean-availability precedent (0% used = has balance, 100% = exhausted).
-  const percentUsed = limitReached ? 1 : 0;
-
-  return {
-    used: percentUsed * 100,
-    total: 100,
-    percentUsed,
-    resetAt: null,
-    rawQuota,
-    dollarBalance,
-    limitReached,
-  };
 }
 
 /**
@@ -179,7 +148,7 @@ export async function fetchAgentrouterQuota(
     }
 
     const data = await response.json();
-    const quota = parseAgentrouterQuotaResponse(data);
+    const quota = parseNewApiQuotaBalance(data, QUOTA_PER_UNIT, toNumber);
 
     if (!quota) return null;
 

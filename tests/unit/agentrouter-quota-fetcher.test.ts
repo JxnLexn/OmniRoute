@@ -63,6 +63,16 @@ test("fetchAgentrouterQuota parses balance and sends the New-Api-User header", a
   invalidateAgentrouterQuotaCache(connectionId);
 });
 
+test("AgentRouter reads a numeric prefix from the nested quota before the root value", async () => {
+  const id = "agentrouter-nested-quota";
+  globalThis.fetch = async () => Response.json({ quota: 0, data: { quota: "250000 units" } });
+  const result = await fetchAgentrouterQuota(id, {
+    providerSpecificData: { consoleApiKey: "sat", newApiUserId: "7" },
+  });
+  assert.equal((result as AgentrouterQuota | null)?.dollarBalance, 0.5);
+  invalidateAgentrouterQuotaCache(id);
+});
+
 test("fetchAgentrouterQuota marks quota exhausted when balance is zero", async () => {
   const connectionId = `agentrouter-zero-${Date.now()}`;
 
