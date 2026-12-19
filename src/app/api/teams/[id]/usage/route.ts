@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
-import { getTeam } from "@/lib/db/teams";
 import { getTeamUsageReport } from "@/lib/db/teamUsageAnalytics";
 import { buildErrorBody } from "@omniroute/open-sse/utils/error";
 
-type RouteParams = { params: Promise<{ id: string }> };
+import { resolveTeam, type RouteParams } from "../resolveTeam";
+
 export const dynamic = "force-dynamic";
 
 function parseIso(value: string | null, field: string): string | null {
@@ -21,9 +21,9 @@ export async function GET(request: Request, { params }: RouteParams): Promise<Re
   const authError = await requireManagementAuth(request, { alwaysRequireAuth: true });
   if (authError) return authError;
   try {
-    const { id } = await params;
-    if (!getTeam(id))
-      return NextResponse.json(buildErrorBody(404, "Team not found"), { status: 404 });
+    const result = resolveTeam(await params);
+    if (result instanceof Response) return result;
+    const { id } = result;
     const search = new URL(request.url).searchParams;
     const startIso = parseIso(search.get("startDate"), "startDate");
     const endIso = parseIso(search.get("endDate"), "endDate");

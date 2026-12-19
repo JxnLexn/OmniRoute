@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
 import {
   assignApiKeyBillingTeam,
-  getTeam,
   listTeamMembers,
   unassignApiKeyBillingTeam,
 } from "@/lib/db/teams";
@@ -10,16 +9,17 @@ import { TeamMemberAssignmentSchema } from "@/shared/validation/schemas";
 import { buildErrorBody } from "@omniroute/open-sse/utils/error";
 import { getAuditRequestContext, logAuditEvent } from "@/lib/compliance";
 
-type RouteParams = { params: Promise<{ id: string }> };
+import { resolveTeam, type RouteParams } from "../resolveTeam";
+
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request, { params }: RouteParams): Promise<Response> {
   const authError = await requireManagementAuth(request, { alwaysRequireAuth: true });
   if (authError) return authError;
   try {
-    const { id } = await params;
-    if (!getTeam(id))
-      return NextResponse.json(buildErrorBody(404, "Team not found"), { status: 404 });
+    const result = resolveTeam(await params);
+    if (result instanceof Response) return result;
+    const { id } = result;
     return NextResponse.json({ members: listTeamMembers(id) });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to list team members";
@@ -31,9 +31,9 @@ export async function PUT(request: Request, { params }: RouteParams): Promise<Re
   const authError = await requireManagementAuth(request, { alwaysRequireAuth: true });
   if (authError) return authError;
   try {
-    const { id } = await params;
-    const team = getTeam(id);
-    if (!team) return NextResponse.json(buildErrorBody(404, "Team not found"), { status: 404 });
+    const result = resolveTeam(await params);
+    if (result instanceof Response) return result;
+    const { id, team } = result;
     if (team.status === "archived") {
       return NextResponse.json(buildErrorBody(409, "Archived teams cannot accept API keys"), {
         status: 409,
@@ -74,9 +74,9 @@ export async function DELETE(request: Request, { params }: RouteParams): Promise
   const authError = await requireManagementAuth(request, { alwaysRequireAuth: true });
   if (authError) return authError;
   try {
-    const { id } = await params;
-    if (!getTeam(id))
-      return NextResponse.json(buildErrorBody(404, "Team not found"), { status: 404 });
+    const result = resolveTeam(await params);
+    if (result instanceof Response) return result;
+    const { id } = result;
     const apiKeyId = new URL(request.url).searchParams.get("apiKeyId");
     const parsed = TeamMemberAssignmentSchema.safeParse({ apiKeyId });
     if (!parsed.success) {
