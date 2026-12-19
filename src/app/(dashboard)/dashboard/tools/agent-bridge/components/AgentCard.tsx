@@ -27,15 +27,18 @@ function hasAcceptedRisk(agentId: string): boolean {
   }
 }
 
-interface AgentCardProps {
-  target: MitmTargetView;
-  agentState: AgentStateEntry | undefined;
+export interface SharedAgentCardProps {
   serverRunning: boolean;
   serverState: AgentBridgeServerState;
-  mappings: MappingRow[];
   onDnsToggle: (agentId: string, enabled: boolean) => Promise<void>;
   onMappingsSave: (agentId: string, mappings: MappingRow[]) => Promise<void>;
   onReset: (agentId: string) => Promise<boolean>;
+}
+
+interface AgentCardProps extends SharedAgentCardProps {
+  target: MitmTargetView;
+  agentState: AgentStateEntry | undefined;
+  mappings: MappingRow[];
 }
 
 /**

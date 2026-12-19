@@ -6,24 +6,14 @@ import Card from "@/shared/components/Card";
 import EmptyState from "@/shared/components/EmptyState";
 import Input from "@/shared/components/Input";
 import SegmentedControl from "@/shared/components/SegmentedControl";
-import { AgentCard } from "./AgentCard";
+import { AgentCard, type SharedAgentCardProps } from "./AgentCard";
 import type { MitmTargetView } from "@/mitm/types";
-import type {
-  AgentStateEntry,
-  AgentMappingsMap,
-  AgentBridgeServerState,
-} from "../AgentBridgePageClient";
-import type { MappingRow } from "./ModelMappingTable";
+import type { AgentStateEntry, AgentMappingsMap } from "../AgentBridgePageClient";
 
-interface AgentListProps {
+interface AgentListProps extends SharedAgentCardProps {
   targets: MitmTargetView[];
   agentStates: AgentStateEntry[];
-  serverRunning: boolean;
-  serverState: AgentBridgeServerState;
   mappingsMap: AgentMappingsMap;
-  onDnsToggle: (agentId: string, enabled: boolean) => Promise<void>;
-  onMappingsSave: (agentId: string, mappings: MappingRow[]) => Promise<void>;
-  onReset: (agentId: string) => Promise<boolean>;
 }
 
 type SetupFilter = "all" | "active" | "setup-required" | "investigating";

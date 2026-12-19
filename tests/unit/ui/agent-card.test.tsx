@@ -6,6 +6,7 @@
  * We set testTimeout=30000 to handle the initial transform overhead.
  */
 import React from "react";
+import { within } from "@testing-library/react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -77,6 +78,50 @@ describe("AgentCard", { timeout: 30000 }, () => {
     vi.clearAllMocks();
   });
 
+  it("forwards the list reset callback only after card confirmation", async () => {
+    const { AgentList } =
+      await import("@/app/(dashboard)/dashboard/tools/agent-bridge/components/AgentList");
+    const onReset = vi.fn().mockResolvedValue(true);
+    const container = makeContainer();
+    const root = createRoot(container);
+    cleanupCallbacks.push(() => act(() => root.unmount()));
+    await act(async () => {
+      root.render(
+        <AgentList
+          targets={[mockTarget]}
+          agentStates={[
+            {
+              agent_id: mockTarget.id,
+              dns_enabled: false,
+              cert_trusted: false,
+              setup_completed: true,
+              last_started_at: null,
+              last_error: null,
+            },
+          ]}
+          serverRunning
+          serverState={serverState}
+          mappingsMap={{}}
+          onDnsToggle={vi.fn()}
+          onMappingsSave={vi.fn()}
+          onReset={onReset}
+        />
+      );
+    });
+    const card = within(container);
+    await act(async () => {
+      card.getByRole("button", { name: /GitHub Copilot/ }).click();
+    });
+    await act(async () => {
+      card.getByText("resetAgent").click();
+    });
+    expect(onReset).not.toHaveBeenCalled();
+    await act(async () => {
+      card.getByText("confirm").click();
+    });
+    expect(onReset.mock.calls).toEqual([[mockTarget.id]]);
+  });
+
   it("renders agent name and hosts", async () => {
     const { AgentCard } =
       await import("../../../src/app/(dashboard)/dashboard/tools/agent-bridge/components/AgentCard");
@@ -94,6 +139,7 @@ describe("AgentCard", { timeout: 30000 }, () => {
           mappings: [],
           onDnsToggle: vi.fn(),
           onMappingsSave: vi.fn(),
+          onReset: vi.fn(),
         })
       );
     });
@@ -119,6 +165,7 @@ describe("AgentCard", { timeout: 30000 }, () => {
           mappings: [],
           onDnsToggle: vi.fn(),
           onMappingsSave: vi.fn(),
+          onReset: vi.fn(),
         })
       );
     });
@@ -166,6 +213,7 @@ describe("AgentCard", { timeout: 30000 }, () => {
           mappings: [],
           onDnsToggle,
           onMappingsSave: vi.fn(),
+          onReset: vi.fn(),
         })
       );
     });
@@ -206,6 +254,7 @@ describe("AgentCard", { timeout: 30000 }, () => {
           mappings: [],
           onDnsToggle: vi.fn(),
           onMappingsSave: vi.fn(),
+          onReset: vi.fn(),
         })
       );
     });
