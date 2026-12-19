@@ -12,12 +12,16 @@ test("omniroute status resolves the version when cwd is not the package root", a
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-status-cwd-"));
   const lines: string[] = [];
   const origLog = console.log;
+  const previousEnv = process.env;
   try {
+    process.env = { ...previousEnv, DATA_DIR: tmp };
+    fs.mkdirSync(path.join(tmp, "config"));
     const { runStatusCommand } = await import("../../bin/cli/commands/status.mjs");
     process.chdir(tmp);
     console.log = (...a: unknown[]) => void lines.push(a.join(" "));
     await runStatusCommand({ output: "json" });
   } finally {
+    process.env = previousEnv;
     console.log = origLog;
     process.chdir(cwd);
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -25,6 +29,10 @@ test("omniroute status resolves the version when cwd is not the package root", a
   const status = JSON.parse(lines.join("\n"));
   const pkg = JSON.parse(fs.readFileSync(path.resolve(cwd, "package.json"), "utf8"));
   assert.equal(status.version, pkg.version);
+  assert.equal(status.dataDir, tmp);
+  assert.equal(status.configExists, true);
+  assert.equal(status.database.exists, false);
+  assert.equal(status.database.path, path.join(tmp, "storage.sqlite"));
 });
 
 test("omniroute cache status surfaces the HTTP status instead of 'not available'", async () => {
