@@ -1,4 +1,4 @@
-import { resolveProviderId } from "../../../src/shared/constants/providers";
+import { getRegistryEntry } from "../../config/providerRegistry.ts";
 
 /**
  * Cline free-tier daily cap 429: "Daily free limit reached on model <id>. Try again in 19h 39m".
@@ -19,7 +19,7 @@ export function parseClineTryAgainInMs(
   provider: string | null | undefined,
   maxMs: number
 ): number | null {
-  if (!provider || resolveProviderId(provider) !== "cline") return null;
+  if (!provider || getRegistryEntry(provider)?.id !== "cline") return null;
   const match = CLINE_TRY_AGAIN_IN_RE.exec(text);
   if (!match) return null;
   const hours = match[1] ? Number.parseInt(match[1], 10) : 0;

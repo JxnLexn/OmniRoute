@@ -60,3 +60,13 @@ test("cline daily free 429 becomes a quota_exhausted model hint", () => {
   assert.equal(r.retryHintSource, "body");
   assert.equal(hasPerModelQuota("cline", MODEL), true); // model scope, not connection
 });
+
+test("the Cline countdown accepts its exact alias and rejects lookalikes", async () => {
+  const { parseClineTryAgainInMs } =
+    await import("../../open-sse/services/accountFallback/clineTryAgainIn.ts");
+  const hint = body("Try again in 1m");
+  assert.equal(parseClineTryAgainInMs(hint, "cl", MAX_PROVIDER_COOLDOWN_MS), 60_000);
+  for (const provider of ["CL", "clinepass", "cline-free", " cl", undefined]) {
+    assert.equal(parseClineTryAgainInMs(hint, provider, MAX_PROVIDER_COOLDOWN_MS), null);
+  }
+});
