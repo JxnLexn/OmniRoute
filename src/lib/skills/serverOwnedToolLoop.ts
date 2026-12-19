@@ -142,6 +142,25 @@ export async function runServerOwnedToolLoop(
     termination: "provider_error",
   });
 
+  function clientAbortResult(): ServerOwnedToolLoopResult {
+    return {
+      kind: "error",
+      upstreamHttpSelection: null,
+      errorResult: createErrorResult(
+        499,
+        "Client closed request",
+        null,
+        "client_closed_request",
+        "invalid_request_error"
+      ) as unknown as ChatCoreErrorResult,
+      cumulativeUsage: aggregateUsageOrNull(usages),
+      totalCostUsd,
+      receipts,
+      followUps,
+      termination: "client_abort",
+    };
+  }
+
   // Main loop
   while (true) {
     // Extract tool calls from current leg response
@@ -181,24 +200,7 @@ export async function runServerOwnedToolLoop(
     // Mixed tools → escape hatch, no follow-up
     if (clientNative.length > 0) {
       // Check abort before execute
-      if (options.abortSignal?.aborted) {
-        return {
-          kind: "error",
-          upstreamHttpSelection: null,
-          errorResult: createErrorResult(
-            499,
-            "Client closed request",
-            null,
-            "client_closed_request",
-            "invalid_request_error"
-          ) as unknown as ChatCoreErrorResult,
-          cumulativeUsage: aggregateUsageOrNull(usages),
-          totalCostUsd,
-          receipts,
-          followUps,
-          termination: "client_abort",
-        };
-      }
+      if (options.abortSignal?.aborted) return clientAbortResult();
 
       // Execute server calls, then format with bounded serialization
       const execResults = await options.executeServerOwned(serverOwned, options.executionContext);
@@ -239,24 +241,7 @@ export async function runServerOwnedToolLoop(
     }
 
     // All server-owned: check abort before execute
-    if (options.abortSignal?.aborted) {
-      return {
-        kind: "error",
-        upstreamHttpSelection: null,
-        errorResult: createErrorResult(
-          499,
-          "Client closed request",
-          null,
-          "client_closed_request",
-          "invalid_request_error"
-        ) as unknown as ChatCoreErrorResult,
-        cumulativeUsage: aggregateUsageOrNull(usages),
-        totalCostUsd,
-        receipts,
-        followUps,
-        termination: "client_abort",
-      };
-    }
+    if (options.abortSignal?.aborted) return clientAbortResult();
 
     // Execute server-owned calls
     let execResults: ExecutedToolResult[];
@@ -345,24 +330,7 @@ export async function runServerOwnedToolLoop(
     }
 
     // Check abort before resume
-    if (options.abortSignal?.aborted) {
-      return {
-        kind: "error",
-        upstreamHttpSelection: null,
-        errorResult: createErrorResult(
-          499,
-          "Client closed request",
-          null,
-          "client_closed_request",
-          "invalid_request_error"
-        ) as unknown as ChatCoreErrorResult,
-        cumulativeUsage: aggregateUsageOrNull(usages),
-        totalCostUsd,
-        receipts,
-        followUps,
-        termination: "client_abort",
-      };
-    }
+    if (options.abortSignal?.aborted) return clientAbortResult();
 
     // Build accumulated transcript
     const nextSourceBody = buildFollowUpSourceBody({

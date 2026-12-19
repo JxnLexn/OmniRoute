@@ -598,6 +598,34 @@ test("client_abort: abortSignal.aborted → termination=client_abort, no formatt
   assert.strictEqual(result.errorResult!.errorCode, "client_closed_request");
 });
 
+test("client abort after a follow-up preserves both receipts, usage and cost", async () => {
+  const controller = new AbortController();
+  const next = makeOkLeg({ receipt: makeReceipt({ index: 1, computedCostUsd: 0.002 }) });
+  let executions = 0;
+  const opts = makeDefaultOptions({
+    now: () => 0,
+    abortSignal: controller.signal,
+    executeServerOwned: async (calls) => {
+      executions++;
+      return calls.map(({ id, name }) => ({ id, name, result: { ok: true }, replayed: false }));
+    },
+    resumeUpstream: async () => {
+      controller.abort();
+      return next;
+    },
+  });
+  const result = await runServerOwnedToolLoop(opts);
+  assert.equal(executions, 1);
+  assert.equal(result.termination, "client_abort");
+  assert.equal(result.errorResult?.status, 499);
+  assert.equal(result.errorResult?.errorCode, "client_closed_request");
+  assert.equal(result.upstreamHttpSelection, null);
+  assert.equal(result.followUps, 1);
+  assert.deepEqual(result.receipts, [opts.initialLeg.receipt, next.receipt]);
+  assert.equal(result.cumulativeUsage?.total_tokens, 240);
+  assert.equal(result.totalCostUsd, 0.003);
+});
+
 test("provider_error: resumeUpstream returns error → termination=provider_error, no formatter", async () => {
   const errorResult = makeErrorResult(
     500,
