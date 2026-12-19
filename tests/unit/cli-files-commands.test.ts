@@ -1,5 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Command } from "commander";
 
 function makeResp(data: unknown, status = 200) {
   const obj = {
@@ -125,4 +129,31 @@ test("fmtBytes formata bytes corretamente", async () => {
 test("files.mjs pode ser importado sem erro", async () => {
   const mod = await import("../../bin/cli/commands/files.mjs");
   assert.equal(typeof mod.registerFiles, "function");
+});
+
+test("files upload preserves the filename, binary contents and purpose", async (t) => {
+  const { registerFiles } = await import("../../bin/cli/commands/files.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "files-upload-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "sample.bin");
+  const bytes = Buffer.from([0, 255, 128, 10]);
+  writeFileSync(path, bytes);
+
+  const request = t.mock.method(globalThis, "fetch", async () => Response.json({ id: "sample" }));
+  t.mock.method(process.stdout, "write", () => true);
+  const program = new Command().option("--base-url <url>", "", "https://files.invalid");
+  registerFiles(program);
+  await program.parseAsync(["files", "upload", path, "--purpose", "batch"], { from: "user" });
+
+  assert.equal(request.mock.callCount(), 1);
+  const [url, options] = request.mock.calls[0].arguments;
+  assert.equal(url, "https://files.invalid/v1/files");
+  assert.equal(options?.method, "POST");
+  const form = options?.body;
+  assert.ok(form instanceof FormData);
+  assert.equal(form.get("purpose"), "batch");
+  const file = form.get("file");
+  assert.ok(file instanceof File);
+  assert.equal(file.name, "sample.bin");
+  assert.deepEqual(Buffer.from(await file.arrayBuffer()), bytes);
 });

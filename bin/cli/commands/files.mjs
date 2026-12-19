@@ -1,4 +1,4 @@
-import { createReadStream, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { createInterface } from "node:readline";
 import { apiFetch, getBaseUrl } from "../api.mjs";
