@@ -9,6 +9,8 @@
  * byte-identical to the previous inline block.
  */
 
+import { runRequestPlugins, type ChatPluginInput } from "./pluginOnResponse.ts";
+
 type LoggerLike =
   { info?: (...args: unknown[]) => void; debug?: (...args: unknown[]) => void } | null | undefined;
 
@@ -38,33 +40,14 @@ function blockResponse(pluginResponse: unknown): Response {
   return new Response(body, JSON_HEADERS);
 }
 
-export async function runPluginOnRequestHook(args: {
-  requestId: string;
-  body: unknown;
-  model: string | null | undefined;
-  provider: string | null | undefined;
-  apiKeyInfo: unknown;
-  headers?: Record<string, string | string[] | undefined>;
-  log?: LoggerLike;
-}): Promise<PluginOnRequestGate> {
+export async function runPluginOnRequestHook(
+  args: ChatPluginInput & { log?: LoggerLike }
+): Promise<PluginOnRequestGate> {
   try {
-    const { runOnRequest } = await import("@/lib/plugins/hooks");
-    const pluginCtx = {
-      requestId: args.requestId,
-      body: args.body,
-      model: args.model,
-      provider: args.provider,
-      apiKeyInfo: args.apiKeyInfo,
-      headers: args.headers,
-      metadata: {},
-    };
-    const pluginResult = await runOnRequest(pluginCtx);
+    const pluginResult = await runRequestPlugins(args);
     if (pluginResult?.blocked) {
       args.log?.info?.("PLUGIN", `Request blocked by plugin`);
       return { blocked: true, response: blockResponse(pluginResult.response) };
-    }
-    if (pluginResult?.metadata) {
-      Object.assign(pluginCtx.metadata, pluginResult.metadata);
     }
     return { blocked: false, body: pluginResult?.body };
   } catch (pluginErr) {
