@@ -24,7 +24,7 @@ function getDefaultAppLogPath(): string {
   return path.join(resolveDataDir(), "logs", "application", "app.log");
 }
 
-function parsePositiveInt(value: string | undefined, fallback: number): number {
+export function parsePositiveInt(value: string | undefined, fallback: number): number {
   if (!value) return fallback;
   const parsed = Number.parseInt(value, 10);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
