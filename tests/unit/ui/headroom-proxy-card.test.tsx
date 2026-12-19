@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, waitFor, render, screen } from "@testing-library/react";
 import type { ComponentPropsWithoutRef, PropsWithChildren } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import HeadroomProxyCard from "@/app/(dashboard)/dashboard/settings/components/HeadroomProxyCard";
@@ -41,3 +41,49 @@ it.each([
   const stop = screen.getByRole<HTMLButtonElement>("button", { name: "headroomProxyStop" });
   expect(stop.disabled).toBe(!example.canStop);
 });
+
+it.each([
+  { action: "Save", method: "PATCH", path: "/api/settings" },
+  { action: "Start", method: "POST", path: "/api/headroom/start" },
+])(
+  "shows the most specific error for $action and falls back to HTTP status",
+  async ({ action, method, path }) => {
+    const write = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            error: {
+              message: "Invalid",
+              details: [{ field: "headroomUrl", message: "Unsupported" }],
+            },
+          },
+          { status: 400 }
+        )
+      )
+      .mockResolvedValueOnce(Response.json({ error: { message: "Unavailable" } }, { status: 503 }))
+      .mockResolvedValueOnce(new Response("Bad gateway", { status: 502 }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === method && url === path) return write();
+        return Response.json(
+          url === "/api/headroom/status"
+            ? { localUrl: true, canStart: true, running: action === "Save", managedPid: 12345 }
+            : { headroomUrl: "http://localhost:8787" }
+        );
+      })
+    );
+    render(<HeadroomProxyCard />);
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "headroomProxyStart" }).disabled
+      ).toBe(false)
+    );
+    const button = screen.getByRole("button", { name: "headroomProxy" + action });
+    for (const message of ["headroomUrl: Unsupported", "Unavailable", "HTTP 502"]) {
+      fireEvent.click(button);
+      expect(await screen.findByText(message)).toBeTruthy();
+    }
+  }
+);

@@ -29,6 +29,11 @@ function settingsErrorText(body: SettingsErrorBody, fallback: string): string {
   return body.error?.message || fallback;
 }
 
+async function throwSettingsError(res: Response): Promise<never> {
+  const body = (await res.json().catch(() => ({}))) as SettingsErrorBody;
+  throw new Error(settingsErrorText(body, `HTTP ${res.status}`));
+}
+
 interface HeadroomStatus {
   url?: string;
   running?: boolean;
@@ -114,10 +119,7 @@ export default function HeadroomProxyCard() {
         body: JSON.stringify({ headroomUrl: trimmed }),
         signal,
       });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as SettingsErrorBody;
-        throw new Error(settingsErrorText(body, `HTTP ${res.status}`));
-      }
+      if (!res.ok) await throwSettingsError(res);
       if (signal.aborted) return;
       setUrl(trimmed);
       setMsg({ ok: true, text: t("settingSaved") });
@@ -148,10 +150,7 @@ export default function HeadroomProxyCard() {
       setMsg(null);
       try {
         const res = await fetch(path, { method: "POST", signal });
-        if (!res.ok) {
-          const body = (await res.json().catch(() => ({}))) as SettingsErrorBody;
-          throw new Error(settingsErrorText(body, `HTTP ${res.status}`));
-        }
+        if (!res.ok) await throwSettingsError(res);
         try {
           await refreshStatus(signal);
         } catch {

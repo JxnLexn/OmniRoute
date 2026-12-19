@@ -131,11 +131,7 @@ test("save reads PATCH validation details instead of a generic HTTP status", () 
     "utf8"
   );
   assert.match(src, /throw new Error\(settingsErrorText\(body, `HTTP \$\{res\.status\}`\)\)/);
-  assert.equal(
-    (src.match(/throw new Error\(settingsErrorText\(body, `HTTP \$\{res\.status\}`\)\)/g) || [])
-      .length,
-    2
-  );
+  assert.equal((src.match(/if \(!res\.ok\) await throwSettingsError\(res\);/g) || []).length, 2);
   assert.match(src, /body\.error\?\.details/);
   assert.match(src, /isHttpUrl/);
   assert.match(src, /const HEADROOM_URL_MAX = 500/);
