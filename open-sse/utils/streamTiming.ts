@@ -166,7 +166,7 @@ export function createStreamTiming(options: StreamTimingOptions = {}): StreamTim
     interChunkGaps: [],
     forwardedChunks: 0,
     interrupted: false,
-    markByte() {
+    markByte(this: StreamTiming) {
       readAt = performance.now();
       this.firstByteAt ??= readAt;
     },
@@ -179,7 +179,7 @@ export function createStreamTiming(options: StreamTimingOptions = {}): StreamTim
       }
       lastProviderOutputAt = readAt;
     },
-    markForward() {
+    markForward(this: StreamTiming) {
       const now = performance.now();
       if (this.firstForwardAt === null) this.firstForwardAt = now;
       if (this.lastForwardAt !== null && this.interChunkGaps.length < MAX_INTER_CHUNK_GAPS) {
@@ -188,10 +188,10 @@ export function createStreamTiming(options: StreamTimingOptions = {}): StreamTim
       this.lastForwardAt = now;
       this.forwardedChunks += 1;
     },
-    markOutput() {
+    markOutput(this: StreamTiming) {
       if (this.firstOutputAt === null) this.firstOutputAt = performance.now();
     },
-    observeOutput(bytes) {
+    observeOutput(this: StreamTiming, bytes) {
       if (this.firstOutputAt !== null) return;
       const observed = observedChunks;
       if (observed < MAX_OUTPUT_PROBES) {
@@ -214,24 +214,24 @@ export function createStreamTiming(options: StreamTimingOptions = {}): StreamTim
       skippedSinceProbe.length = 0;
       this.firstOutputAt = earliest ? earliest.at : at;
     },
-    markInterrupted() {
+    markInterrupted(this: StreamTiming) {
       this.interrupted = true;
     },
-    ttftMs() {
+    ttftMs(this: StreamTiming) {
       return this.firstForwardAt === null ? null : this.firstForwardAt - this.startedAt;
     },
-    firstOutputMs() {
+    firstOutputMs(this: StreamTiming) {
       return this.firstOutputAt === null ? null : this.firstOutputAt - this.startedAt;
     },
-    avgItlMs() {
+    avgItlMs(this: StreamTiming) {
       if (this.interChunkGaps.length === 0) return null;
       const sum = this.interChunkGaps.reduce((a, b) => a + b, 0);
       return sum / this.interChunkGaps.length;
     },
-    totalMs() {
+    totalMs(this: StreamTiming) {
       return performance.now() - this.startedAt;
     },
-    completionTiming() {
+    completionTiming(this: StreamTiming) {
       return {
         ttft: this.ttftMs(),
         firstOutputMs: this.firstOutputMs(),
@@ -241,7 +241,7 @@ export function createStreamTiming(options: StreamTimingOptions = {}): StreamTim
         interrupted: this.interrupted,
       };
     },
-    withTps(usage) {
+    withTps(this: StreamTiming, usage) {
       return attachTokensPerSecond(usage, generationDurationMs(this.totalMs(), this.ttftMs()));
     },
   };
