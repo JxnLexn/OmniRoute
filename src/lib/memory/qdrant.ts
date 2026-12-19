@@ -305,6 +305,18 @@ async function embedText(cfg: QdrantConfig, text: string): Promise<number[]> {
   return vec as number[];
 }
 
+async function pointWriteResult(
+  res: Response,
+  start: number
+): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
+  const latencyMs = Date.now() - start;
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    return { ok: false, latencyMs, error: text.slice(0, 300) || `HTTP ${res.status}` };
+  }
+  return { ok: true, latencyMs };
+}
+
 export async function upsertSemanticMemoryPoint(input: {
   id: string;
   apiKeyId: string;
@@ -359,12 +371,7 @@ export async function upsertSemanticMemoryPoint(input: {
       }
     );
 
-    const latencyMs = Date.now() - start;
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      return { ok: false, latencyMs, error: text.slice(0, 300) || `HTTP ${res.status}` };
-    }
-    return { ok: true, latencyMs };
+    return await pointWriteResult(res, start);
   } catch (err) {
     return {
       ok: false,
@@ -458,12 +465,7 @@ export async function deleteSemanticMemoryPoint(
         body: JSON.stringify({ points: [id] }),
       }
     );
-    const latencyMs = Date.now() - start;
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      return { ok: false, latencyMs, error: text.slice(0, 300) || `HTTP ${res.status}` };
-    }
-    return { ok: true, latencyMs };
+    return await pointWriteResult(res, start);
   } catch (err) {
     return {
       ok: false,
