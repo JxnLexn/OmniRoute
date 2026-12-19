@@ -239,9 +239,12 @@ function isRequest(input: FetchInput): input is Request {
   return typeof Request !== "undefined" && input instanceof Request;
 }
 
-function looksLikeProviderRequestBody(body: unknown) {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
-  const record = body as Record<string, unknown>;
+function isBodyObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function looksLikeProviderRequestBody(record: unknown): boolean {
+  if (!isBodyObject(record) || Array.isArray(record)) return false;
 
   if (Object.keys(record).some((key) => AUTH_BODY_KEYS.has(key))) return false;
   if (Object.keys(record).some((key) => REQUEST_BODY_KEYS.has(key))) return true;
@@ -249,6 +252,28 @@ function looksLikeProviderRequestBody(body: unknown) {
   return (
     typeof record.query === "string" && !!record.variables && typeof record.variables === "object"
   );
+}
+
+// #4091: the captured body is rebuilt from the serialized upstream payload
+// (the fetch-capture does `JSON.parse(JSON.stringify(...))`), which drops
+// non-enumerable properties. The native-Claude tool-name cloak stashes its
+// per-request alias→original map as a NON-ENUMERABLE `_toolNameMap` on the
+// real (fallback) transformed body; without it the response-side un-cloak
+// (`mergeResponseToolNameMap` → `remapToolNamesInResponse`) can't restore
+// MCP / snake_case tool names, so Claude Code receives the cloaked
+// PascalCase name and rejects every call with "No such tool available".
+// Re-attach the map onto the resolved (captured) body — kept non-enumerable
+// so it still never re-serializes into an upstream request.
+function restoreToolNameMap(target: unknown, fallback: unknown): void {
+  if (target === fallback || !isBodyObject(target) || !isBodyObject(fallback)) return;
+  const map = fallback._toolNameMap;
+  if (!(map instanceof Map) || target._toolNameMap instanceof Map) return;
+  Object.defineProperty(target, "_toolNameMap", {
+    value: map,
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
 }
 
 export function createPreparedRequestLogger(
@@ -273,34 +298,7 @@ export function createPreparedRequestLogger(
     },
     body(fallback) {
       const resolved = latest?.body ?? fallback;
-      // #4091: the captured body is rebuilt from the serialized upstream payload
-      // (the fetch-capture does `JSON.parse(JSON.stringify(...))`), which drops
-      // non-enumerable properties. The native-Claude tool-name cloak stashes its
-      // per-request alias→original map as a NON-ENUMERABLE `_toolNameMap` on the
-      // real (fallback) transformed body; without it the response-side un-cloak
-      // (`mergeResponseToolNameMap` → `remapToolNamesInResponse`) can't restore
-      // MCP / snake_case tool names, so Claude Code receives the cloaked
-      // PascalCase name and rejects every call with "No such tool available".
-      // Re-attach the map onto the resolved (captured) body — kept non-enumerable
-      // so it still never re-serializes into an upstream request.
-      if (
-        resolved !== fallback &&
-        resolved &&
-        typeof resolved === "object" &&
-        fallback &&
-        typeof fallback === "object"
-      ) {
-        const map = (fallback as Record<string, unknown>)._toolNameMap;
-        const target = resolved as Record<string, unknown>;
-        if (map instanceof Map && !(target._toolNameMap instanceof Map)) {
-          Object.defineProperty(target, "_toolNameMap", {
-            value: map,
-            enumerable: false,
-            configurable: true,
-            writable: true,
-          });
-        }
-      }
+      restoreToolNameMap(resolved, fallback);
       return resolved;
     },
     latest() {
