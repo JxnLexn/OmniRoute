@@ -4,7 +4,12 @@
 // import (boundary ratchet).
 const FEATURE_FLAG_RESOLVER_KEY = Symbol.for("omniroute.featureFlagResolver");
 
+type ResolverStore = typeof globalThis & { [FEATURE_FLAG_RESOLVER_KEY]?: unknown };
 type EnvLike = Record<string, string | undefined>;
+
+function isResolver(value: unknown): value is (flag: string) => unknown {
+  return typeof value === "function";
+}
 
 /**
  * Resolve a boolean feature flag from open-sse. Without a registered server
@@ -15,9 +20,10 @@ export function isRegisteredFeatureFlagEnabled(
   env: EnvLike = typeof process === "undefined" ? {} : process.env
 ): boolean {
   try {
-    const resolver = (globalThis as Record<symbol, unknown>)[FEATURE_FLAG_RESOLVER_KEY];
-    if (typeof resolver === "function") {
-      return (resolver as (flag: string) => boolean)(key) === true;
+    const store: ResolverStore = globalThis;
+    const resolver = store[FEATURE_FLAG_RESOLVER_KEY];
+    if (isResolver(resolver)) {
+      return resolver(key) === true;
     }
     const raw = env[key];
     return raw === "true" || raw === "1" || raw === "yes";
