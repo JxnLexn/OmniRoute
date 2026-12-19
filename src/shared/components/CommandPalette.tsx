@@ -171,40 +171,23 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       resolveRuntimeSidebarSections(SIDEBAR_SECTIONS, { radarAdminUrl }).flatMap((section) => {
         const sectionLabel = safeTranslate(section.titleKey, section.titleFallback);
         return section.children.flatMap<PaletteItem>((child) => {
-          if (isSidebarGroup(child)) {
-            const subgroupLabel = safeTranslate(child.titleKey, child.titleFallback);
-            return child.items
-              .filter((item) => {
-                if (!hiddenItems.has(item.id)) return true;
-                return (
-                  activePreset === "essentials" &&
-                  ESSENTIALS_ADVANCED_TOOL_IDS.has(item.id as HideableSidebarItemId)
-                );
-              })
-              .map<PaletteItem>((item) => ({
-                id: item.id,
-                href: item.href,
-                icon: item.icon,
-                label: safeTranslate(item.i18nKey, item.labelFallback ?? item.id),
-                subtitle: item.subtitleKey
-                  ? safeTranslate(item.subtitleKey, item.subtitleFallback ?? "")
-                  : item.subtitleFallback,
-                external: item.external ?? false,
-                sectionId: section.id,
-                sectionLabel,
+          const grouped = isSidebarGroup(child);
+          const group = grouped
+            ? {
                 subgroupId: child.id,
-                subgroupLabel,
-              }));
-          }
-          const item = child as SidebarItemDefinition;
-          if (hiddenItems.has(item.id)) {
-            const keepForEssentials =
-              activePreset === "essentials" &&
-              ESSENTIALS_ADVANCED_TOOL_IDS.has(item.id as HideableSidebarItemId);
-            if (!keepForEssentials) return [];
-          }
-          return [
-            {
+                subgroupLabel: safeTranslate(child.titleKey, child.titleFallback),
+              }
+            : undefined;
+          const items: readonly SidebarItemDefinition[] = grouped ? child.items : [child];
+          return items
+            .filter((item) => {
+              if (!hiddenItems.has(item.id)) return true;
+              return (
+                activePreset === "essentials" &&
+                ESSENTIALS_ADVANCED_TOOL_IDS.has(item.id as HideableSidebarItemId)
+              );
+            })
+            .map<PaletteItem>((item) => ({
               id: item.id,
               href: item.href,
               icon: item.icon,
@@ -215,8 +198,8 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
               external: item.external ?? false,
               sectionId: section.id,
               sectionLabel,
-            },
-          ];
+              ...group,
+            }));
         });
       }),
     [hiddenItems, radarAdminUrl, safeTranslate, activePreset]
