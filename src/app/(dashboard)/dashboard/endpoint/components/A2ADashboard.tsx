@@ -15,6 +15,7 @@ import Select from "@/shared/components/Select";
 import Badge from "@/shared/components/Badge";
 import { useTranslations } from "next-intl";
 import { useConfirmDialog } from "@/shared/hooks/useConfirmDialog";
+import EndpointPagination from "./EndpointPagination";
 
 type A2ATaskState = "submitted" | "working" | "completed" | "failed" | "cancelled";
 
@@ -540,28 +541,15 @@ export default function A2ADashboardPage() {
           </div>
         )}
 
-        <div className="flex justify-end gap-2 mt-4">
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={offset === 0}
-            onClick={() => setOffset((current) => Math.max(0, current - PAGE_SIZE))}
-          >
-            {t("previous")}
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={offset + PAGE_SIZE >= tasksData.total}
-            onClick={() =>
-              setOffset((current) =>
-                current + PAGE_SIZE < tasksData.total ? current + PAGE_SIZE : current
-              )
-            }
-          >
-            {t("next")}
-          </Button>
-        </div>
+        <EndpointPagination
+          className="flex justify-end gap-2 mt-4"
+          offset={offset}
+          pageSize={PAGE_SIZE}
+          total={tasksData.total}
+          setOffset={setOffset}
+          previousLabel={t("previous")}
+          nextLabel={t("next")}
+        />
       </Card>
 
       {selectedTask && (
