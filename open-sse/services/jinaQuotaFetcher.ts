@@ -4,6 +4,7 @@ import {
   type QuotaInfo,
 } from "./quotaPreflight.ts";
 import { registerMonitorFetcher } from "./quotaMonitor.ts";
+import { createQuotaFetchDeduplicator } from "./quotaFetchDeduplication.ts";
 import { throttleQuotaFetch } from "./quotaFetchThrottle.ts";
 import { fetchWithConnectionProxy } from "./connectionProxyFetch.ts";
 
@@ -31,7 +32,7 @@ export interface JinaQuotaInfo {
 }
 
 const quotaCache = new Map<string, { quota: JinaQuotaInfo | null; fetchedAt: number }>();
-const inFlightRequests = new Map<string, Promise<JinaQuotaInfo | null>>();
+const pending = createQuotaFetchDeduplicator(quotaCache);
 
 export function extractJinaToken(credentials: unknown): string | null {
   if (!credentials || typeof credentials !== "object") return null;
@@ -89,35 +90,6 @@ export function parseJinaCreditUsage(data: unknown): JinaQuotaInfo | null {
   };
 }
 
-async function dedupeQuotaFetch(
-  connectionId: string,
-  fetcher: () => Promise<JinaQuotaInfo | null>
-): Promise<JinaQuotaInfo | null> {
-  const cached = quotaCache.get(connectionId);
-  if (cached && Date.now() - cached.fetchedAt < JINA_CACHE_TTL_MS) {
-    return cached.quota;
-  }
-
-  const inFlight = inFlightRequests.get(connectionId);
-  if (inFlight) return inFlight;
-
-  const p = (async () => {
-    try {
-      const q = await fetcher();
-      quotaCache.set(connectionId, { quota: q, fetchedAt: Date.now() });
-      return q;
-    } catch {
-      quotaCache.set(connectionId, { quota: null, fetchedAt: Date.now() });
-      return null;
-    } finally {
-      inFlightRequests.delete(connectionId);
-    }
-  })();
-
-  inFlightRequests.set(connectionId, p);
-  return p;
-}
-
 export async function fetchJinaQuota(
   connectionId: string,
   credentials: unknown
@@ -125,7 +97,12 @@ export async function fetchJinaQuota(
   const token = extractJinaToken(credentials);
   if (!token) return null;
 
-  return dedupeQuotaFetch(connectionId, async () => {
+  const cached = quotaCache.get(connectionId);
+  if (cached && Date.now() - cached.fetchedAt < JINA_CACHE_TTL_MS) {
+    return cached.quota;
+  }
+
+  return pending.run(connectionId, async () => {
     await throttleQuotaFetch();
     // Credential-bearing URL (see module header) — keep it local, never log it.
     const url = `${JINA_BALANCE_URL}?api_key=${encodeURIComponent(token)}`;
@@ -150,7 +127,7 @@ export async function fetchJinaQuota(
 
 export function invalidateJinaQuotaCache(connectionId: string): void {
   quotaCache.delete(connectionId);
-  inFlightRequests.delete(connectionId);
+  pending.forget(connectionId);
 }
 
 export const JINA_PROVIDER_ALIASES = ["jina-search", "jina", "jina-ai", "jina-reader"] as const;
