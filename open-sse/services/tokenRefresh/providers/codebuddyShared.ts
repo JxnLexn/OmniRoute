@@ -4,6 +4,19 @@ import { runCommittedWithProxyContext } from "../../../utils/proxyFetch.ts";
 import { sanitizeErrorMessage } from "../../../utils/errorSanitization.ts";
 import type { RefreshLogger } from "../shared.ts";
 
+/** Resolve the regional endpoint and its log label together, only on refresh. */
+export async function refreshRegionalCodebuddyToken(
+  region: "CN" | "Intl",
+  refreshToken: string,
+  log: RefreshLogger,
+  proxyConfig: unknown
+) {
+  const { CODEBUDDY_CN_CONFIG, CODEBUDDY_INTL_CONFIG } =
+    await import("@/lib/oauth/constants/oauth");
+  const config = region === "CN" ? CODEBUDDY_CN_CONFIG : CODEBUDDY_INTL_CONFIG;
+  return refreshCodebuddyToken(config, refreshToken, log, proxyConfig, `CodeBuddy ${region}`);
+}
+
 /**
  * Shared CodeBuddy token refresh — POST /v2/plugin/auth/token/refresh with
  * the refresh token carried in the X-Refresh-Token header (not a form body),
