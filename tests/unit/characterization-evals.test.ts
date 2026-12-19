@@ -140,6 +140,10 @@ const MINI_SUITE = {
 
 test("runSuite: fake-judge suite → per-case results + rounded summary", () => {
   runner.registerSuite(MINI_SUITE);
+  const registered = runner.listSuites().find((suite) => suite.id === MINI_SUITE.id);
+  assert.ok(registered);
+  assert.equal("updatedAt" in registered, false);
+  assert.deepEqual(registered.cases[0], { ...MINI_SUITE.cases[0], tags: [] });
   judgeCalls.length = 0;
   const run = runner.runSuite(
     "char-mini",
@@ -216,6 +220,7 @@ test("custom suites persisted in the DB are listed (source=custom) and runnable"
       {
         id: "k1",
         name: "says hi",
+        tags: ["greeting"],
         model: "m-c",
         input: { messages: [{ role: "user", content: "hi" }] },
         expected: { strategy: "contains", value: "hello" },
@@ -225,6 +230,17 @@ test("custom suites persisted in the DB are listed (source=custom) and runnable"
   const listed = runner.listSuites().find((s) => s.id === "char-custom");
   assert.equal(listed?.source, "custom");
   assert.equal(listed?.caseCount, 1);
+  assert.ok(listed && "updatedAt" in listed);
+  assert.deepEqual(listed.cases, [
+    {
+      id: "k1",
+      name: "says hi",
+      model: "m-c",
+      input: { messages: [{ role: "user", content: "hi" }] },
+      expected: { strategy: "contains", value: "hello" },
+      tags: ["greeting"],
+    },
+  ]);
   assert.equal(runner.getSuite("char-custom")?.name, "Char Custom");
   const run = runner.runSuite("char-custom", { k1: "Hello there" });
   assert.deepEqual(run.summary, { total: 1, passed: 1, failed: 0, passRate: 100 });

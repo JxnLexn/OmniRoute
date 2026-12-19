@@ -74,6 +74,18 @@ export function getSuite(suiteId: string) {
   return suites.get(suiteId) || getCustomEvalSuite(suiteId) || null;
 }
 
+function listCase<Input, Expected>(item: {
+  id: string;
+  name: string;
+  model?: string;
+  input: Input;
+  expected: Expected;
+  tags?: string[];
+}) {
+  const { id, name, model, input, expected, tags } = item;
+  return { id, name, model, input, expected, tags: tags || [] };
+}
+
 /**
  * List all registered suites.
  *
@@ -86,14 +98,7 @@ export function listSuites() {
     description: s.description || "",
     source: "built-in",
     caseCount: s.cases.length,
-    cases: s.cases.map((c) => ({
-      id: c.id,
-      name: c.name,
-      model: c.model,
-      input: c.input,
-      expected: c.expected,
-      tags: c.tags || [],
-    })),
+    cases: s.cases.map(listCase),
   }));
 
   const customSuites = listCustomEvalSuites().map((suite) => ({
@@ -103,14 +108,7 @@ export function listSuites() {
     source: "custom",
     caseCount: suite.cases.length,
     updatedAt: suite.updatedAt,
-    cases: suite.cases.map((c) => ({
-      id: c.id,
-      name: c.name,
-      model: c.model,
-      input: c.input,
-      expected: c.expected,
-      tags: c.tags || [],
-    })),
+    cases: suite.cases.map(listCase),
   }));
 
   return [...builtInSuites, ...customSuites];
