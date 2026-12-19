@@ -109,7 +109,11 @@ function storeCapturedString(s: ObserverState): void {
 
 function finishString(s: ObserverState): void {
   if (s.keyToken) {
-    const frame = s.stack.at(-1)!;
+    const frame = s.stack.at(-1);
+    if (frame?.kind !== "object") {
+      s.valid = false;
+      return;
+    }
     frame.key = s.longString ? "" : s.text;
     frame.phase = "colon";
   } else storeCapturedString(s);
@@ -118,9 +122,13 @@ function finishString(s: ObserverState): void {
   s.mode = "syntax";
 }
 
-function close(s: ObserverState): void {
-  const frame = s.stack.pop()!;
-  if (frame.scope === "choice" && frame.finished) s.stack.at(-1)!.finished = true;
+function close(s: ObserverState, frame: Frame): void {
+  s.stack.pop();
+  if (frame.scope === "choice" && frame.finished) {
+    const parent = s.stack.at(-1);
+    if (parent?.scope === "choices") parent.finished = true;
+    else s.valid = false;
+  }
   if (frame.scope === "choices") s.finishedChoice = frame.finished;
 }
 
@@ -359,13 +367,13 @@ function noteLiteralChar(s: ObserverState, char: string): void {
 }
 
 function noteKeyChar(s: ObserverState, frame: Frame, char: string): void {
-  if (char === "}" && frame.phase === "keyOrEnd") close(s);
+  if (char === "}" && frame.phase === "keyOrEnd") close(s, frame);
   else if (char === '"') beginString(s, true);
   else s.valid = false;
 }
 
 function noteCommaOrEndChar(s: ObserverState, frame: Frame, char: string): void {
-  if (char === (frame.kind === "object" ? "}" : "]")) close(s);
+  if (char === (frame.kind === "object" ? "}" : "]")) close(s, frame);
   else if (char === ",") frame.phase = frame.kind === "object" ? "key" : "value";
   else s.valid = false;
 }
@@ -381,7 +389,7 @@ function noteFrameChar(s: ObserverState, frame: Frame, char: string): void {
       else s.valid = false;
       break;
     case "valueOrEnd":
-      if (char === "]") close(s);
+      if (char === "]") close(s, frame);
       else beginValue(s, char);
       break;
     case "value":
