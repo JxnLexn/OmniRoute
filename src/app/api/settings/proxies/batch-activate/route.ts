@@ -5,6 +5,8 @@ import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
 import { clearDispatcherCache } from "@omniroute/open-sse/utils/proxyDispatcher";
 import { isValidationFailure, validateBody } from "@/shared/validation/helpers";
 
+import { parseJsonBody } from "../parseJsonBody";
+
 const batchActivateSchema = z.object({
   ids: z.array(z.string()).min(1).max(500),
   // "active" (bulk enable) or "inactive" (bulk disable). Defaults to enable —
@@ -24,18 +26,10 @@ export async function POST(request: Request) {
   const authError = await requireManagementAuth(request);
   if (authError) return authError;
 
-  let rawBody: unknown;
-  try {
-    rawBody = await request.json();
-  } catch {
-    return createErrorResponse({
-      status: 400,
-      message: "Invalid JSON body",
-      type: "invalid_request",
-    });
-  }
+  const parsed = await parseJsonBody(request);
+  if ("error" in parsed) return parsed.error;
 
-  const validation = validateBody(batchActivateSchema, rawBody);
+  const validation = validateBody(batchActivateSchema, parsed.body);
   if (isValidationFailure(validation)) {
     return createErrorResponse({
       status: 400,
