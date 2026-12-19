@@ -12,8 +12,10 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
+type MockLinkProps = React.ComponentProps<"a"> & Pick<import("next/link").LinkProps, "prefetch">;
+
 vi.mock("next/link", () => ({
-  default: ({ href, children, prefetch: _p, ...p }: any) => (
+  default: ({ href, children, prefetch: _p, ...p }: MockLinkProps) => (
     <a href={href} {...p}>
       {children}
     </a>

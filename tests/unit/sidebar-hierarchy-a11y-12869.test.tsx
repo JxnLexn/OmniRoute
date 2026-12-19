@@ -41,7 +41,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 type Loaded = {
-  Sidebar: React.ComponentType<any>;
+  Sidebar: typeof import("@/shared/components/Sidebar").default;
   kit: typeof import("@omniroute/ui-kit/sidebar");
 };
 
