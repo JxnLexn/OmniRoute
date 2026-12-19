@@ -17,19 +17,12 @@ import {
   sanitizeErrorFramesFromLogChunks,
 } from "../../logPayloads";
 import type { CallLogDetailState } from "../callLogArtifacts";
+import { asRecord, toStringOrNull, type JsonRecord } from "../valueCoercion";
 // #7879: re-export the canonical helper so existing consumers of this module
 // keep importing `toNumber` from here unchanged.
 export { toNumber } from "@/shared/utils/numeric";
 
-type JsonRecord = Record<string, unknown>;
-
-export function asRecord(value: unknown): JsonRecord {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonRecord) : {};
-}
-
-export function toStringOrNull(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0 ? value : null;
-}
+export { asRecord, toStringOrNull };
 
 export function truncateText(value: string, maxLength: number) {
   return value.length > maxLength ? value.slice(0, maxLength) : value;
