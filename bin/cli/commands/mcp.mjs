@@ -4,25 +4,7 @@ import { mcpCallTool } from "../mcpClient.mjs";
 import { emit } from "../output.mjs";
 import { t } from "../i18n.mjs";
 
-function truncate(v, len = 60) {
-  if (v == null) return "-";
-  const s = String(v);
-  return s.length > len ? s.slice(0, len - 1) + "…" : s;
-}
-
 const VALID_MCP_TRANSPORTS = ["stdio", "sse", "streamable-http"];
-
-const mcpToolSchema = [
-  { key: "name", header: "Tool", width: 36 },
-  {
-    key: "scopes",
-    header: "Scopes",
-    formatter: (v) => (Array.isArray(v) ? v.join(",") : (v ?? "-")),
-  },
-  { key: "auditLevel", header: "Audit", width: 10 },
-  { key: "phase", header: "Phase", width: 6 },
-  { key: "description", header: "Description", formatter: truncate },
-];
 
 export function registerMcp(program) {
   const mcp = program.command("mcp").description(t("mcp.title"));
