@@ -163,6 +163,42 @@ describe("Conol web provider", () => {
     assert.doesNotMatch(turn.text, /system instructions|Private tool result|private\.txt/);
   });
 
+  it("prefers direct text and merges partial context updates field by field", () => {
+    const raw = [
+      {
+        type: "stream_event",
+        delta: "partial",
+        contextUsage: { usedTokens: "42", modelId: "first" },
+      },
+      {
+        type: "assistant",
+        content: " direct ",
+        stages: [{ logs: [{ role: "assistant", content: "logged" }] }],
+        contextUsage: { usedTokens: "invalid", contextWindow: "100", modelId: "" },
+      },
+      { type: "done", contextUsage: { usedTokens: 999 } },
+    ]
+      .map((event) => JSON.stringify(event))
+      .join("\n");
+    assert.deepEqual(parseConolMessageStream(raw), {
+      text: "direct",
+      usedTokens: 42,
+      contextWindow: 100,
+      modelId: "first",
+      done: true,
+    });
+  });
+
+  it("prefers preview text over accumulated deltas when no final answer exists", () => {
+    const raw = [
+      { type: "stream_event", delta: "partial" },
+      { type: "history_delta", stages: [{ preview: [{ role: "assistant", content: "preview" }] }] },
+    ]
+      .map((event) => JSON.stringify(event))
+      .join("\n");
+    assert.equal(parseConolMessageStream(raw).text, "preview");
+  });
+
   it("uses the latest cumulative history snapshot", () => {
     const raw = [
       JSON.stringify({
@@ -523,7 +559,8 @@ describe("Conol web provider", () => {
 
       // Configuration must complete before the turn is submitted.
       const turnIndex = calls.findIndex(
-        (call) => call.url.endsWith("/api/sessions/session_123/messages") && call.init?.method === "POST"
+        (call) =>
+          call.url.endsWith("/api/sessions/session_123/messages") && call.init?.method === "POST"
       );
       const lastModelIndex = calls.map((call) => call.url.endsWith("/model")).lastIndexOf(true);
       assert.ok(lastModelIndex < turnIndex, "model config must precede the message turn");

@@ -423,59 +423,51 @@ export async function collectConolMessageStream(response: Response): Promise<str
   return lines.join("\n");
 }
 
+function isConolRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function updateConolUsage(result: ParsedConolStream, context: unknown): void {
+  if (!isConolRecord(context)) return;
+  const used = Number(context.usedTokens);
+  const window = Number(context.contextWindow);
+  if (Number.isFinite(used)) result.usedTokens = used;
+  if (Number.isFinite(window)) result.contextWindow = window;
+  result.modelId = readString(context.modelId) || result.modelId;
+}
+
 export function parseConolMessageStream(raw: string): ParsedConolStream {
-  let finalizedText = "";
+  const result: ParsedConolStream = {
+    text: "",
+    usedTokens: null,
+    contextWindow: null,
+    modelId: "",
+    done: false,
+  };
   let previewText = "";
   let streamedText = "";
-  let usedTokens: number | null = null;
-  let contextWindow: number | null = null;
-  let modelId = "";
-  let done = false;
 
-  for (const value of parseEventLines(raw)) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
-    const event = value as Record<string, unknown>;
+  for (const event of parseEventLines(raw)) {
+    if (!isConolRecord(event)) continue;
     const type = readString(event.type);
     if (type === "done") {
-      done = true;
+      result.done = true;
       continue;
     }
 
-    const finalCandidate = stageAssistantText(event.stages, "logs");
-    const previewCandidate = stageAssistantText(event.stages, "preview");
-    if (finalCandidate) finalizedText = finalCandidate;
-    if (previewCandidate) previewText = previewCandidate;
-
+    result.text = stageAssistantText(event.stages, "logs") || result.text;
+    previewText = stageAssistantText(event.stages, "preview") || previewText;
     if (type === "assistant") {
       const direct = extractText(event.content ?? event.message ?? event.text).trim();
-      if (direct) finalizedText = direct;
+      result.text = direct || result.text;
     } else if (type === "stream_event") {
-      const delta = extractText(event.delta ?? event.content ?? event.text);
-      if (delta) streamedText += delta;
+      streamedText += extractText(event.delta ?? event.content ?? event.text);
     }
-
-    const context =
-      event.contextUsage &&
-      typeof event.contextUsage === "object" &&
-      !Array.isArray(event.contextUsage)
-        ? (event.contextUsage as Record<string, unknown>)
-        : null;
-    if (context) {
-      const used = Number(context.usedTokens);
-      const window = Number(context.contextWindow);
-      if (Number.isFinite(used)) usedTokens = used;
-      if (Number.isFinite(window)) contextWindow = window;
-      modelId = readString(context.modelId) || modelId;
-    }
+    updateConolUsage(result, event.contextUsage);
   }
 
-  return {
-    text: finalizedText || previewText || streamedText,
-    usedTokens,
-    contextWindow,
-    modelId,
-    done,
-  };
+  result.text ||= previewText || streamedText;
+  return result;
 }
 
 function conolHeaders(
