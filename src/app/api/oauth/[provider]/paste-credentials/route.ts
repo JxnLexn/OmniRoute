@@ -58,7 +58,7 @@ export async function POST(
       );
     }
 
-    let tokenData: any;
+    let tokenData: unknown;
     try {
       tokenData = await finalizeTokens(provider, pasted.tokens);
     } catch (finalizeErr: any) {
