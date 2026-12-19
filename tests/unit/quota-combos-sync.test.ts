@@ -206,12 +206,15 @@ test("syncQuotaCombos: prunes stale combos for same pool slug", async () => {
   // Manually insert a stale combo with the same group+provider slug but a nonexistent model.
   // B4: prune is group+provider scoped. Pool defaults to "group-demo" (GroupDemo → "groupdemo").
   const staleComboName = `qtSd/${quotaPoolSlug("GroupDemo")}/glm/fake-model-stale`;
-  await combosDb.createCombo({
-    name: staleComboName,
-    models: [{ kind: "model", model: "glm/fake-model-stale", providerId: "glm", weight: 100 }],
-    strategy: "priority",
-    isHidden: true,
-  });
+  const otherGroupName = "qtSd/another-group/glm/fake-model-stale";
+  for (const name of [staleComboName, otherGroupName]) {
+    await combosDb.createCombo({
+      name,
+      models: [{ kind: "model", model: "glm/fake-model-stale", providerId: "glm", weight: 100 }],
+      strategy: "priority",
+      isHidden: true,
+    });
+  }
 
   // Verify the stale combo exists
   const stale = await combosDb.getComboByName(staleComboName);
@@ -225,11 +228,10 @@ test("syncQuotaCombos: prunes stale combos for same pool slug", async () => {
 
   // Desired combos should still be present
   const afterPrune = await listQuotaCombos();
-  assert.equal(
-    afterPrune.length,
-    initialCount,
-    "combo count should return to initial after pruning stale"
-  );
+  assert.equal(afterPrune.length, initialCount + 1);
+  assert.ok(await combosDb.getComboByName(otherGroupName), "pruning must preserve another group");
+  await removeQuotaCombosForPool(pool.id);
+  assert.ok(await combosDb.getComboByName(otherGroupName), "removal must preserve another group");
 });
 
 test("removeQuotaCombosForPool: removes all quota combos for the pool", async () => {
