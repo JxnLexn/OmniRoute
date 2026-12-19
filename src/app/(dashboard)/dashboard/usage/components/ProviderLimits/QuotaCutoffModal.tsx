@@ -8,6 +8,8 @@ import Button from "@/shared/components/Button";
 import NumberInput from "@/shared/components/NumberInput";
 import { translateUsageOrFallback, type UsageTranslationValues } from "./i18nFallback";
 
+type SaveFailure = { message?: string } | null | undefined;
+
 export interface QuotaCutoffModalWindow {
   /** Stable key — must match the quota name surfaced by the usage fetcher. */
   key: string;
@@ -121,8 +123,8 @@ export default function QuotaCutoffModal({
     try {
       await onSave(patch);
       onClose();
-    } catch (err: any) {
-      setError(err?.message || "Failed to save");
+    } catch (err: unknown) {
+      setError((err as SaveFailure)?.message || "Failed to save");
     } finally {
       setSaving(false);
     }
@@ -134,8 +136,8 @@ export default function QuotaCutoffModal({
     try {
       await onSave(null);
       onClose();
-    } catch (err: any) {
-      setError(err?.message || "Failed to save");
+    } catch (err: unknown) {
+      setError((err as SaveFailure)?.message || "Failed to save");
     } finally {
       setSaving(false);
     }
