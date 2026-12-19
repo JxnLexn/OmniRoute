@@ -28,8 +28,7 @@ export interface SegmindRequestOptions {
 }
 
 export type SegmindRequestResult =
-  | { ok: true; buffer: Buffer; contentType: string }
-  | { ok: false; status: number; error: string };
+  { ok: true; buffer: Buffer; contentType: string } | { ok: false; status: number; error: string };
 
 /**
  * `open-sse` compiles with `strictNullChecks: false`, where `ok: true | false`
@@ -51,10 +50,7 @@ async function logSegmindFailure(
   errorText: string
 ): Promise<SegmindRequestResult> {
   if (opts.log) {
-    opts.log.error(
-      opts.scope,
-      `${opts.provider} error ${status}: ${errorText.slice(0, 200)}`
-    );
+    opts.log.error(opts.scope, `${opts.provider} error ${status}: ${errorText.slice(0, 200)}`);
   }
   saveCallLog({
     method: "POST",
@@ -103,8 +99,12 @@ export async function segmindRequest(opts: SegmindRequestOptions): Promise<Segmi
     }).catch(() => {});
 
     return { ok: true, buffer, contentType };
-  } catch (err) {
-    const message = (err as Error)?.message ?? String(err);
+  } catch (err: unknown) {
+    const detail =
+      err !== null && (typeof err === "object" || typeof err === "function") && "message" in err
+        ? err.message
+        : undefined;
+    const message = detail ?? String(err);
     if (opts.log) opts.log.error(opts.scope, `${opts.provider} fetch error: ${message}`);
     saveCallLog({
       method: "POST",
