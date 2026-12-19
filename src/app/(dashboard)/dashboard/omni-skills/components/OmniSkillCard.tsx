@@ -91,5 +91,3 @@ export function OmniSkillCard({ skill, selected, onClick }: OmniSkillCardProps):
     </Button>
   );
 }
-
-export default OmniSkillCard;

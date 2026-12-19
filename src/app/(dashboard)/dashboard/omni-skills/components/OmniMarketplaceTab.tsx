@@ -249,5 +249,3 @@ export function OmniMarketplaceTab({
     </div>
   );
 }
-
-export default OmniMarketplaceTab;
