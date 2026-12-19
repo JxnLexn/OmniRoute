@@ -122,3 +122,36 @@ test("fails cleanly when speech targets exist but no provider connection does", 
   const bodyStr = JSON.stringify(await response.json());
   assert.ok(!bodyStr.includes("at "), "Error response does not leak stack traces");
 });
+
+test("successful speech requests get distinct UUID v4 response IDs", async (t) => {
+  const { createProviderConnection } = await import("@/lib/db/providers");
+  const connection = await createProviderConnection({
+    provider: "openai",
+    authType: "apikey",
+    apiKey: "synthetic-speech-key",
+    name: "Speech test",
+    isActive: true,
+    testStatus: "active",
+  });
+  const name = "spc-request-id";
+  await createCombo({ name, models: [{ model: "openai/tts-1", connectionId: connection.id }] });
+  t.mock.method(globalThis, "fetch", async () => new Response(new Uint8Array([1, 2, 3])));
+
+  async function requestId() {
+    const response = await executeSpeechCombo(
+      name,
+      { model: name, input: "Hello", voice: "alloy" },
+      Date.now()
+    );
+    assert.equal(response.status, 200);
+    await response.arrayBuffer();
+    const id = response.headers.get("x-omniroute-request-id");
+    assert.match(
+      id ?? "",
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+    );
+    return id;
+  }
+
+  assert.notEqual(await requestId(), await requestId());
+});
