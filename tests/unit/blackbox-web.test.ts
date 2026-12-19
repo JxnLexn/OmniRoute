@@ -154,6 +154,34 @@ test("Error: 401 returns auth error", async () => {
   }
 });
 
+for (const [text, status, code] of [
+  ["Please login. Rate limit. PLEASE UPGRADE.", 402, "BLACKBOX_SUBSCRIPTION_REQUIRED"],
+  ["Too many requests. Login required.", 401, "BLACKBOX_AUTH_REQUIRED"],
+] as const) {
+  test(`Overlapping in-band errors prioritize ${code}`, async () => {
+    const restore = mockFetch(200, text);
+    try {
+      const executor = new BlackboxWebExecutor();
+      const result = await executor.execute({
+        model: "anthropic/claude-sonnet-4",
+        body: { messages: [{ role: "user", content: "hi" }], stream: false },
+        stream: false,
+        credentials: { apiKey: "bb-session-token" },
+        signal: AbortSignal.timeout(10000),
+        log: null,
+      });
+
+      assert.equal(result.response.status, status);
+      assert.equal(result.response.headers.get("content-type"), "application/json");
+      const { error } = await result.response.json();
+      assert.equal(error.type, "upstream_error");
+      assert.equal(error.code, code);
+    } finally {
+      restore();
+    }
+  });
+}
+
 test("In-band subscription error in response body returns 402", async () => {
   const upgradeMessage =
     "You have not upgraded your account. " +
@@ -338,4 +366,3 @@ test("Provider registry: blackbox-web models are exposed", async () => {
   }
   // If not present, skip assertions - provider may have been temporarily removed
 });
-

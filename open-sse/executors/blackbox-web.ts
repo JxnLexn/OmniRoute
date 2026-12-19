@@ -290,6 +290,41 @@ export function normalizeBlackboxCookieHeader(apiKey: string): string {
   return normalizeSessionCookieHeader(apiKey, BLACKBOX_DEFAULT_COOKIE);
 }
 
+// Blackbox can report failures in HTTP 200 text. More specific errors take priority.
+function classifyInBandError(text: string) {
+  if (
+    /not upgraded|upgrade to a premium plan|upgrade.required/i.test(text) ||
+    text.toLowerCase().includes("please upgrade")
+  ) {
+    return {
+      status: 402,
+      label: "subscription",
+      message:
+        "Blackbox reports your account lacks a premium subscription. " +
+        "If you have a paid plan, re-paste your session cookie from app.blackbox.ai.",
+      code: "BLACKBOX_SUBSCRIPTION_REQUIRED",
+    };
+  }
+  if (/please login|login required|authentication required/i.test(text)) {
+    return {
+      status: 401,
+      label: "auth",
+      message:
+        "Blackbox session is not authenticated — re-paste next-auth.session-token from app.blackbox.ai",
+      code: "BLACKBOX_AUTH_REQUIRED",
+    };
+  }
+  if (/rate limit|too many requests/i.test(text)) {
+    return {
+      status: 429,
+      label: "rate-limit",
+      message: "Blackbox Web rate limited the session. Wait a moment and retry.",
+      code: "BLACKBOX_RATE_LIMIT",
+    };
+  }
+  return null;
+}
+
 export class BlackboxWebExecutor extends BaseExecutor {
   constructor() {
     super("blackbox-web", { id: "blackbox-web", baseUrl: BLACKBOX_CHAT_API });
@@ -588,63 +623,15 @@ export class BlackboxWebExecutor extends BaseExecutor {
     log?.debug?.("BLACKBOX-WEB", `userSelectedModel sent: ${transformedBody.userSelectedModel}`);
     log?.debug?.("BLACKBOX-WEB", `isPremium sent: ${transformedBody.isPremium}`);
 
-    // Blackbox sometimes returns HTTP 200 with in-band error messages instead of proper HTTP status codes.
-    // Detect known error patterns and surface them as real errors.
-    const lowerText = responseText.toLowerCase();
-    const isSubscriptionError =
-      /not upgraded|upgrade to a premium plan|upgrade.required/i.test(responseText) ||
-      lowerText.includes("please upgrade");
-    const isAuthError =
-      /please login|login required|authentication required/i.test(responseText) &&
-      !isSubscriptionError;
-    const isRateLimit = /rate limit|too many requests/i.test(responseText) && !isSubscriptionError;
-
-    if (isSubscriptionError) {
-      log?.warn?.("BLACKBOX-WEB", "Blackbox returned subscription error in response body");
-      const errorResponse = new Response(
-        JSON.stringify({
-          error: {
-            message:
-              "Blackbox reports your account lacks a premium subscription. " +
-              "If you have a paid plan, re-paste your session cookie from app.blackbox.ai.",
-            type: "upstream_error",
-            code: "BLACKBOX_SUBSCRIPTION_REQUIRED",
-          },
-        }),
-        { status: 402, headers: { "Content-Type": "application/json" } }
+    const failure = classifyInBandError(responseText);
+    if (failure) {
+      const { status, label, message, code } = failure;
+      log?.warn?.("BLACKBOX-WEB", `Blackbox returned ${label} error in response body`);
+      const response = new Response(
+        JSON.stringify({ error: { message, type: "upstream_error", code } }),
+        { status, headers: { "Content-Type": "application/json" } }
       );
-      return { response: errorResponse, url: BLACKBOX_CHAT_API, headers, transformedBody };
-    }
-
-    if (isAuthError) {
-      log?.warn?.("BLACKBOX-WEB", "Blackbox returned auth error in response body");
-      const errorResponse = new Response(
-        JSON.stringify({
-          error: {
-            message:
-              "Blackbox session is not authenticated — re-paste next-auth.session-token from app.blackbox.ai",
-            type: "upstream_error",
-            code: "BLACKBOX_AUTH_REQUIRED",
-          },
-        }),
-        { status: 401, headers: { "Content-Type": "application/json" } }
-      );
-      return { response: errorResponse, url: BLACKBOX_CHAT_API, headers, transformedBody };
-    }
-
-    if (isRateLimit) {
-      log?.warn?.("BLACKBOX-WEB", "Blackbox returned rate-limit error in response body");
-      const errorResponse = new Response(
-        JSON.stringify({
-          error: {
-            message: "Blackbox Web rate limited the session. Wait a moment and retry.",
-            type: "upstream_error",
-            code: "BLACKBOX_RATE_LIMIT",
-          },
-        }),
-        { status: 429, headers: { "Content-Type": "application/json" } }
-      );
-      return { response: errorResponse, url: BLACKBOX_CHAT_API, headers, transformedBody };
+      return { response, url: BLACKBOX_CHAT_API, headers, transformedBody };
     }
 
     const id = `chatcmpl-blackbox-${crypto.randomUUID().slice(0, 12)}`;
