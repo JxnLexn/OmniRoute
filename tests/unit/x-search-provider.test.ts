@@ -81,6 +81,22 @@ test("extractXSearchHits prefers x.com citations", () => {
   assert.match(hits[0].snippet, /SuperGrok/);
 });
 
+test("extractXSearchHits selects the first nonblank snippet in response order", () => {
+  const snippet = (output_text: string, output: unknown[]) =>
+    extractXSearchHits(
+      { citations: ["https://x.com/xai/status/99"], output_text, output },
+      "query",
+      1
+    )[0].snippet;
+  const nested = { text: " ", content: [null, { text: 1 }, { text: " nested " }] };
+  const direct = { text: " direct ", content: [{ text: "ignored" }] };
+  assert.equal(snippet(" top ", [direct]), "top");
+  assert.equal(snippet("", [direct]), "direct");
+  assert.equal(snippet(" ", [null, nested, direct]), "nested");
+  assert.equal(snippet("", [{ content: [{ text: " " }] }]), "query");
+  assert.equal(snippet("", [{ text: "x".repeat(501) }]), "x".repeat(500));
+});
+
 test("extractXSearchHits walks Responses output annotations", () => {
   const hits = extractXSearchHits(
     {
