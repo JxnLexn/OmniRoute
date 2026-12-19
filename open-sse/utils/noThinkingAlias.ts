@@ -29,7 +29,8 @@
  * `disabled` — advertising it for a model that ignores suppression would be a lie.
  * An explicit registry override (`ModelSpec.noThinkingAlias`) wins over the default.
  */
-import { getModelSpec } from "@/shared/constants/modelSpecs";
+
+import { bareModelName, isClaudeThinkingEligible } from "./claudeThinkingEligibility.ts";
 
 export const NO_THINKING_PREFIX = "no-think/";
 
@@ -101,12 +102,6 @@ interface CatalogModelEntry {
   [key: string]: unknown;
 }
 
-/** Strip a `<provider>/` prefix to get the bare model name for spec lookup. */
-function bareModelName(id: string): string {
-  const slash = id.lastIndexOf("/");
-  return slash >= 0 ? id.slice(slash + 1) : id;
-}
-
 /**
  * Whether the catalog should advertise a no-thinking variant for this entry.
  *
@@ -122,16 +117,7 @@ export function shouldExposeNoThinkingAlias(model: CatalogModelEntry): boolean {
   if (isNoThinkingAlias(id)) return false; // never double-alias
   if (CLAUDE_EFFORT_SUFFIX_RE.test(id)) return false; // never combine with an effort-suffix id
 
-  const name = bareModelName(id);
-  const spec = getModelSpec(name);
-  if (!spec) return false;
-
-  if (spec.noThinkingAlias === true) return true;
-  if (spec.noThinkingAlias === false) return false;
-
-  return (
-    spec.supportsThinking === true && spec.rejectsThinkingDisabled !== true && /claude/i.test(name)
-  );
+  return isClaudeThinkingEligible(bareModelName(id), "no-think");
 }
 
 /**
