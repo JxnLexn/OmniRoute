@@ -15,7 +15,6 @@
  * Part of: Group B — Quota Sharing Engine (plan 22, frente F6).
  */
 
-import { getPool } from "@/lib/db/quotaPools";
 import { getBucket, incrementBucket, getPair, sumPoolDimension } from "@/lib/db/quotaConsumption";
 import {
   addPercentLedgerTokens,
@@ -31,7 +30,7 @@ import type {
   QuotaStore,
   PoolUsageSnapshot,
 } from "./types";
-import { buildPoolUsageSnapshot } from "./poolUsageSnapshot";
+import { readStorePoolUsage } from "./storePoolUsage";
 
 // ---------------------------------------------------------------------------
 // In-memory mutex (anti-thundering-herd, same pattern as auth.ts)
@@ -136,65 +135,18 @@ export class SqliteQuotaStore implements QuotaStore {
     return slidingWindowEffective(currTotal, prevTotal, nowMs, windowMs);
   }
 
-  /**
-   * Return a PoolUsageSnapshot for the given pool, aggregating per-key
-   * consumption across all dimensions and computing fairShare / deficit /
-   * borrowing flags.
-   */
   async poolUsage(poolId: string): Promise<PoolUsageSnapshot> {
-    const nowMs = Date.now();
-    const pool = getPool(poolId);
-
-    if (!pool) {
-      return {
-        poolId,
-        generatedAt: new Date(nowMs).toISOString(),
-        dimensions: [],
-      };
-    }
-
-    // QuotaPool does not carry dimension definitions — those live in the
-    // ProviderPlan, resolved separately. Without a plan we cannot enumerate
-    // dimension keys here, so this lightweight snapshot returns no dimensions.
-    // The REST route (F8) calls poolUsageWithDimensions() with the resolved
-    // plan to produce the full per-dimension response.
-    return {
-      poolId,
-      generatedAt: new Date(nowMs).toISOString(),
-      dimensions: [],
-    };
+    return readStorePoolUsage(poolId);
   }
 
-  /**
-   * Build a PoolUsageSnapshot for a given pool with explicit dimensions from
-   * the provider plan. This is the richer version used by REST routes (F8)
-   * that already resolved the plan.
-   *
-   * This method is not part of the QuotaStore interface but is available on
-   * the concrete class for callers that have plan data.
-   */
   async poolUsageWithDimensions(
     poolId: string,
     planDimensions: Array<{ unit: string; window: string; limit: number }>
   ): Promise<PoolUsageSnapshot> {
-    const nowMs = Date.now();
-    const pool = getPool(poolId);
-
-    if (!pool) {
-      return {
-        poolId,
-        generatedAt: new Date(nowMs).toISOString(),
-        dimensions: [],
-      };
-    }
-
-    return buildPoolUsageSnapshot(
-      poolId,
-      pool.allocations,
-      planDimensions,
-      (key, dim) => this.peek(key, dim),
-      nowMs
-    );
+    return readStorePoolUsage(poolId, {
+      dimensions: planDimensions,
+      peek: (key, dim) => this.peek(key, dim),
+    });
   }
 
   /**
