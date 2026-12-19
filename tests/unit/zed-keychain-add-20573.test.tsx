@@ -35,7 +35,6 @@ vi.mock("next/link", () => ({
 let Detail: React.ComponentType;
 let root: Root;
 let container: HTMLDivElement;
-const originalFetch = globalThis.fetch;
 const calls: string[] = [];
 
 describe("#20573 keychain-import-only Zed must not offer browser OAuth connect", () => {
@@ -44,16 +43,18 @@ describe("#20573 keychain-import-only Zed must not offer browser OAuth connect",
       await import("@/app/(dashboard)/dashboard/providers/[id]/ProviderDetailPageClient"));
   }, 600_000);
   beforeEach(() => {
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     localStorage.clear();
     calls.length = 0;
-    globalThis.fetch = vi.fn(async (input: any, init?: any) => {
-      calls.push(`${init?.method || "GET"} ${typeof input === "string" ? input : input?.url}`);
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = typeof input === "string" ? input : "url" in input ? input.url : undefined;
+      calls.push(`${init?.method || "GET"} ${url}`);
       if (String(input).includes("/api/oauth/")) {
         return Response.json({ error: "zed has no browser OAuth flow" }, { status: 400 });
       }
       return Response.json({ connections: [], nodes: [], models: [], settings: {} });
-    }) as any;
+    });
+    vi.stubGlobal("fetch", fetchMock);
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -61,7 +62,7 @@ describe("#20573 keychain-import-only Zed must not offer browser OAuth connect",
   afterEach(async () => {
     await act(async () => root.unmount());
     container.remove();
-    globalThis.fetch = originalFetch;
+    vi.unstubAllGlobals();
   });
   afterAll(() => fs.rmSync(dataDir, { recursive: true, force: true }));
 
