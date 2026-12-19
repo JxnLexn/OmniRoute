@@ -5,6 +5,7 @@
  * credits into the standard `{ plan, quotas }` response.
  */
 
+import { monthlyCreditUsage } from "./monthlyCredits.ts";
 import {
   fetchFirecrawlQuota,
   getFirecrawlBaseUrl,
@@ -65,17 +66,7 @@ export async function getFirecrawlUsage(
     const q = live as FirecrawlQuota;
     const monthly = createFirecrawlPlanQuota(q);
 
-    return {
-      plan: "Firecrawl · Monthly credits",
-      quotas: {
-        monthly,
-      },
-      remainingCredits: q.remainingCredits,
-      planCredits: q.planCredits,
-      extraCreditsInferred: q.extraCreditsInferred,
-      overPlan: q.overPlan,
-      limitReached: q.limitReached,
-    };
+    return monthlyCreditUsage("Firecrawl · Monthly credits", monthly, q);
   } catch (error) {
     return { message: `Firecrawl usage error: ${(error as Error).message}` };
   }

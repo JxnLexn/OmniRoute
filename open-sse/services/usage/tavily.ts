@@ -5,6 +5,7 @@
  * standard `{ plan, quotas }` response.
  */
 
+import { monthlyCreditUsage } from "./monthlyCredits.ts";
 import { fetchTavilyQuota, getTavilyBaseUrl, type TavilyQuota } from "../tavilyQuotaFetcher.ts";
 import { createQuotaFromUsage } from "./quota.ts";
 import { sanitizeErrorMessage } from "../../utils/error.ts";
@@ -46,17 +47,7 @@ export async function getTavilyUsage(
     const q = live as TavilyQuota;
     const monthly = createTavilyPlanQuota(q);
 
-    return {
-      plan: `Tavily · ${q.planName || "Researcher"}`,
-      quotas: {
-        monthly,
-      },
-      remainingCredits: q.remainingCredits,
-      planCredits: q.planCredits,
-      extraCreditsInferred: q.extraCreditsInferred,
-      overPlan: q.overPlan,
-      limitReached: q.limitReached,
-    };
+    return monthlyCreditUsage(`Tavily · ${q.planName || "Researcher"}`, monthly, q);
   } catch (error) {
     return {
       message: `Tavily usage error: ${sanitizeErrorMessage(
