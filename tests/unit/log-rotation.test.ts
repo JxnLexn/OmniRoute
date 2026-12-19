@@ -15,6 +15,25 @@ import { tmpdir } from "os";
 // Dynamically import the module under test so we can control env vars per subtest.
 const { getAppLogRotationCheckInterval } = await import("../../src/lib/logRotation.ts");
 
+test("rotation intervals and file limits accept decimal prefixes but keep distinct defaults", async () => {
+  const { getAppLogMaxFiles } = await import("../../src/lib/logEnv.ts");
+  const interval = process.env.APP_LOG_ROTATION_CHECK_INTERVAL_MS;
+  const files = process.env.APP_LOG_MAX_FILES;
+  try {
+    for (const value of [" 12ms", "-1"]) {
+      process.env.APP_LOG_ROTATION_CHECK_INTERVAL_MS = value;
+      process.env.APP_LOG_MAX_FILES = value;
+      assert.equal(getAppLogRotationCheckInterval(), value === "-1" ? 60000 : 12);
+      assert.equal(getAppLogMaxFiles(), value === "-1" ? 20 : 12);
+    }
+  } finally {
+    if (interval === undefined) delete process.env.APP_LOG_ROTATION_CHECK_INTERVAL_MS;
+    else process.env.APP_LOG_ROTATION_CHECK_INTERVAL_MS = interval;
+    if (files === undefined) delete process.env.APP_LOG_MAX_FILES;
+    else process.env.APP_LOG_MAX_FILES = files;
+  }
+});
+
 test("getAppLogRotationCheckInterval — default", () => {
   delete process.env.APP_LOG_ROTATION_CHECK_INTERVAL_MS;
   assert.equal(getAppLogRotationCheckInterval(), 60_000);
