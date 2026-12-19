@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { resetDbInstance } from "../../src/lib/db/core.ts";
+
+test.after(() => resetDbInstance());
 
 // Pure guard predicates of the native Codex auto-resume path (#13180). Split out of
 // tests/unit/native-codex-auto-resume.test.ts (which exercises the full combo flow
@@ -413,4 +416,37 @@ test("hasProviderSpecificUnsafeContinuationState detects opaque provider state a
     }),
     true
   );
+});
+
+test("nested continuation markers distinguish populated fields from empty placeholders", () => {
+  const inspect = (key: string, value: unknown) =>
+    hasProviderSpecificUnsafeContinuationState({
+      input: [
+        {
+          type: "message",
+          role: "assistant",
+          content: [{ type: "output_text", text: "hello", [key]: value }],
+        },
+      ],
+    });
+  for (const key of [
+    "previous_response_id",
+    "previousResponseId",
+    "continuation_token",
+    "continuationToken",
+    "encrypted_content",
+    "encryptedContent",
+    "encrypted_reasoning",
+    "encryptedReasoning",
+    "thought_signature",
+    "thoughtSignature",
+    "signature",
+  ]) {
+    assert.equal(inspect(key, "  "), false, key);
+    assert.equal(inspect(key, "value"), true, key);
+  }
+  for (const key of ["provider_metadata", "providerMetadata", "provider_data", "providerData"]) {
+    assert.equal(inspect(key, {}), false, key);
+    assert.equal(inspect(key, { flag: false }), true, key);
+  }
 });

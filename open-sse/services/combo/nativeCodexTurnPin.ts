@@ -685,53 +685,37 @@ export function hasUnresolvedToolCalls(body: Record<string, unknown>): boolean {
   return false;
 }
 
+const CONTINUATION_TEXT_FIELDS = [
+  "previous_response_id",
+  "previousResponseId",
+  "continuation_token",
+  "continuationToken",
+  "encrypted_content",
+  "encryptedContent",
+  "encrypted_reasoning",
+  "encryptedReasoning",
+  "thought_signature",
+  "thoughtSignature",
+  "signature",
+] as const;
+const CONTINUATION_METADATA_FIELDS = [
+  "provider_metadata",
+  "providerMetadata",
+  "provider_data",
+  "providerData",
+] as const;
+
 function isUnsafeItemOrPart(rec: Record<string, unknown>): boolean {
   const type = typeof rec.type === "string" ? rec.type : "";
   if (type === "item_reference" || type === "redacted_thinking") return true;
   if (type === "encrypted_content") return true;
-  if (typeof rec.previous_response_id === "string" && rec.previous_response_id.trim() !== "")
-    return true;
-  if (typeof rec.previousResponseId === "string" && rec.previousResponseId.trim() !== "")
-    return true;
-  if (typeof rec.continuation_token === "string" && rec.continuation_token.trim() !== "")
-    return true;
-  if (typeof rec.continuationToken === "string" && rec.continuationToken.trim() !== "") return true;
-  if (typeof rec.encrypted_content === "string" && rec.encrypted_content.trim() !== "") return true;
-  if (typeof rec.encryptedContent === "string" && rec.encryptedContent.trim() !== "") return true;
-  if (typeof rec.encrypted_reasoning === "string" && rec.encrypted_reasoning.trim() !== "")
-    return true;
-  if (typeof rec.encryptedReasoning === "string" && rec.encryptedReasoning.trim() !== "")
-    return true;
-  if (typeof rec.thought_signature === "string" && rec.thought_signature.trim() !== "") return true;
-  if (typeof rec.thoughtSignature === "string" && rec.thoughtSignature.trim() !== "") return true;
-  if (typeof rec.signature === "string" && rec.signature.trim() !== "") return true;
-  if (
-    rec.provider_metadata &&
-    typeof rec.provider_metadata === "object" &&
-    Object.keys(rec.provider_metadata as object).length > 0
-  ) {
-    return true;
+  for (const key of CONTINUATION_TEXT_FIELDS) {
+    const value = rec[key];
+    if (typeof value === "string" && value.trim() !== "") return true;
   }
-  if (
-    rec.providerMetadata &&
-    typeof rec.providerMetadata === "object" &&
-    Object.keys(rec.providerMetadata as object).length > 0
-  ) {
-    return true;
-  }
-  if (
-    rec.provider_data &&
-    typeof rec.provider_data === "object" &&
-    Object.keys(rec.provider_data as object).length > 0
-  ) {
-    return true;
-  }
-  if (
-    rec.providerData &&
-    typeof rec.providerData === "object" &&
-    Object.keys(rec.providerData as object).length > 0
-  ) {
-    return true;
+  for (const key of CONTINUATION_METADATA_FIELDS) {
+    const value = rec[key];
+    if (value && typeof value === "object" && Object.keys(value).length > 0) return true;
   }
   return false;
 }
