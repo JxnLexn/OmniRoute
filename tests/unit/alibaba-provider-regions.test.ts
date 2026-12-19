@@ -80,6 +80,29 @@ test("regional resolver normalizes old region names and preserves genuine custom
   );
 });
 
+test("Bailian chat and media share custom URL precedence but use distinct regional roots", () => {
+  const provider = "bailian-coding-plan";
+  const custom = { region: "china", baseUrl: "  https://gateway.example/compatible-mode/v1  " };
+  assert.equal(
+    resolveAlibabaProviderBaseUrl(provider, custom),
+    "https://gateway.example/compatible-mode/v1"
+  );
+  assert.equal(
+    resolveAlibabaProviderMediaBaseUrl(provider, custom),
+    "https://gateway.example/api/v1"
+  );
+
+  const presets = ALIBABA_PROVIDER_ENDPOINTS[provider];
+  for (const baseUrl of ["  ", 42, presets["global-sg"]]) {
+    const data = { region: "china", baseUrl };
+    assert.equal(resolveAlibabaProviderBaseUrl(provider, data), presets["china-beijing"]);
+    assert.equal(
+      resolveAlibabaProviderMediaBaseUrl(provider, data),
+      "https://coding.dashscope.aliyuncs.com/api/v1"
+    );
+  }
+});
+
 test("#13030 Alibaba specialty endpoints follow the selected workspace connection", () => {
   const workspace = {
     region: "china-beijing",
