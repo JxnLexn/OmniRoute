@@ -1,12 +1,7 @@
 /**
- * chatCore plugin onResponse hook (Quality Gate v2 / Fase 9 — chatCore god-file decomposition,
- * #3501).
- *
- * Extracted from handleChatCore's streaming finalization: runs the registered plugin `onResponse`
- * hooks for a completed response. Fire-and-forget and fail-open — the inner run is not awaited
- * and both the dynamic import and the run swallow their own errors, so a misbehaving plugin never
- * affects the response. Non-streaming callers pass the translated JSON body as `data`; streaming
- * callers pass `{ streamed: true }` because the SSE body is not materialized yet (#8711).
+ * Chat plugin lifecycle. The request gate handles blocking and logging.
+ * Response and stream notifications never wait for plugin completion.
+ * Load the plugin runtime only when a hook actually runs.
  */
 
 /** Payload passed to plugin onResponse hooks from chatCore success paths. */
@@ -18,29 +13,45 @@ export type PluginOnResponsePayload = {
   streamed?: boolean;
 };
 
-export async function runPluginOnResponseHook(args: {
+export type ChatPluginInput = {
   requestId: string;
   body: unknown;
   model: string | null | undefined;
   provider: string | null | undefined;
   apiKeyInfo: unknown;
   headers?: Record<string, string | string[] | undefined>;
-  response: PluginOnResponsePayload;
-}): Promise<void> {
+};
+
+// Both phases need a fresh metadata object but the same headers reference:
+// the plugin runtime keys metadata carried across attempts by that snapshot.
+function pluginContext(args: ChatPluginInput) {
+  return {
+    requestId: args.requestId,
+    body: args.body,
+    model: args.model,
+    provider: args.provider,
+    apiKeyInfo: args.apiKeyInfo,
+    headers: args.headers,
+    metadata: {},
+  };
+}
+
+export async function runRequestPlugins(args: ChatPluginInput) {
+  const { runOnRequest } = await import("@/lib/plugins/hooks");
+  const context = pluginContext(args);
+  const result = await runOnRequest(context);
+  if (!result?.blocked && result?.metadata) {
+    Object.assign(context.metadata, result.metadata);
+  }
+  return result;
+}
+
+export async function runPluginOnResponseHook(
+  args: ChatPluginInput & { response: PluginOnResponsePayload }
+): Promise<void> {
   try {
     const { runOnResponse } = await import("@/lib/plugins/hooks");
-    runOnResponse(
-      {
-        requestId: args.requestId,
-        body: args.body,
-        model: args.model,
-        provider: args.provider,
-        apiKeyInfo: args.apiKeyInfo,
-        headers: args.headers,
-        metadata: {},
-      },
-      args.response
-    ).catch(() => {});
+    runOnResponse(pluginContext(args), args.response).catch(() => {});
   } catch (_) {
     /* plugin onResponse optional */
   }
