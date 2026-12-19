@@ -11,6 +11,7 @@
  * off `response.ok` and the upstream body is passed through untouched — only
  * ADD-only meta headers are attached, matching the direct route.
  */
+import { randomUUID } from "node:crypto";
 import { getComboByName, getCombos } from "@/lib/db/combos";
 import { resolveComboTargets } from "@omniroute/open-sse/services/combo.ts";
 import { parseSpeechModel, getSpeechProvider } from "@omniroute/open-sse/config/audioRegistry.ts";
@@ -29,7 +30,6 @@ import {
 } from "@omniroute/open-sse/services/comboKeyScope.ts";
 import { handleAudioSpeech } from "@omniroute/open-sse/handlers/audioSpeech.ts";
 import { accountSpeechResponse } from "@/lib/usage/speechRequestAccounting";
-import { generateRequestId } from "@/shared/utils/requestId";
 import { toJsonErrorPayload } from "@/shared/utils/upstreamError";
 import { HTTP_STATUS } from "@omniroute/open-sse/config/constants.ts";
 import { errorResponse } from "@omniroute/open-sse/utils/error.ts";
@@ -213,7 +213,7 @@ export async function executeSpeechCombo(
         startTime,
         endpoint: "/v1/audio/speech",
         characters: typeof body.input === "string" ? [...body.input].length : 0,
-        requestId: generateRequestId(),
+        requestId: randomUUID(),
         comboStrategy: projected.combo.strategy || "priority",
         fallbackAttempts: fallbackCount,
       });
