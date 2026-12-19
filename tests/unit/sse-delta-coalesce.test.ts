@@ -355,3 +355,35 @@ test("translate lane (OpenAI upstream → Claude client) is coalesced too", asyn
   assert.equal(textOf(merged), textOf(plain));
   assert.equal(textOf(merged), "Hello world");
 });
+
+test("invalid delta shapes flush pending text and pass through unchanged", () => {
+  const valid = delta(0, { type: "text_delta", text: "a" });
+  for (const invalid of [
+    claudeFrame({ type: "content_block_delta", index: "0", delta: { type: "text_delta" } }),
+    claudeFrame({ type: "content_block_delta", index: 0, delta: null }),
+    delta(0, { type: "constructor" }),
+    delta(0, { type: "text_delta", text: false }),
+    delta(0, { type: "thinking_delta", thinking: 1 }),
+    delta(0, { type: "input_json_delta", partial_json: {} }),
+  ]) {
+    const { coalescer, push, out } = collect();
+    push(valid);
+    push(invalid);
+    push(valid);
+    coalescer.flush();
+    assert.deepEqual(out, [valid, invalid, valid]);
+  }
+});
+
+test("a missing merge field contributes empty text and keeps extra delta metadata", () => {
+  const { coalescer, push, out } = collect();
+  push(delta(1, { type: "text_delta", extra: "kept" }));
+  push(delta(1, { type: "text_delta", text: "next" }));
+  coalescer.flush();
+  assert.equal(out.length, 1);
+  assert.deepEqual(parseMergeableDeltaFrame(out[0])?.event.delta, {
+    type: "text_delta",
+    extra: "kept",
+    text: "next",
+  });
+});

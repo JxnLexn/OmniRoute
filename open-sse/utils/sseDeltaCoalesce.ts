@@ -70,6 +70,27 @@ export function deltaCoalescingEnabled(windows: DeltaCoalesceWindows): boolean {
 
 const DELTA_FRAME_RE = /^((?:event: ?content_block_delta\r?\n)?)data: ?(\{[^\n]*\})\r?\n\r?\n$/;
 
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isMergeableDeltaType(value: unknown): value is MergeableDeltaType {
+  return typeof value === "string" && Object.hasOwn(MERGE_FIELD, value);
+}
+
+function isMergeableDeltaEvent(event: unknown): event is ClaudeDeltaEvent {
+  if (
+    !isJsonObject(event) ||
+    event.type !== "content_block_delta" ||
+    typeof event.index !== "number"
+  )
+    return false;
+  const { delta } = event;
+  if (!isJsonObject(delta) || !isMergeableDeltaType(delta.type)) return false;
+  const value = delta[MERGE_FIELD[delta.type]];
+  return value === undefined || typeof value === "string";
+}
+
 /**
  * Parse one complete `[event: content_block_delta\n]data: {...}\n\n` frame. Returns null for
  * anything else (other events, several frames in one chunk, non-mergeable delta types such as
@@ -85,15 +106,7 @@ export function parseMergeableDeltaFrame(frame: string): ParsedDeltaFrame | null
   } catch {
     return null;
   }
-  if (!event || typeof event !== "object") return null;
-  const candidate = event as Record<string, unknown>;
-  const delta = candidate.delta as Record<string, unknown> | undefined;
-  if (candidate.type !== "content_block_delta" || typeof candidate.index !== "number") return null;
-  if (!delta || typeof delta !== "object" || typeof delta.type !== "string") return null;
-  if (!Object.hasOwn(MERGE_FIELD, delta.type)) return null;
-  const field = MERGE_FIELD[delta.type as MergeableDeltaType];
-  if (delta[field] !== undefined && typeof delta[field] !== "string") return null;
-  return { prefix: match[1], event: candidate as ClaudeDeltaEvent };
+  return isMergeableDeltaEvent(event) ? { prefix: match[1], event } : null;
 }
 
 type PendingGroup = {
