@@ -28,16 +28,17 @@ function getResponsesEventKeys(
   return [...keys];
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function isNonEmptyString(value: unknown): boolean {
   return typeof value === "string" && value.trim().length > 0;
 }
 
 function getCompletedToolItem(payload: Record<string, unknown>): CompletedToolItem | null {
-  const item =
-    payload.item && typeof payload.item === "object" && !Array.isArray(payload.item)
-      ? (payload.item as Record<string, unknown>)
-      : null;
-  if (!item) return null;
+  const item = payload.item;
+  if (!isRecord(item)) return null;
   if (item.type !== "function_call" && item.type !== "custom_tool_call") return null;
   if (!isNonEmptyString(item.call_id)) return null;
   if (!isNonEmptyString(item.name)) return null;
@@ -115,9 +116,8 @@ export function createCompletedResponsesToolHandoffWatcher() {
     if (dataLines.length === 0) return;
 
     try {
-      const parsed = JSON.parse(dataLines.join("\n"));
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
-      const payload = parsed as Record<string, unknown>;
+      const payload: unknown = JSON.parse(dataLines.join("\n"));
+      if (!isRecord(payload)) return;
       notePayload(payload, typeof payload.type === "string" ? payload.type : eventType);
     } catch {
       // A partial/malformed frame is not evidence of a completed tool handoff.

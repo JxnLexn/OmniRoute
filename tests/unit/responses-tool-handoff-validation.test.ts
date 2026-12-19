@@ -58,3 +58,15 @@ test("malformed or incomplete items never qualify despite a matching done event"
     assert.equal(watcher.note(frame("response.output_item.done", { item })), false);
   }
 });
+
+test("non-object frames leave a pending handoff intact for a later event", () => {
+  const watcher = createCompletedResponsesToolHandoffWatcher();
+  const item = { type: "function_call", call_id: "call", name: "tool", arguments: "{}" };
+  assert.equal(watcher.note(frame("response.output_item.done", { item })), false);
+  const event = "event: response.function_call_arguments.done\n";
+  const done = { call_id: "call", arguments: "{}" };
+  for (const payload of [null, true, 1, "invalid", [done]]) {
+    assert.equal(watcher.note(event + "data: " + JSON.stringify(payload) + "\n\n"), false);
+  }
+  assert.equal(watcher.note(event + "data: " + JSON.stringify(done) + "\n\n"), true);
+});
