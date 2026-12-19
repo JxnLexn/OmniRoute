@@ -151,3 +151,14 @@ test("a pasted key with a ZWSP reaches a real loopback server instead of a ByteS
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("cleaning one header preserves non-string values in the copied record", () => {
+  const metadata = Object.freeze({ label: "untouched\u200b" });
+  const input = Object.freeze({ "x-label": "visible\u200b", "x-meta": metadata, "x-count": 0 });
+  const result = sanitizeHeaderValues(input);
+  assert.notEqual(result, input);
+  assert.equal(result["x-label"], "visible");
+  assert.equal(result["x-meta"], metadata);
+  assert.equal(result["x-count"], 0);
+  assert.equal(input["x-label"], "visible\u200b");
+});

@@ -82,7 +82,8 @@ export function sanitizeHeaderValues<T extends SanitizableHeaders>(headers: T): 
   }
 
   let out: Record<string, unknown> | null = null;
-  for (const [name, value] of Object.entries(headers)) {
+  const entries: [string, unknown][] = Object.entries(headers);
+  for (const [name, value] of entries) {
     const cleaned = cleanValue(value);
     if (cleaned !== value) {
       out ??= { ...(headers as Record<string, unknown>) };
