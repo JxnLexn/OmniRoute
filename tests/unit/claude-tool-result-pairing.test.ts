@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { FORMATS } from "../../open-sse/translator/formats.ts";
 import { translateRequest } from "../../open-sse/translator/index.ts";
 import { prepareClaudeRequest } from "../../open-sse/translator/helpers/claudeHelper.ts";
+import { unpairedClaudeToolResultText } from "../../open-sse/translator/helpers/claudeToolResultText.ts";
 import { resetDbInstance } from "../../src/lib/db/core.ts";
 
 test.after(() => resetDbInstance());
@@ -150,4 +151,28 @@ describe("Claude tool result pairing", () => {
       },
     ]);
   });
+});
+
+test("unpaired results without an id retain only readable content in source order", () => {
+  const content = [
+    "first",
+    null,
+    42,
+    { type: "text", text: false },
+    { type: "image", text: "ignored" },
+    { type: "text", text: "last" },
+  ];
+  assert.deepEqual(unpairedClaudeToolResultText("", content), {
+    type: "text",
+    text: "[Unpaired tool result unknown]\nfirst\nlast",
+  });
+});
+
+test("missing result content keeps the call label without a trailing newline", () => {
+  for (const content of [undefined, null, "", { type: "text" }]) {
+    assert.deepEqual(unpairedClaudeToolResultText("call-empty", content), {
+      type: "text",
+      text: "[Unpaired tool result call-empty]",
+    });
+  }
 });
