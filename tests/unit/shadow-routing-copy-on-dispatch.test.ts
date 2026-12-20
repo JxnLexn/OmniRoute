@@ -61,12 +61,14 @@ test("single shadow target receives the synchronous snapshot without modifying c
   const body = requestBody();
   const { done, log, failures } = completionLogger(1);
   let observedContent = "";
+  let dispatchedTarget: unknown;
   scheduleShadowRouting(
     combo,
     config,
     body,
     [target("shadow-one")],
-    async (request, model) => {
+    async (request, model, dispatched) => {
+      dispatchedTarget = dispatched;
       assert.equal(model, "shadow-one");
       const messages = request.messages as Array<{ content: string }>;
       observedContent = messages[0].content;
@@ -83,6 +85,10 @@ test("single shadow target receives the synchronous snapshot without modifying c
   body.messages[0].content = "caller changed after scheduling";
   await done;
   assert.deepEqual(failures, [], "shadow executor must not fail silently");
+  assert.partialDeepStrictEqual(dispatchedTarget, {
+    trafficType: "shadow",
+    failoverBeforeRetry: true,
+  });
   assert.equal(observedContent, "original");
   assert.equal(body.messages[0].content, "caller changed after scheduling");
   assert.equal(body.tools[0].function.name, "read_file");
