@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { z } from "zod";
+
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-siliconflow-sync-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
 
@@ -17,7 +19,12 @@ const { buildModelSyncInternalHeaders } =
 
 const originalFetch = globalThis.fetch;
 
-type JsonBody = Record<string, unknown>;
+const discoveryFailure = z.strictObject({
+  kind: z.string(),
+  upstreamStatus: z.number(),
+  contentType: z.string(),
+  bodyShape: z.string(),
+});
 
 async function resetStorage() {
   globalThis.fetch = originalFetch;
@@ -27,7 +34,7 @@ async function resetStorage() {
 }
 
 async function seedSiliconFlowConnection() {
-  return providersDb.createProviderConnection({
+  const connection = await providersDb.createProviderConnection({
     provider: "siliconflow",
     authType: "apikey",
     name: `siliconflow-${Math.random().toString(16).slice(2, 8)}`,
@@ -36,6 +43,8 @@ async function seedSiliconFlowConnection() {
     testStatus: "active",
     providerSpecificData: { baseUrl: "https://api.siliconflow.cn/v1" },
   });
+  assert.ok(connection && typeof connection.id === "string");
+  return connection;
 }
 
 async function callSyncRoute(connectionId: string) {
@@ -64,7 +73,7 @@ test("sync-models rejects local catalog fallback and preserves existing SiliconF
     { id: "remote-existing", name: "Remote Existing" },
   ]);
 
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     if (String(url).includes("__readiness_probe__")) {
       return new Response("", { status: 404 });
     }
@@ -85,7 +94,9 @@ test("sync-models rejects local catalog fallback and preserves existing SiliconF
   };
 
   const response = await callSyncRoute(connection.id);
-  const body = (await response.json()) as JsonBody;
+  const body = z
+    .object({ source: z.string(), error: z.string(), discoveryFailure })
+    .parse(await response.json());
 
   assert.equal(response.status, 502);
   assert.equal(body.source, "local_catalog");
@@ -101,7 +112,7 @@ test("sync-models rejects local catalog fallback and preserves existing SiliconF
   assert.equal(logs.length, 1);
   const detail = await callLogs.getCallLogById(logs[0].id);
   assert.deepEqual(
-    (detail?.responseBody as JsonBody | null)?.discoveryFailure,
+    z.object({ discoveryFailure }).parse(detail?.responseBody).discoveryFailure,
     body.discoveryFailure
   );
 
@@ -118,7 +129,7 @@ test("sync-models rejects local catalog fallback and preserves existing SiliconF
 test("sync-models persists SiliconFlow models from API discovery", async () => {
   const connection = await seedSiliconFlowConnection();
 
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     if (String(url).includes("__readiness_probe__")) {
       return new Response("", { status: 404 });
     }
@@ -135,7 +146,7 @@ test("sync-models persists SiliconFlow models from API discovery", async () => {
   };
 
   const response = await callSyncRoute(connection.id);
-  const body = (await response.json()) as JsonBody;
+  const body = z.object({ ok: z.boolean(), syncedModels: z.number() }).parse(await response.json());
 
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
