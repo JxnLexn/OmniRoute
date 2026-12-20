@@ -12,8 +12,16 @@ type JsonRecord = Record<string, unknown>;
 
 const TOOL_NAME_PREFIX_SEPARATOR = ".";
 
-function asRecord(value: unknown): JsonRecord | null {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonRecord) : null;
+function isRecord(value: unknown): value is JsonRecord {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isList(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
+function isMap(value: unknown): value is ReadonlyMap<unknown, unknown> {
+  return value instanceof Map;
 }
 
 function addName(names: Set<string>, value: unknown) {
@@ -29,17 +37,20 @@ function addName(names: Set<string>, value: unknown) {
  * Returns null when the body declares no tools.
  */
 export function collectDeclaredToolNames(body: unknown): Set<string> | null {
-  const tools = asRecord(body)?.tools;
-  if (!Array.isArray(tools)) return null;
+  if (!isRecord(body)) return null;
+  const { tools } = body;
+  if (!isList(tools)) return null;
 
   const names = new Set<string>();
-  for (const tool of tools) {
-    const item = asRecord(tool);
-    if (!item) continue;
-    addName(names, asRecord(item.function)?.name);
+  for (const item of tools) {
+    if (!isRecord(item)) continue;
+    const fn = item.function;
+    if (isRecord(fn)) addName(names, fn.name);
     addName(names, item.name);
-    if (item.type === "namespace" && Array.isArray(item.tools)) {
-      for (const child of item.tools) addName(names, asRecord(child)?.name);
+    if (item.type === "namespace" && isList(item.tools)) {
+      for (const child of item.tools) {
+        if (isRecord(child)) addName(names, child.name);
+      }
     }
   }
   return names.size > 0 ? names : null;
@@ -51,12 +62,7 @@ export function collectDeclaredToolNames(body: unknown): Set<string> | null {
  * a sanitizing translator restores before this seam sees them).
  */
 export function toolNameSideChannelNames(map: unknown): string[] {
-  const entries =
-    map instanceof Map
-      ? [...map.entries()]
-      : asRecord(map)
-        ? Object.entries(map as JsonRecord)
-        : [];
+  const entries = isMap(map) ? [...map.entries()] : isRecord(map) ? Object.entries(map) : [];
   const names: string[] = [];
   for (const [key, value] of entries) {
     if (typeof key === "string") names.push(key);
@@ -67,7 +73,7 @@ export function toolNameSideChannelNames(map: unknown): string[] {
 
 /** Union every non-empty string from the given sources; null when empty. */
 export function mergeDeclaredToolNames(
-  ...sources: Array<Iterable<unknown> | null | undefined>
+  ...sources: Array<Iterable<unknown, unknown, unknown> | null | undefined>
 ): Set<string> | null {
   const names = new Set<string>();
   for (const source of sources) {
