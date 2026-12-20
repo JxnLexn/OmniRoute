@@ -1,6 +1,7 @@
 import "../_setup/isolateDataDir.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { z } from "zod";
 import { measureModelCapabilities } from "../../src/lib/api/modelCapabilityProbe.ts";
 import {
   deleteModelCapabilityProbes,
@@ -10,10 +11,29 @@ import {
 import { resetDbInstance } from "../../src/lib/db/core.ts";
 import { createProviderConnection } from "../../src/lib/db/providers.ts";
 import {
+  MODEL_PROBE_CAPABILITIES,
   MODEL_PROBE_TTL_MS,
   type ModelProbeCapability,
 } from "../../src/shared/contracts/modelCapabilityProbes.ts";
 import { makeManagementSessionRequest } from "../helpers/managementSession.ts";
+
+const probeResults = z.object({
+  results: z.array(
+    z.looseObject({
+      connectionId: z.string(),
+      model: z.string(),
+      capabilities: z.partialRecord(
+        z.enum(MODEL_PROBE_CAPABILITIES),
+        z.looseObject({ verdict: z.string(), probedAt: z.number() })
+      ),
+    })
+  ),
+});
+
+async function readResults(response: Response) {
+  assert.equal(response.status, 200);
+  return probeResults.parse(await response.json()).results;
+}
 
 test.after(async () => {
   const { waitForCallLogSaves, closeCallLogSaves } =
@@ -30,6 +50,7 @@ test("persists evidence per connection and retries only transient results before
       createProviderConnection({ provider: "openai", authType: "apikey", apiKey: `test-${name}` })
     )
   );
+  assert.ok(good && expiredKey);
   assert.equal(typeof good.id, "string");
   assert.equal(typeof expiredKey.id, "string");
   const goodTarget = { connectionId: String(good.id), model };
@@ -137,7 +158,10 @@ test("the management route dispatches on the selected key, then reads and clears
     await makeManagementSessionRequest(url, { method: "POST", body: { targets: [] } })
   );
   assert.equal(malformed.status, 400);
-  assert.equal((await malformed.json()).error.message, "Invalid model capability probe targets");
+  const failure = z
+    .object({ error: z.object({ message: z.string() }) })
+    .parse(await malformed.json());
+  assert.equal(failure.error.message, "Invalid model capability probe targets");
 
   const first = await createProviderConnection({
     provider: "openai",
@@ -149,6 +173,7 @@ test("the management route dispatches on the selected key, then reads and clears
     authType: "apikey",
     apiKey: "test-route-selected",
   });
+  assert.ok(first && selected);
   assert.notEqual(first.id, selected.id);
   const target = { connectionId: String(selected.id), model: "openai/gpt-4o" };
   const providerUrl = "https://api.openai.com/v1/chat/completions";
@@ -159,7 +184,10 @@ test("the management route dispatches on the selected key, then reads and clears
       assert.equal(String(input), providerUrl);
       assert.equal(new Headers(init?.headers).get("authorization"), "Bearer test-route-selected");
       assert.equal(await shouldIsolateProbeFailures(), true);
-      const body = JSON.parse(String(init?.body));
+      assert.ok(typeof init?.body === "string");
+      const body = z
+        .object({ tools: z.array(z.unknown()).optional() })
+        .parse(JSON.parse(init.body));
       const message = body.tools?.length
         ? {
             role: "assistant",
@@ -193,31 +221,24 @@ test("the management route dispatches on the selected key, then reads and clears
       })
     );
   const response = await post();
-  assert.equal(response.status, 200);
-  const measured = (await response.json()).results[0];
+  const [measured] = await readResults(response);
+  assert.ok(measured);
+  assert.equal(measured.model, target.model);
   assert.equal(measured.connectionId, selected.id);
-  assert.equal(measured.capabilities.tools.verdict, "answered");
-  assert.equal(measured.capabilities.vision.verdict, "answered");
+  assert.equal(measured.capabilities.tools?.verdict, "answered");
+  assert.equal(measured.capabilities.vision?.verdict, "answered");
   assert.equal(providerCalls().length, 2);
   const repeated = await post();
-  assert.deepEqual((await repeated.json()).results[0], measured);
+  assert.deepEqual((await readResults(repeated))[0], measured);
   assert.equal(providerCalls().length, 2);
 
   const stored = await GET(await makeManagementSessionRequest(url));
   assert.equal(stored.headers.get("Cache-Control"), "no-store");
-  assert.ok(
-    (await stored.json()).results.some(
-      (entry: { connectionId: string }) => entry.connectionId === selected.id
-    )
-  );
+  assert.ok((await readResults(stored)).some((entry) => entry.connectionId === selected.id));
   const deleted = await DELETE(
     await makeManagementSessionRequest(url, { method: "DELETE", body: { targets: [target] } })
   );
   assert.equal(deleted.status, 200);
   const remaining = await GET(await makeManagementSessionRequest(url));
-  assert.ok(
-    !(await remaining.json()).results.some(
-      (entry: { connectionId: string }) => entry.connectionId === selected.id
-    )
-  );
+  assert.ok(!(await readResults(remaining)).some((entry) => entry.connectionId === selected.id));
 });
