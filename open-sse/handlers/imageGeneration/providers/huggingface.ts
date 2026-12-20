@@ -8,6 +8,25 @@
 import { saveCallLog } from "../../imageResult.ts";
 import { sanitizeErrorMessage } from "../../../utils/error.ts";
 
+type HuggingFaceImageRequest = {
+  model: string;
+  provider: string;
+  providerConfig: { baseUrl: string };
+  body: Record<string, unknown>;
+  credentials?: { apiKey?: string; accessToken?: string } | null;
+  log?: {
+    info(category: string, message: string): void;
+    error(category: string, message: string): void;
+  } | null;
+};
+
+type HuggingFaceImageResult =
+  | {
+      success: true;
+      data: { created: number; data: { b64_json: string; revised_prompt: string }[] };
+    }
+  | { success: false; status: number; error: string };
+
 export async function handleHuggingFaceImageGeneration({
   model,
   provider,
@@ -15,7 +34,7 @@ export async function handleHuggingFaceImageGeneration({
   body,
   credentials,
   log,
-}) {
+}: HuggingFaceImageRequest): Promise<HuggingFaceImageResult> {
   const startTime = Date.now();
   const token = credentials?.apiKey || credentials?.accessToken || "";
   const prompt = typeof body.prompt === "string" ? body.prompt : String(body.prompt ?? "");
@@ -70,8 +89,14 @@ export async function handleHuggingFaceImageGeneration({
         data: [{ b64_json: Buffer.from(buf).toString("base64"), revised_prompt: prompt }],
       },
     };
-  } catch (err) {
-    if (log) log.error("IMAGE", `${provider} fetch error: ${err.message}`);
+  } catch (err: unknown) {
+    // Nullish rejection reasons previously failed on message access before logging.
+    if (err == null) throw new TypeError(`Cannot read properties of ${err} (reading 'message')`);
+    const message =
+      (typeof err === "object" || typeof err === "function") && "message" in err
+        ? err.message
+        : undefined;
+    if (log) log.error("IMAGE", `${provider} fetch error: ${message}`);
     saveCallLog({
       method: "POST",
       path: "/v1/images/generations",
@@ -79,12 +104,12 @@ export async function handleHuggingFaceImageGeneration({
       model: `${provider}/${model}`,
       provider,
       duration: Date.now() - startTime,
-      error: err.message,
+      error: message,
     }).catch(() => {});
     return {
       success: false,
       status: 502,
-      error: `Image provider error: ${sanitizeErrorMessage((err as Error).message || err)}`,
+      error: `Image provider error: ${sanitizeErrorMessage(message || err)}`,
     };
   }
 }
