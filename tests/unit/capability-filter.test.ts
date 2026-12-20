@@ -14,6 +14,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  buildCapabilityMismatchMessage,
   checkRequestCapabilityFit,
   deriveRequestCapabilityRequirements,
   type RequestCapabilityRequirements,
@@ -271,4 +272,51 @@ test("error responses use buildErrorBody and do not leak stack traces", () => {
       assert.equal(body.error.type, "invalid_request_error");
     });
   });
+});
+test("nested image sources and inline data require vision while audio does not", () => {
+  for (const part of [
+    { source: { media_type: "IMAGE/PNG" } },
+    { input_image: "photo" },
+    "data:image/png;base64,AA==",
+  ]) {
+    assert.equal(
+      deriveRequestCapabilityRequirements({ input: [{ content: [part] }] }).requiresVision,
+      true
+    );
+  }
+  assert.equal(
+    deriveRequestCapabilityRequirements({
+      input: [{ source: { media_type: "audio/wav" } }, null, 42],
+    }).requiresVision,
+    false
+  );
+});
+
+test("legacy functions require tools and output budgets use the larger rounded limit", () => {
+  const body = { functions: [{ name: "forecast" }], tools: [] };
+  const base = deriveRequestCapabilityRequirements(body);
+  assert.equal(base.requiresTools, true);
+  const limited = deriveRequestCapabilityRequirements({
+    ...body,
+    max_tokens: 10,
+    max_completion_tokens: 12.1,
+  });
+  assert.equal(limited.requiredContextTokens, base.requiredContextTokens + 13);
+  const invalid = deriveRequestCapabilityRequirements({
+    ...body,
+    max_tokens: -1,
+    max_completion_tokens: Infinity,
+  });
+  assert.equal(invalid.requiredContextTokens, base.requiredContextTokens);
+});
+
+test("context errors identify the target and unknown reasons use the provider fallback", () => {
+  assert.equal(
+    buildCapabilityMismatchMessage("context_window", "sample", "large"),
+    "Request exceeds the context window for sample/large"
+  );
+  assert.equal(
+    buildCapabilityMismatchMessage("unknown", "sample", null),
+    "Provider 'sample' does not support the required capabilities"
+  );
 });
