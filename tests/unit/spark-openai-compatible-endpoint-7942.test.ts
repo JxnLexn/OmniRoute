@@ -50,3 +50,21 @@ test("#7942: free-model catalog's sparkdesk row references a model the registry 
     );
   }
 });
+
+test("Spark HTTP catalogs keep Max variants exclusive to iFlytek and preserve model order", () => {
+  const ids = sparkdeskProvider.models.map((model) => model.id);
+  assert.deepEqual(ids, ["4.0Ultra", "generalv3", "pro-128k", "lite"]);
+  assert.deepEqual(
+    iflytekProvider.models.map((model) => model.id),
+    ["4.0Ultra", "generalv3.5", "max-32k", "generalv3", "pro-128k", "lite"]
+  );
+  assert.deepEqual(
+    sparkdeskProvider.models.map((model) => model.contextLength),
+    [32768, 8192, 131072, 4096]
+  );
+  for (const model of sparkdeskProvider.models) {
+    const counterpart = iflytekProvider.models.find((other) => other.id === model.id);
+    assert.deepEqual(counterpart, model);
+    assert.notEqual(counterpart, model);
+  }
+});

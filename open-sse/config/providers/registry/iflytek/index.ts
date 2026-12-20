@@ -1,3 +1,4 @@
+import { buildSparkHttpModels } from "../../sparkHttpModels.ts";
 import type { RegistryEntry } from "../../shared.ts";
 
 export const iflytekProvider: RegistryEntry = {
@@ -14,12 +15,8 @@ export const iflytekProvider: RegistryEntry = {
   // cannot serve this `format: "openai"` / `authHeader: "bearer"` entry.
   // Model ids are the `domain` values accepted by the HTTP endpoint:
   // generalv3.5 = Max (current); 4.0Ultra is case-sensitive.
-  models: [
-    { id: "4.0Ultra", name: "Spark 4.0 Ultra", contextLength: 32768 },
+  models: buildSparkHttpModels([
     { id: "generalv3.5", name: "Spark Max (V3.5)" },
     { id: "max-32k", name: "Spark Max 32K", contextLength: 32768 },
-    { id: "generalv3", name: "Spark Pro", contextLength: 8192 },
-    { id: "pro-128k", name: "Spark Pro 128K", contextLength: 131072 },
-    { id: "lite", name: "Spark Lite", contextLength: 4096 },
-  ],
+  ]),
 };

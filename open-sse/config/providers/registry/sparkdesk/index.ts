@@ -1,3 +1,4 @@
+import { buildSparkHttpModels } from "../../sparkHttpModels.ts";
 import type { RegistryEntry } from "../../shared.ts";
 
 export const sparkdeskProvider: RegistryEntry = {
@@ -14,10 +15,5 @@ export const sparkdeskProvider: RegistryEntry = {
   // cannot serve this `format: "openai"` / `authHeader: "bearer"` entry.
   // Model ids are the `domain` values accepted by the HTTP endpoint. `spark-x` is
   // rejected: it lives on separate /v2 (X1.5) and /x2 (X2) endpoints.
-  models: [
-    { id: "4.0Ultra", name: "Spark 4.0 Ultra", contextLength: 32768 },
-    { id: "generalv3", name: "Spark Pro", contextLength: 8192 },
-    { id: "pro-128k", name: "Spark Pro 128K", contextLength: 131072 },
-    { id: "lite", name: "Spark Lite", contextLength: 4096 },
-  ],
+  models: buildSparkHttpModels(),
 };
