@@ -13,6 +13,8 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
+import type { ReasoningStreamTracker } from "../../open-sse/utils/responsesReasoningObservation.ts";
 import { getDbInstance, resetDbInstance } from "../../src/lib/db/core.ts";
 import { saveCallLog } from "../../src/lib/usage/callLogs.ts";
 
@@ -30,6 +32,19 @@ test.after(() => {
   } catch {
     // best-effort handle release (per DB-handle hang rule)
   }
+});
+
+const sourceRow = z.object({ reasoning_source: z.string().nullable() });
+const encryptedRow = sourceRow.extend({
+  reasoning_encrypted: z.number().nullable(),
+  reasoning_duration_ms: z.number().nullable(),
+});
+const tokenCount = z.number().nullable();
+const snapshotRow = encryptedRow.extend({ tokens_reasoning: tokenCount });
+const usageRow = sourceRow.extend({ tokens_reasoning: tokenCount });
+const streamRow = encryptedRow.extend({
+  reasoning_effort_requested: z.string().nullable(),
+  reasoning_effort_upstream: z.string().nullable(),
 });
 
 function opaqueReasoningItem() {
@@ -65,18 +80,13 @@ test("saveCallLog records reasoning_source=encrypted for opaque reasoning item",
     },
   });
 
-  const row = db
-    .prepare(
-      "SELECT tokens_reasoning, reasoning_source, reasoning_encrypted, reasoning_duration_ms FROM call_logs WHERE id = ?"
-    )
-    .get(testId) as {
-    tokens_reasoning: number | null;
-    reasoning_source: string | null;
-    reasoning_encrypted: number | null;
-    reasoning_duration_ms: number | null;
-  };
-
-  assert.ok(row, "row should exist");
+  const row = snapshotRow.parse(
+    db
+      .prepare(
+        "SELECT tokens_reasoning, reasoning_source, reasoning_encrypted, reasoning_duration_ms FROM call_logs WHERE id = ?"
+      )
+      .get(testId)
+  );
   assert.equal(row.reasoning_source, "encrypted", "opaque reasoning item → source=encrypted");
   assert.equal(row.reasoning_encrypted, 1, "opaque reasoning item → flag=1");
   assert.equal(row.reasoning_duration_ms, null, "sink-side snapshot → duration NULL");
@@ -102,11 +112,9 @@ test("saveCallLog keeps reasoning_source NULL with no reasoning at all", async (
     },
   });
 
-  const row = db.prepare("SELECT reasoning_source FROM call_logs WHERE id = ?").get(testId) as {
-    reasoning_source: string | null;
-  };
-
-  assert.ok(row, "row should exist");
+  const row = sourceRow.parse(
+    db.prepare("SELECT reasoning_source FROM call_logs WHERE id = ?").get(testId)
+  );
   assert.equal(row.reasoning_source, null, "no reasoning → source stays NULL");
 });
 
@@ -132,14 +140,9 @@ test("saveCallLog keeps reasoning_source=usage when usage reports reasoning toke
     },
   });
 
-  const row = db
-    .prepare("SELECT tokens_reasoning, reasoning_source FROM call_logs WHERE id = ?")
-    .get(testId) as {
-    tokens_reasoning: number | null;
-    reasoning_source: string | null;
-  };
-
-  assert.ok(row, "row should exist");
+  const row = usageRow.parse(
+    db.prepare("SELECT tokens_reasoning, reasoning_source FROM call_logs WHERE id = ?").get(testId)
+  );
   assert.equal(row.reasoning_source, "usage", "usage-reported reasoning keeps source=usage");
   assert.equal(row.tokens_reasoning, 57, "tokens_reasoning stays usage-derived (57)");
 });
@@ -167,19 +170,13 @@ test("saveCallLog writes stream reasoningMeta (flag plus duration plus efforts)"
     upstreamRequestBody: { model: "muse-spark-model", reasoning: { effort: "xhigh" } },
   });
 
-  const row = db
-    .prepare(
-      "SELECT reasoning_source, reasoning_encrypted, reasoning_duration_ms, reasoning_effort_requested, reasoning_effort_upstream FROM call_logs WHERE id = ?"
-    )
-    .get(testId) as {
-    reasoning_source: string | null;
-    reasoning_encrypted: number | null;
-    reasoning_duration_ms: number | null;
-    reasoning_effort_requested: string | null;
-    reasoning_effort_upstream: string | null;
-  };
-
-  assert.ok(row, "row should exist");
+  const row = streamRow.parse(
+    db
+      .prepare(
+        "SELECT reasoning_source, reasoning_encrypted, reasoning_duration_ms, reasoning_effort_requested, reasoning_effort_upstream FROM call_logs WHERE id = ?"
+      )
+      .get(testId)
+  );
   assert.equal(row.reasoning_source, "encrypted", "stream flag → source=encrypted");
   assert.equal(row.reasoning_encrypted, 1, "stream flag → flag=1");
   assert.equal(row.reasoning_duration_ms, 44000, "stream duration threaded to the row");
@@ -193,7 +190,7 @@ test("observeResponsesReasoningEvent pairs added to done and flags opaque", asyn
   const { observeResponsesReasoningEvent, snapshotHasOpaqueReasoning } =
     await import("../../open-sse/utils/responsesReasoningObservation.ts");
 
-  const tracker = new Map();
+  const tracker: ReasoningStreamTracker = new Map();
   const added = observeResponsesReasoningEvent(
     tracker,
     {
