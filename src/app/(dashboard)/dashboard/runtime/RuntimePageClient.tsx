@@ -240,16 +240,28 @@ function pushFeed(prev: FeedEvent[], events: FeedEvent[]): FeedEvent[] {
   return merged.slice(0, FEED_MAX_EVENTS);
 }
 
+type RuntimeSnapshot = { health: HealthPayload | null; conns: Connection[] };
+
 // Compute new feed events by diffing previous vs next snapshot.
 // Conservative: only emit transitions (added/cleared/state-change), never
 // emit for items that simply persist between polls.
-function diffSnapshots(
-  prev: { health: HealthPayload | null; conns: Connection[] },
-  next: { health: HealthPayload | null; conns: Connection[] },
-  nowTs: number
-): FeedEvent[] {
+function diffSnapshots(prev: RuntimeSnapshot, next: RuntimeSnapshot, nowTs: number): FeedEvent[] {
   const out: FeedEvent[] = [];
 
+  appendBreakerEvents(prev, next, nowTs, out);
+  appendCooldownEvents(prev, next, nowTs, out);
+  appendLockoutEvents(prev, next, nowTs, out);
+  appendSessionEvents(prev, next, nowTs, out);
+  appendQuotaEvents(prev, next, nowTs, out);
+  return out;
+}
+
+function appendBreakerEvents(
+  prev: RuntimeSnapshot,
+  next: RuntimeSnapshot,
+  nowTs: number,
+  out: FeedEvent[]
+): void {
   // Circuit breakers
   const prevBreakers = new Map((prev.health?.providerBreakers ?? []).map((b) => [b.provider, b]));
   const nextBreakers = new Map((next.health?.providerBreakers ?? []).map((b) => [b.provider, b]));
@@ -293,7 +305,18 @@ function diffSnapshots(
       });
     }
   }
+}
 
+function cooldownLabel(conn: Connection, id: string) {
+  return conn.name || conn.email || conn.displayName || shortId(id);
+}
+
+function appendCooldownEvents(
+  prev: RuntimeSnapshot,
+  next: RuntimeSnapshot,
+  nowTs: number,
+  out: FeedEvent[]
+): void {
   // Cooldowns (per-connection rateLimitedUntil)
   const prevCooldowns = new Map(
     prev.conns
@@ -307,7 +330,7 @@ function diffSnapshots(
   );
   for (const [id, conn] of nextCooldowns) {
     if (!prevCooldowns.has(id)) {
-      const label = conn.name || conn.email || conn.displayName || shortId(id);
+      const label = cooldownLabel(conn, id);
       out.push({
         id: `cd-add-${id}-${nowTs}`,
         ts: nowTs,
@@ -319,7 +342,7 @@ function diffSnapshots(
   }
   for (const [id, conn] of prevCooldowns) {
     if (!nextCooldowns.has(id)) {
-      const label = conn.name || conn.email || conn.displayName || shortId(id);
+      const label = cooldownLabel(conn, id);
       out.push({
         id: `cd-clr-${id}-${nowTs}`,
         ts: nowTs,
@@ -329,7 +352,14 @@ function diffSnapshots(
       });
     }
   }
+}
 
+function appendLockoutEvents(
+  prev: RuntimeSnapshot,
+  next: RuntimeSnapshot,
+  nowTs: number,
+  out: FeedEvent[]
+): void {
   // Lockouts
   const prevLockKeys = new Set(Object.keys(prev.health?.lockouts ?? {}));
   const nextLockKeys = new Set(Object.keys(next.health?.lockouts ?? {}));
@@ -356,7 +386,14 @@ function diffSnapshots(
       });
     }
   }
+}
 
+function appendSessionEvents(
+  prev: RuntimeSnapshot,
+  next: RuntimeSnapshot,
+  nowTs: number,
+  out: FeedEvent[]
+): void {
   // Sessions (additions only — sessions are short-lived, deletions are noise)
   const prevSessions = new Set((prev.health?.sessions?.top ?? []).map((s) => s.sessionId));
   for (const s of next.health?.sessions?.top ?? []) {
@@ -369,49 +406,65 @@ function diffSnapshots(
       detail: s.connectionId ? `bound to ${shortId(s.connectionId, 10)}` : "no binding yet",
     });
   }
+}
 
+function quotaMonitorKey(m: QuotaMonitor) {
+  return `${m.accountId ?? ""}:${m.provider ?? ""}:${m.window ?? ""}`;
+}
+
+function appendQuotaEvents(
+  prev: RuntimeSnapshot,
+  next: RuntimeSnapshot,
+  nowTs: number,
+  out: FeedEvent[]
+): void {
   // Quota monitors (alerting / exhausted transitions)
   const prevQuota = new Map(
-    (prev.health?.quotaMonitor?.monitors ?? []).map((m) => [
-      `${m.accountId ?? ""}:${m.provider ?? ""}:${m.window ?? ""}`,
-      m,
-    ])
+    (prev.health?.quotaMonitor?.monitors ?? []).map((m) => [quotaMonitorKey(m), m])
   );
   for (const m of next.health?.quotaMonitor?.monitors ?? []) {
-    const key = `${m.accountId ?? ""}:${m.provider ?? ""}:${m.window ?? ""}`;
+    const key = quotaMonitorKey(m);
     const prevM = prevQuota.get(key);
     const prevStatus = prevM?.status;
     if (m.status === prevStatus) continue;
-    if (m.status === "exhausted") {
-      out.push({
-        id: `qe-${key}-${nowTs}`,
-        ts: nowTs,
-        kind: "quota-exhausted",
-        title: `${m.accountId ?? "?"} EXHAUSTED`,
-        detail: `${m.window ?? ""}${m.provider ? ` · ${m.provider}` : ""}`,
-      });
-    } else if (m.status === "alerting") {
-      out.push({
-        id: `qa-${key}-${nowTs}`,
-        ts: nowTs,
-        kind: "quota-alert",
-        title: `${m.accountId ?? "?"} ALERTING`,
-        detail: `${m.window ?? ""}${
-          typeof m.remainingPercent === "number" ? ` · ${Math.round(m.remainingPercent)}% left` : ""
-        }`,
-      });
-    } else if (prevStatus === "exhausted" || prevStatus === "alerting") {
-      out.push({
-        id: `qr-${key}-${nowTs}`,
-        ts: nowTs,
-        kind: "quota-recovered",
-        title: `${m.accountId ?? "?"} recovered`,
-        detail: `${m.window ?? ""} back to OK`,
-      });
-    }
+    appendQuotaTransition(m, prevStatus, key, nowTs, out);
   }
+}
 
-  return out;
+function appendQuotaTransition(
+  m: QuotaMonitor,
+  prevStatus: QuotaMonitor["status"] | undefined,
+  key: string,
+  nowTs: number,
+  out: FeedEvent[]
+): void {
+  if (m.status === "exhausted") {
+    out.push({
+      id: `qe-${key}-${nowTs}`,
+      ts: nowTs,
+      kind: "quota-exhausted",
+      title: `${m.accountId ?? "?"} EXHAUSTED`,
+      detail: `${m.window ?? ""}${m.provider ? ` · ${m.provider}` : ""}`,
+    });
+  } else if (m.status === "alerting") {
+    out.push({
+      id: `qa-${key}-${nowTs}`,
+      ts: nowTs,
+      kind: "quota-alert",
+      title: `${m.accountId ?? "?"} ALERTING`,
+      detail: `${m.window ?? ""}${
+        typeof m.remainingPercent === "number" ? ` · ${Math.round(m.remainingPercent)}% left` : ""
+      }`,
+    });
+  } else if (prevStatus === "exhausted" || prevStatus === "alerting") {
+    out.push({
+      id: `qr-${key}-${nowTs}`,
+      ts: nowTs,
+      kind: "quota-recovered",
+      title: `${m.accountId ?? "?"} recovered`,
+      detail: `${m.window ?? ""} back to OK`,
+    });
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

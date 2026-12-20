@@ -171,6 +171,39 @@ describe("RuntimePageClient", () => {
     vi.unstubAllGlobals();
   });
 
+  it("lists transitions in feed order only once across matching refreshes", async () => {
+    let changed = false;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      if (getRequestPath(input) === "/api/providers/client")
+        return jsonResponse({ connections: [] });
+      return jsonResponse({
+        providerBreakers: [
+          { provider: "demo", state: changed ? "OPEN" : "CLOSED", failureCount: 0 },
+        ],
+        lockouts: changed ? { modelA: { reason: "busy" } } : {},
+        quotaMonitor: {
+          monitors: [{ accountId: "test1", status: changed ? "exhausted" : "alerting" }],
+        },
+      });
+    });
+    await renderRuntimePage();
+    expect(document.body.textContent).not.toContain("test1 ALERTING");
+    changed = true;
+    const refresh = document.querySelector<HTMLButtonElement>('[aria-label="Refresh now"]')!;
+    await act(async () => {
+      refresh.click();
+    });
+    expect(document.body.textContent).toMatch(/demo circuit OPEN.*modelA locked.*test1 EXHAUSTED/s);
+    fetchMock.mockClear();
+    await act(async () => {
+      refresh.click();
+    });
+    expect(fetchMock).toHaveBeenCalledWith("/api/monitoring/health");
+    expect(
+      document.body.textContent?.match(/demo circuit OPEN|modelA locked|test1 EXHAUSTED/g)
+    ).toEqual(["demo circuit OPEN", "modelA locked", "test1 EXHAUSTED"]);
+  });
+
   it("renders degraded and unknown provider breaker states without crashing", async () => {
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const path = getRequestPath(input);
