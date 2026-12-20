@@ -38,7 +38,7 @@ test("lm-studio model strings resolve to the lmstudio embedding provider", () =>
 test("lmstudio routes to the configured connection baseUrl", async () => {
   const originalFetch = globalThis.fetch;
   let capturedUrl: string | null = null;
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     capturedUrl = String(url);
     return new Response(
       JSON.stringify({
@@ -63,7 +63,6 @@ test("lmstudio routes to the configured connection baseUrl", async () => {
       credentials: {
         providerSpecificData: { baseUrl: "http://192.168.1.50:1234/v1" },
       },
-      log: null,
     });
 
     assert.equal(result.success, true);
@@ -77,7 +76,7 @@ test("lmstudio routes to the configured connection baseUrl", async () => {
 test("lmstudio keeps the static localhost default without credentials", async () => {
   const originalFetch = globalThis.fetch;
   let capturedUrl: string | null = null;
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     capturedUrl = String(url);
     return new Response(
       JSON.stringify({
@@ -92,7 +91,6 @@ test("lmstudio keeps the static localhost default without credentials", async ()
     const result = await handleEmbedding({
       body: { model: "lmstudio/nomic-embed-text", input: "hello" },
       credentials: null,
-      log: null,
     });
 
     assert.equal(result.success, true);
@@ -113,12 +111,11 @@ test("lmstudio service hydrates the lm-studio connection host without requiring 
   });
 
   const originalFetch = globalThis.fetch;
-  let captured: { url: string; headers: Record<string, string> } | null = null;
-  globalThis.fetch = async (url, options = {}) => {
-    captured = {
-      url: String(url),
-      headers: (options.headers as Record<string, string>) || {},
-    };
+  let capturedUrl: string | null = null;
+  let hasAuthorization: boolean | undefined;
+  globalThis.fetch = async (url: RequestInfo | URL, options: RequestInit = {}) => {
+    capturedUrl = String(url);
+    hasAuthorization = new Headers(options.headers).has("Authorization");
     return new Response(
       JSON.stringify({
         data: [{ object: "embedding", embedding: [0.5, 0.6], index: 0 }],
@@ -138,7 +135,6 @@ test("lmstudio service hydrates the lm-studio connection host without requiring 
     globalThis.fetch = originalFetch;
   }
 
-  assert.ok(captured);
-  assert.equal(captured.url, "http://10.20.0.60:1234/v1/embeddings");
-  assert.equal(captured.headers.Authorization, undefined);
+  assert.equal(capturedUrl, "http://10.20.0.60:1234/v1/embeddings");
+  assert.equal(hasAuthorization, false);
 });
