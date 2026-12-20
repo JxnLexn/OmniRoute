@@ -22,6 +22,11 @@ const { OMNIROUTE_WEB_FETCH_FALLBACK_TOOL_NAME } =
 
 const originalWebFetchHandler = builtinSkills.web_fetch;
 
+function toolResults(result: unknown): unknown {
+  assert.ok(result && typeof result === "object" && "tool_results" in result);
+  return result.tool_results;
+}
+
 function resetRuntime() {
   skillRegistry["registeredSkills"].clear();
   skillRegistry["versionCache"].clear();
@@ -54,8 +59,9 @@ const contextWithFetchBuiltin = {
 
 test("handleToolCallExecution routes omniroute_web_fetch to the web_fetch builtin handler and returns the tool-result envelope", async () => {
   let receivedInput: unknown;
-  let receivedContext: unknown;
+  let receivedContext: Parameters<typeof originalWebFetchHandler>[1] | undefined;
   builtinSkills.web_fetch = async (input, context) => {
+    assert.ok(typeof input.url === "string");
     receivedInput = input;
     receivedContext = context;
     return {
@@ -69,7 +75,7 @@ test("handleToolCallExecution routes omniroute_web_fetch to the web_fetch builti
     };
   };
 
-  const result = await handleToolCallExecution(
+  const result: unknown = await handleToolCallExecution(
     {
       choices: [
         {
@@ -91,7 +97,7 @@ test("handleToolCallExecution routes omniroute_web_fetch to the web_fetch builti
     contextWithFetchBuiltin
   );
 
-  assert.deepEqual(result.tool_results, [
+  assert.deepEqual(toolResults(result), [
     {
       tool_call_id: "call-fetch-1",
       output: JSON.stringify({
@@ -106,8 +112,8 @@ test("handleToolCallExecution routes omniroute_web_fetch to the web_fetch builti
     },
   ]);
   assert.deepEqual(receivedInput, { url: "https://example.com" });
-  assert.equal((receivedContext as { provider?: string }).provider, "openai");
-  assert.equal((receivedContext as { model?: string }).model, "gpt-5");
+  assert.equal(receivedContext?.provider, "openai");
+  assert.equal(receivedContext?.model, "gpt-5");
 });
 
 test("an unknown tool name is left untouched when builtinToolNames does not include it (#2815 no-alias-no-dispatch)", async () => {
@@ -129,7 +135,7 @@ test("an unknown tool name is left untouched when builtinToolNames does not incl
     ],
   };
 
-  const result = await handleToolCallExecution(original, "gpt-5", {
+  const result: unknown = await handleToolCallExecution(original, "gpt-5", {
     apiKeyId: "key-a",
     sessionId: "session-1",
     requestId: "request-1",
@@ -146,7 +152,7 @@ test("an error thrown mid-fetch (e.g. an aborted request) is surfaced, not silen
     throw abortError;
   };
 
-  const result = await handleToolCallExecution(
+  const result: unknown = await handleToolCallExecution(
     {
       choices: [
         {
@@ -168,7 +174,7 @@ test("an error thrown mid-fetch (e.g. an aborted request) is surfaced, not silen
     contextWithFetchBuiltin
   );
 
-  assert.deepEqual(result.tool_results, [
+  assert.deepEqual(toolResults(result), [
     {
       tool_call_id: "call-fetch-abort",
       output: JSON.stringify({ error: "The operation was aborted" }),
