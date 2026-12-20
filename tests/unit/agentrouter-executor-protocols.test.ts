@@ -1,20 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { z } from "zod";
+
 import { DefaultExecutor } from "../../open-sse/executors/default.ts";
 import { getClaudeCodeUserAgent } from "../../src/shared/constants/claudeCodeClient.ts";
 import { DEFAULT_CODEX_CLIENT_VERSION } from "../../src/shared/constants/codexClient.ts";
 
+type CapturedRequest = { url: string; headers: Headers; body: string };
+
+function captureRequest(url: RequestInfo | URL, init: RequestInit = {}): CapturedRequest {
+  assert.ok(typeof init.body === "string", "expected a JSON request body");
+  return { url: String(url), headers: new Headers(init.headers), body: init.body };
+}
+
 test("AgentRouter default dispatch uses the Claude Code wire image and x-api-key auth", async () => {
   const originalFetch = globalThis.fetch;
-  let captured: { url: string; headers: Headers; body: string } | null = null;
+  const last: { request?: CapturedRequest } = {};
 
-  globalThis.fetch = async (url, init = {}) => {
-    captured = {
-      url: String(url),
-      headers: new Headers(init.headers),
-      body: String(init.body || ""),
-    };
+  globalThis.fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
+    last.request = captureRequest(url, init);
     return new Response(JSON.stringify({ ok: true }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
@@ -37,6 +42,7 @@ test("AgentRouter default dispatch uses the Claude Code wire image and x-api-key
     globalThis.fetch = originalFetch;
   }
 
+  const captured = last.request;
   assert.ok(captured);
   assert.equal(captured.url, "https://agentrouter.org/v1/messages?beta=true");
   assert.equal(captured.headers.get("x-api-key"), "test-agentrouter-key");
@@ -48,14 +54,10 @@ test("AgentRouter default dispatch uses the Claude Code wire image and x-api-key
 
 test("AgentRouter OpenAI Chat dispatch uses Codex identity without Claude-only behavior", async () => {
   const originalFetch = globalThis.fetch;
-  let captured: { url: string; headers: Headers; body: Record<string, unknown> } | null = null;
+  const last: { request?: CapturedRequest } = {};
 
-  globalThis.fetch = async (url, init = {}) => {
-    captured = {
-      url: String(url),
-      headers: new Headers(init.headers),
-      body: JSON.parse(String(init.body || "{}")),
-    };
+  globalThis.fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
+    last.request = captureRequest(url, init);
     return new Response(JSON.stringify({ choices: [] }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
@@ -81,6 +83,7 @@ test("AgentRouter OpenAI Chat dispatch uses Codex identity without Claude-only b
     globalThis.fetch = originalFetch;
   }
 
+  const captured = last.request;
   assert.ok(captured);
   assert.equal(captured.url, "https://agentrouter.org/v1/chat/completions");
   assert.equal(captured.headers.get("authorization"), "Bearer test-agentrouter-key");
@@ -89,20 +92,16 @@ test("AgentRouter OpenAI Chat dispatch uses Codex identity without Claude-only b
   assert.equal(captured.headers.get("originator"), "codex_cli_rs");
   assert.equal(captured.headers.get("x-app"), null);
   assert.equal(captured.headers.get("anthropic-version"), null);
-  assert.equal(captured.body.messages instanceof Array, true);
-  assert.doesNotMatch(JSON.stringify(captured.body), /x-anthropic-billing-header|cc_version=/);
+  const body = z.looseObject({ messages: z.array(z.unknown()) }).parse(JSON.parse(captured.body));
+  assert.doesNotMatch(JSON.stringify(body), /x-anthropic-billing-header|cc_version=/);
 });
 
 test("AgentRouter OpenAI Responses dispatch uses the Responses endpoint and Codex identity", async () => {
   const originalFetch = globalThis.fetch;
-  let captured: { url: string; headers: Headers; body: Record<string, unknown> } | null = null;
+  const last: { request?: CapturedRequest } = {};
 
-  globalThis.fetch = async (url, init = {}) => {
-    captured = {
-      url: String(url),
-      headers: new Headers(init.headers),
-      body: JSON.parse(String(init.body || "{}")),
-    };
+  globalThis.fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
+    last.request = captureRequest(url, init);
     return new Response(JSON.stringify({ id: "resp_1", object: "response", output: [] }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
@@ -128,6 +127,7 @@ test("AgentRouter OpenAI Responses dispatch uses the Responses endpoint and Code
     globalThis.fetch = originalFetch;
   }
 
+  const captured = last.request;
   assert.ok(captured);
   assert.equal(captured.url, "https://agentrouter.org/v1/responses");
   assert.equal(captured.headers.get("authorization"), "Bearer test-agentrouter-key");
@@ -135,6 +135,9 @@ test("AgentRouter OpenAI Responses dispatch uses the Responses endpoint and Code
   assert.equal(captured.headers.get("originator"), "codex_cli_rs");
   assert.equal(captured.headers.get("x-app"), null);
   assert.equal(captured.headers.get("anthropic-beta"), null);
-  assert.equal(captured.body.input, "Reply only OK");
-  assert.equal(captured.body.max_output_tokens, 8);
+  const body = z
+    .object({ input: z.string(), max_output_tokens: z.number() })
+    .parse(JSON.parse(captured.body));
+  assert.equal(body.input, "Reply only OK");
+  assert.equal(body.max_output_tokens, 8);
 });
