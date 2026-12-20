@@ -6,6 +6,21 @@ const { openaiToOpenAIResponsesResponse } =
 const { initState } = await import("../../open-sse/translator/index.ts");
 const { FORMATS } = await import("../../open-sse/translator/formats.ts");
 
+interface ToolOptions {
+  customToolNames?: Set<string>;
+  toolSchemas?: Map<string, unknown>;
+  identityMap?: Map<string, { namespace: string; name: string }>;
+}
+
+interface ToolDelta {
+  tool_calls?: {
+    index: number;
+    id: string;
+    type: "function";
+    function: { name: string; arguments?: string };
+  }[];
+}
+
 /**
  * Regression coverage for the Codex/`functions.exec` report: a Responses client
  * declares a freeform tool as `type:"namespace"` `functions` + `type:"custom"`
@@ -19,14 +34,15 @@ const { FORMATS } = await import("../../open-sse/translator/formats.ts");
  * The identity ledger + custom set here mirror what the request side produces.
  */
 function collectEvents(
-  chunks,
-  { customToolNames = new Set(), toolSchemas = null, identityMap = null } = {}
+  chunks: (ReturnType<typeof chunk> | null)[],
+  { customToolNames = new Set<string>(), toolSchemas, identityMap }: ToolOptions = {}
 ) {
-  const state = initState(FORMATS.OPENAI_RESPONSES);
-  state.customToolNames = customToolNames;
-  if (toolSchemas) state.toolSchemas = toolSchemas;
-  if (identityMap) state.requestToolIdentityMap = identityMap;
-  const events = [];
+  const state = Object.assign(initState(FORMATS.OPENAI_RESPONSES), {
+    customToolNames,
+    ...(toolSchemas && { toolSchemas }),
+    ...(identityMap && { requestToolIdentityMap: identityMap }),
+  });
+  const events: unknown[] = [];
   for (const chunk of chunks) {
     const result = openaiToOpenAIResponsesResponse(chunk, state);
     if (result) events.push(...result);
@@ -34,15 +50,15 @@ function collectEvents(
   return events;
 }
 
-const chunk = (input, finish = null) => ({
+const chunk = (input: ToolDelta, finish: "tool_calls" | null = null) => ({
   id: "chatcmpl-1",
   model: "deepseek-v4.1-flash",
   choices: [{ index: 0, delta: input, finish_reason: finish }],
 });
 
-const NAME_ONLY = (name) =>
+const NAME_ONLY = (name: string) =>
   chunk({ tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name } }] });
-const ARGS_ONLY = (name, args) =>
+const ARGS_ONLY = (name: string, args: string) =>
   chunk({
     tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name, arguments: args } }],
   });
@@ -60,8 +76,21 @@ const functionsExecIdentity = new Map([
 ]);
 const functionsExecCustom = new Set(["functions__exec"]);
 
-const doneItems = (events) =>
-  events.filter((e) => e.event === "response.output_item.done").map((e) => e.data.item);
+function assertRecord(value: unknown): asserts value is Record<string, unknown> {
+  assert.ok(value !== null && typeof value === "object" && !Array.isArray(value));
+}
+
+function doneItems(events: unknown[]) {
+  const items: Record<string, unknown>[] = [];
+  for (const event of events) {
+    assertRecord(event);
+    if (event.event !== "response.output_item.done") continue;
+    assertRecord(event.data);
+    assertRecord(event.data.item);
+    items.push(event.data.item);
+  }
+  return items;
+}
 
 test("OpenAI -> Responses: a name split across deltas is accumulated before classification", () => {
   const events = collectEvents(
