@@ -5,9 +5,9 @@ const { validateProviderApiKey } = await import("../../src/lib/providers/validat
 
 test("T25: openai-compatible validation succeeds directly when /models works", async () => {
   const originalFetch = globalThis.fetch;
-  const calls = [];
+  const calls: string[] = [];
 
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     calls.push(String(url));
     return new Response(JSON.stringify({ data: [] }), { status: 200 });
   };
@@ -45,6 +45,7 @@ test("T25: /models unavailable without Model ID returns actionable guidance", as
     });
 
     assert.equal(result.valid, false);
+    assert.ok(typeof result.error === "string");
     assert.match(result.error, /Provide a Model ID/i);
     // Must stop after /models when no custom model was provided.
     assert.equal(callCount, 1);
@@ -55,9 +56,9 @@ test("T25: /models unavailable without Model ID returns actionable guidance", as
 
 test("T25: fallback chat probe detects invalid credentials with custom Model ID", async () => {
   const originalFetch = globalThis.fetch;
-  const calls = [];
+  const calls: string[] = [];
 
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     calls.push(String(url));
     if (String(url).endsWith("/models")) {
       return new Response(JSON.stringify({ error: "Not Found" }), { status: 404 });
@@ -89,7 +90,7 @@ test("T25: fallback chat probe detects invalid credentials with custom Model ID"
 test("T25: fallback chat probe treats 429 as valid credentials with warning", async () => {
   const originalFetch = globalThis.fetch;
 
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     if (String(url).endsWith("/models")) {
       throw new Error("connect ECONNREFUSED");
     }
@@ -109,6 +110,7 @@ test("T25: fallback chat probe treats 429 as valid credentials with warning", as
     assert.equal(result.valid, true);
     assert.equal(result.error, null);
     assert.equal(result.method, "chat_completions");
+    assert.ok(typeof result.warning === "string");
     assert.match(result.warning, /Rate limited/i);
   } finally {
     globalThis.fetch = originalFetch;
@@ -123,7 +125,7 @@ test("T25: fallback chat probe treats 429 as valid credentials with warning", as
 test("T25 / #2032: fallback chat probe surfaces a warning on 404 model_not_found", async () => {
   const originalFetch = globalThis.fetch;
 
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     if (String(url).endsWith("/models")) {
       return new Response(JSON.stringify({ error: "Not Found" }), { status: 404 });
     }
@@ -156,6 +158,7 @@ test("T25 / #2032: fallback chat probe surfaces a warning on 404 model_not_found
     // time rather than after the first real request gets locked out.
     assert.equal(result.valid, true);
     assert.equal(result.method, "inference_available");
+    assert.ok(typeof result.warning === "string");
     assert.match(result.warning, /model.*(?:not found|does not exist|glm-5\.2)/i);
   } finally {
     globalThis.fetch = originalFetch;
