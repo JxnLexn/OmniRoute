@@ -102,3 +102,23 @@ test("strip helper never empties contents", () => {
   assert.equal(stripTrailingGeminiModelTurns(lone).length, 1);
   assert.deepEqual(stripTrailingGeminiModelTurns([]), []);
 });
+
+test("Gemini 4 chat prefill restrictions are specific to Vertex", () => {
+  for (const model of ["gemini-4-argon", "VERTEX/Gemini-4-Argon"]) {
+    assert.equal(isGeminiTrailingModelTurnRejectingModel(model), false, model);
+    assert.equal(isGeminiTrailingModelTurnRejectingModel(model, "vertex"), true, model);
+  }
+  assert.equal(
+    isGeminiTrailingModelTurnRejectingModel("vertex/gemini-4-image-preview", "vertex"),
+    false
+  );
+  assert.equal(isGeminiTrailingModelTurnRejectingModel("vertex/gemini-3-flash"), false);
+  assert.equal(isGeminiTrailingModelTurnRejectingModel("vertex/gemini-3-flash", "vertex"), true);
+});
+
+test("direct Gemini 4 translation preserves the assistant prefill text", () => {
+  const result = openaiToGeminiRequest("gemini-4-argon", openaiPrefill, false);
+  const contents = result.contents as Contents;
+  assert.equal(lastRole(contents), "model");
+  assert.equal(contents.at(-1)?.parts[0].text, openaiPrefill.messages[1].content);
+});
