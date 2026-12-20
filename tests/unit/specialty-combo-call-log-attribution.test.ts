@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-specialty-logs-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -17,14 +18,16 @@ const { handleValidatedRerankRequestBody } = await import("../../src/app/api/v1/
 
 const originalFetch = globalThis.fetch;
 
-type AttributionRow = {
-  status: number;
-  model: string;
-  requested_model: string | null;
-  combo_name: string | null;
-};
+const attributionRow = z.object({
+  status: z.number(),
+  model: z.string(),
+  requested_model: z.string().nullable(),
+  combo_name: z.string().nullable(),
+});
 
-function latestAttribution(pathname: string): AttributionRow {
+const upstreamRequest = z.object({ query: z.string().optional(), input: z.string().optional() });
+
+function latestAttribution(pathname: string) {
   const row = core
     .getDbInstance()
     .prepare(
@@ -34,9 +37,9 @@ function latestAttribution(pathname: string): AttributionRow {
        ORDER BY timestamp DESC, rowid DESC
        LIMIT 1`
     )
-    .get(pathname) as AttributionRow | undefined;
+    .get(pathname);
   assert.ok(row, `expected a persisted ${pathname} call log`);
-  return row;
+  return attributionRow.parse(row);
 }
 
 async function flushLogs(): Promise<void> {
@@ -71,8 +74,9 @@ test.before(async () => {
     models: ["cohere/rerank-v3.5"],
   });
 
-  globalThis.fetch = async (_url, init) => {
-    const body = JSON.parse(String(init?.body || "{}")) as Record<string, unknown>;
+  globalThis.fetch = async (_url: RequestInfo | URL, init?: RequestInit) => {
+    assert.ok(typeof init?.body === "string");
+    const body = upstreamRequest.parse(JSON.parse(init.body));
     const shouldFail = body.input === "fail" || body.query === "fail";
     if (shouldFail) {
       return new Response(JSON.stringify({ message: "synthetic upstream failure" }), {
