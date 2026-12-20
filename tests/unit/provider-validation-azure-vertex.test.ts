@@ -10,12 +10,12 @@ test.afterEach(() => {
 });
 
 test("azure-openai validation accepts a successful deployments probe", async () => {
-  globalThis.fetch = async (url, init = {}) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     assert.equal(
       String(url),
       "https://my-resource.openai.azure.com/openai/deployments?api-version=2024-12-01-preview"
     );
-    assert.equal((init.headers as Record<string, string>)["api-key"], "azure-key");
+    assert.equal(new Headers(init.headers).get("api-key"), "azure-key");
     return new Response(JSON.stringify({ data: [] }), { status: 200 });
   };
 
@@ -30,9 +30,9 @@ test("azure-openai validation accepts a successful deployments probe", async () 
 });
 
 test("azure-ai validation accepts a successful v1 models probe", async () => {
-  globalThis.fetch = async (url, init = {}) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     assert.equal(String(url), "https://my-foundry.services.ai.azure.com/openai/v1/models");
-    assert.equal((init.headers as Record<string, string>)["api-key"], "azure-ai-key");
+    assert.equal(new Headers(init.headers).get("api-key"), "azure-ai-key");
     return new Response(JSON.stringify({ data: [] }), { status: 200 });
   };
 
