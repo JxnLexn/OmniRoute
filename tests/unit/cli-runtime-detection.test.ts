@@ -45,7 +45,7 @@ describe("Claude Code Windows known paths", () => {
   });
 });
 
-function createFile(dir, name, content) {
+function createFile(dir: string, name: string, content: string) {
   const filePath = path.join(dir, name);
   fs.writeFileSync(filePath, content);
   if (process.platform !== "win32") {
@@ -94,7 +94,7 @@ describe("CLI tool id compatibility aliases", () => {
 // ─── Size Threshold (30 bytes) ────────────────────────────────
 
 describe("Size threshold — checkKnownPath", () => {
-  let tmpDir;
+  let tmpDir: string;
 
   before(() => {
     tmpDir = createTempDir();
@@ -157,7 +157,7 @@ describe("Size threshold — checkKnownPath", () => {
 // ─── Healthcheck with --version ───────────────────────────────
 
 describe("Healthcheck — checkRunnable", () => {
-  let tmpDir;
+  let tmpDir: string;
 
   before(() => {
     tmpDir = createTempDir();
