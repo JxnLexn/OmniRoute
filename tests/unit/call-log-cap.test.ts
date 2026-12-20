@@ -4,23 +4,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-// Typed views over the raw sqlite rows / payload envelopes this suite inspects —
-// keeps the assertions honest without @typescript-eslint/no-explicit-any (#12146).
-type CallLogRow = {
-  name?: string;
-  cnt?: number;
-  detail_state?: string | null;
-  cache_source?: string | null;
-  has_request_body?: number;
-  has_response_body?: number;
-  has_pipeline_details?: number;
-  artifact_relpath?: string;
-  artifact_size_bytes?: number;
-  error_summary?: string | null;
-};
-type PayloadEnvelope = { body?: Record<string, unknown> };
-type PayloadMap = { providerResponse?: PayloadEnvelope; clientResponse?: PayloadEnvelope };
-
 import { useDecollidedMigrationsDir } from "./helpers/decollidedMigrationsDir.ts";
 
 useDecollidedMigrationsDir();
@@ -50,7 +33,70 @@ function restorePipelineEnv() {
   }
 }
 
-function insertCallLog(row) {
+type CallLogFixture = {
+  id: string;
+  timestamp: string;
+  method: string;
+  path: string;
+  status: number;
+  model: string;
+  provider: string;
+  account: string;
+  requested_model?: string;
+  connection_id?: string;
+  duration?: number;
+  tokens_in?: number;
+  tokens_out?: number;
+  source_format?: string;
+  target_format?: string;
+  api_key_id?: string;
+  api_key_name?: string;
+  combo_name?: string;
+  combo_step_id?: string;
+  combo_execution_key?: string;
+  error_summary?: string;
+  detail_state?: string;
+  artifact_relpath?: string;
+  has_request_body?: 0 | 1;
+  has_response_body?: 0 | 1;
+};
+
+function assertRecord(value: unknown): asserts value is Record<string, unknown> {
+  assert.ok(value !== null && typeof value === "object" && !Array.isArray(value));
+}
+
+function expectRecord(value: unknown) {
+  assertRecord(value);
+  return value;
+}
+
+function pipelineBody(envelope: unknown) {
+  return expectRecord(expectRecord(envelope).body);
+}
+
+function artifactPathFor(row: Record<string, unknown>) {
+  const relativePath = row.artifact_relpath;
+  assert.ok(typeof relativePath === "string");
+  return path.join(TEST_DATA_DIR, "call_logs", relativePath);
+}
+
+function readArtifact(row: Record<string, unknown>) {
+  return expectRecord(JSON.parse(fs.readFileSync(artifactPathFor(row), "utf8")));
+}
+
+function artifactSize(row: Record<string, unknown>) {
+  const size = row.artifact_size_bytes;
+  assert.ok(typeof size === "number");
+  return size;
+}
+
+function payloadLength(body: unknown) {
+  const payload = expectRecord(body).payload;
+  assert.ok(typeof payload === "string");
+  return payload.length;
+}
+
+function insertCallLog(row: CallLogFixture) {
   const db = core.getDbInstance();
   db.prepare(
     `
@@ -149,19 +195,10 @@ test("saveCallLog stores only summary metadata in SQLite and writes detailed art
   assert.equal(detail?.comboName, "combo-a");
   assert.equal(detail?.comboStepId, "step-openai-a");
   assert.equal(detail?.comboExecutionKey, "combo-a:0:step-openai-a");
-  assert.equal(detail?.pipelinePayloads?.clientRawRequest?.body?.raw, true);
-  assert.equal(
-    (detail?.pipelinePayloads?.providerRequest as PayloadEnvelope | undefined)?.body?.translated,
-    true
-  );
-  assert.equal(
-    (detail?.pipelinePayloads as PayloadMap | undefined)?.providerResponse?.body?.upstream,
-    true
-  );
-  assert.equal(
-    (detail?.pipelinePayloads as PayloadMap | undefined)?.clientResponse?.body?.final,
-    true
-  );
+  assert.equal(pipelineBody(detail?.pipelinePayloads?.clientRawRequest).raw, true);
+  assert.equal(pipelineBody(detail?.pipelinePayloads?.providerRequest).translated, true);
+  assert.equal(pipelineBody(detail?.pipelinePayloads?.providerResponse).upstream, true);
+  assert.equal(pipelineBody(detail?.pipelinePayloads?.clientResponse).final, true);
   assert.match(
     detail?.artifactRelPath || "",
     /^2026-03-30\/2026-03-30T12-34-56\.789Z_req_artifact_1\.json$/
@@ -171,7 +208,7 @@ test("saveCallLog stores only summary metadata in SQLite and writes detailed art
   const columns = db
     .prepare("SELECT name FROM pragma_table_info('call_logs') ORDER BY cid")
     .all()
-    .map((row) => (row as CallLogRow).name);
+    .map((row) => expectRecord(row).name);
   assert.equal(columns.includes("request_body"), false);
   assert.equal(columns.includes("response_body"), false);
   assert.equal(columns.includes("error"), false);
@@ -184,21 +221,24 @@ test("saveCallLog stores only summary metadata in SQLite and writes detailed art
     `
     )
     .get(logId);
-  assert.equal((summaryRow as CallLogRow).detail_state, "ready");
-  assert.equal((summaryRow as CallLogRow).cache_source, "semantic");
-  assert.equal((summaryRow as CallLogRow).has_request_body, 1);
-  assert.equal((summaryRow as CallLogRow).has_response_body, 1);
-  assert.equal((summaryRow as CallLogRow).has_pipeline_details, 1);
-  assert.equal(typeof (summaryRow as CallLogRow).artifact_relpath, "string");
+  assertRecord(summaryRow);
+  assert.equal(summaryRow.detail_state, "ready");
+  assert.equal(summaryRow.cache_source, "semantic");
+  assert.equal(summaryRow.has_request_body, 1);
+  assert.equal(summaryRow.has_response_body, 1);
+  assert.equal(summaryRow.has_pipeline_details, 1);
+  assert.equal(typeof summaryRow.artifact_relpath, "string");
 
+  assert.ok(typeof detail.artifactRelPath === "string");
   const artifactPath = path.join(TEST_DATA_DIR, "call_logs", detail.artifactRelPath);
   const serializedArtifact = fs.readFileSync(artifactPath, "utf8");
-  const artifact = JSON.parse(serializedArtifact);
+  const artifact = expectRecord(JSON.parse(serializedArtifact));
   assert.equal(Buffer.byteLength(serializedArtifact), detail.artifactSizeBytes);
   assert.match(detail.artifactSha256 || "", /^[0-9a-f]{8}$/);
-  assert.equal(artifact.summary.id, logId);
-  assert.equal(artifact.summary.requestedModel, "openai/gpt-5");
-  assert.equal(artifact.summary.comboExecutionKey, "combo-a:0:step-openai-a");
+  const summary = expectRecord(artifact.summary);
+  assert.equal(summary.id, logId);
+  assert.equal(summary.requestedModel, "openai/gpt-5");
+  assert.equal(summary.comboExecutionKey, "combo-a:0:step-openai-a");
 });
 
 test("getCallLogs resolves raw account labels from provider connections", async () => {
@@ -210,6 +250,7 @@ test("getCallLogs resolves raw account labels from provider connections", async 
     accessToken: "token",
   });
 
+  assert.ok(connection);
   insertCallLog({
     id: "masked-account-log",
     timestamp: "2026-03-30T12:34:56.789Z",
@@ -267,18 +308,15 @@ test("rotateCallLogs removes expired rows and orphaned artifacts but keeps fresh
     .getDbInstance()
     .prepare("SELECT artifact_relpath FROM call_logs WHERE id = ?")
     .get("fresh-log");
-  const freshAbsPath = path.join(
-    TEST_DATA_DIR,
-    "call_logs",
-    (freshRow as CallLogRow).artifact_relpath
-  );
+  assertRecord(freshRow);
+  const freshAbsPath = artifactPathFor(freshRow);
 
   assert.equal(
-    (
+    expectRecord(
       core
         .getDbInstance()
         .prepare("SELECT COUNT(*) AS cnt FROM call_logs WHERE id = ?")
-        .get("expired-log") as CallLogRow
+        .get("expired-log")
     ).cnt,
     1
   );
@@ -289,20 +327,15 @@ test("rotateCallLogs removes expired rows and orphaned artifacts but keeps fresh
 
   const db = core.getDbInstance();
   assert.equal(
-    (
-      db
-        .prepare("SELECT COUNT(*) AS cnt FROM call_logs WHERE id = ?")
-        .get("expired-log") as CallLogRow
+    expectRecord(
+      db.prepare("SELECT COUNT(*) AS cnt FROM call_logs WHERE id = ?").get("expired-log")
     ).cnt,
     0
   );
   assert.equal(fs.existsSync(oldAbsPath), false);
   assert.equal(
-    (
-      db
-        .prepare("SELECT COUNT(*) AS cnt FROM call_logs WHERE id = ?")
-        .get("fresh-log") as CallLogRow
-    ).cnt,
+    expectRecord(db.prepare("SELECT COUNT(*) AS cnt FROM call_logs WHERE id = ?").get("fresh-log"))
+      .cnt,
     1
   );
   assert.equal(fs.existsSync(freshAbsPath), true);
@@ -459,17 +492,17 @@ test("getCallLogById falls back to legacy inline rows and request_detail_logs", 
   assert.deepEqual(detail?.requestBody, { recovered: "request" });
   assert.deepEqual(detail?.responseBody, { recovered: "response" });
   assert.deepEqual(detail?.error, { message: "legacy-error" });
-  assert.equal(detail?.pipelinePayloads?.clientRequest?.body?.from, "detail-client");
+  assert.equal(pipelineBody(detail?.pipelinePayloads?.clientRequest).from, "detail-client");
   assert.equal(
-    (detail?.pipelinePayloads?.providerRequest as PayloadEnvelope | undefined)?.body?.from,
+    pipelineBody(detail?.pipelinePayloads?.providerRequest).from,
     "detail-provider-request"
   );
   assert.equal(
-    (detail?.pipelinePayloads?.providerResponse as PayloadEnvelope | undefined)?.body?.from,
+    pipelineBody(detail?.pipelinePayloads?.providerResponse).from,
     "detail-provider-response"
   );
   assert.equal(
-    (detail?.pipelinePayloads?.clientResponse as PayloadEnvelope | undefined)?.body?.from,
+    pipelineBody(detail?.pipelinePayloads?.clientResponse).from,
     "detail-client-response"
   );
   assert.equal(detail?.hasPipelineDetails, true);
@@ -498,8 +531,9 @@ test("getCallLogById marks missing artifacts explicitly and clears stale DB poin
   const row = db
     .prepare("SELECT artifact_relpath, detail_state FROM call_logs WHERE id = ?")
     .get("missing-artifact");
-  assert.equal((row as CallLogRow).artifact_relpath, null);
-  assert.equal((row as CallLogRow).detail_state, "missing");
+  assertRecord(row);
+  assert.equal(row.artifact_relpath, null);
+  assert.equal(row.detail_state, "missing");
 });
 
 test("saveCallLog keeps large payloads out of SQLite while preserving explicit detail export", async () => {
@@ -528,24 +562,21 @@ test("saveCallLog keeps large payloads out of SQLite while preserving explicit d
     `
     )
     .get("artifact-only-large-payload");
-  assert.equal((row as CallLogRow).detail_state, "ready");
-  assert.equal((row as CallLogRow).has_request_body, 1);
-  assert.equal(typeof (row as CallLogRow).artifact_relpath, "string");
-  assert.equal((row as CallLogRow).error_summary, "upstream unavailable");
+  assertRecord(row);
+  assert.equal(row.detail_state, "ready");
+  assert.equal(row.has_request_body, 1);
+  assert.equal(typeof row.artifact_relpath, "string");
+  assert.equal(row.error_summary, "upstream unavailable");
 
-  const artifactPath = path.join(TEST_DATA_DIR, "call_logs", (row as CallLogRow).artifact_relpath);
-  const artifact = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
-  assert.equal(artifact.requestBody.payload.length, requestBody.payload.length);
+  const artifact = readArtifact(row);
+  assert.equal(payloadLength(artifact.requestBody), requestBody.payload.length);
 
   const detail = await callLogs.getCallLogById("artifact-only-large-payload");
-  assert.equal(detail?.requestBody?.payload.length, requestBody.payload.length);
+  assert.equal(payloadLength(detail?.requestBody), requestBody.payload.length);
 
   const exported = await callLogs.exportCallLogsSince("2026-03-31T00:00:00.000Z");
   assert.equal(exported.length, 1);
-  assert.equal(
-    (exported[0] as { requestBody: { payload: string } }).requestBody.payload.length,
-    requestBody.payload.length
-  );
+  assert.equal(payloadLength(expectRecord(exported[0]).requestBody), requestBody.payload.length);
 });
 
 test("saveCallLog truncates oversized call log artifacts for storage", async () => {
@@ -579,15 +610,15 @@ test("saveCallLog truncates oversized call log artifacts for storage", async () 
     `
     )
     .get("truncated-artifact");
-  assert.equal((row as CallLogRow).detail_state, "ready");
-  assert.ok((row as CallLogRow).artifact_size_bytes <= 512 * 1024);
+  assertRecord(row);
+  assert.equal(row.detail_state, "ready");
+  assert.ok(artifactSize(row) <= 512 * 1024);
 
-  const artifactPath = path.join(TEST_DATA_DIR, "call_logs", (row as CallLogRow).artifact_relpath);
-  const artifact = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
+  const artifact = readArtifact(row);
   assert.deepEqual(artifact.requestBody, { payload: "request" });
   assert.deepEqual(artifact.responseBody, { output: "response" });
   assert.equal(artifact.error, null);
-  assert.deepEqual(artifact.pipeline.streamChunks, {
+  assert.deepEqual(expectRecord(artifact.pipeline).streamChunks, {
     provider: ["[stream chunks omitted: call log artifact size limit exceeded]"],
     openai: ["[stream chunks omitted: call log artifact size limit exceeded]"],
     client: ["[stream chunks omitted: call log artifact size limit exceeded]"],
@@ -622,11 +653,11 @@ test("saveCallLog omits oversized non-stream pipeline payloads to enforce artifa
     `
     )
     .get("truncated-pipeline-artifact");
-  assert.equal((row as CallLogRow).detail_state, "ready");
-  assert.ok((row as CallLogRow).artifact_size_bytes <= 512 * 1024);
+  assertRecord(row);
+  assert.equal(row.detail_state, "ready");
+  assert.ok(artifactSize(row) <= 512 * 1024);
 
-  const artifactPath = path.join(TEST_DATA_DIR, "call_logs", (row as CallLogRow).artifact_relpath);
-  const artifact = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
+  const artifact = readArtifact(row);
   assert.deepEqual(artifact.requestBody, { payload: "request" });
   assert.deepEqual(artifact.responseBody, { output: "response" });
   assert.deepEqual(artifact.pipeline, {
@@ -666,11 +697,11 @@ test("saveCallLog honors CALL_LOG_PIPELINE_MAX_SIZE_KB for pipeline artifacts", 
     `
     )
     .get("configured-pipeline-artifact-cap");
-  assert.equal((row as CallLogRow).detail_state, "ready");
-  assert.ok((row as CallLogRow).artifact_size_bytes <= 8 * 1024);
+  assertRecord(row);
+  assert.equal(row.detail_state, "ready");
+  assert.ok(artifactSize(row) <= 8 * 1024);
 
-  const artifactPath = path.join(TEST_DATA_DIR, "call_logs", (row as CallLogRow).artifact_relpath);
-  const artifact = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
+  const artifact = readArtifact(row);
   assert.deepEqual(artifact.pipeline, {
     error: {
       _omniroute_truncated: true,
@@ -708,11 +739,11 @@ test("saveCallLog falls back to a compact sentinel when the configured cap is ve
     `
     )
     .get("tiny-pipeline-artifact-cap");
-  assert.equal((row as CallLogRow).detail_state, "ready");
-  assert.ok((row as CallLogRow).artifact_size_bytes <= 1024);
+  assertRecord(row);
+  assert.equal(row.detail_state, "ready");
+  assert.ok(artifactSize(row) <= 1024);
 
-  const artifactPath = path.join(TEST_DATA_DIR, "call_logs", (row as CallLogRow).artifact_relpath);
-  const artifact = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
+  const artifact = readArtifact(row);
   assert.deepEqual(artifact, {
     schemaVersion: 5,
     _omniroute_truncated: true,
@@ -756,10 +787,10 @@ test("saveCallLog preserves a truncated error in size-limit-fallback artifacts (
     `
     )
     .get("tiny-cap-preserves-error");
-  assert.equal((row as CallLogRow).detail_state, "ready");
+  assertRecord(row);
+  assert.equal(row.detail_state, "ready");
 
-  const artifactPath = path.join(TEST_DATA_DIR, "call_logs", (row as CallLogRow).artifact_relpath);
-  const artifact = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
+  const artifact = readArtifact(row);
   assert.equal(
     artifact.error,
     upstreamError,
@@ -798,24 +829,24 @@ test("CALL_LOG_PIPELINE_MAX_SIZE_KB does not cap artifacts without pipeline deta
     `
     )
     .get("non-pipeline-artifact-ignores-pipeline-cap");
-  assert.equal((row as CallLogRow).detail_state, "ready");
-  assert.ok((row as CallLogRow).artifact_size_bytes > 8 * 1024);
+  assertRecord(row);
+  assert.equal(row.detail_state, "ready");
+  assert.ok(artifactSize(row) > 8 * 1024);
 
-  const artifactPath = path.join(TEST_DATA_DIR, "call_logs", (row as CallLogRow).artifact_relpath);
-  const artifact = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
-  assert.equal(artifact.requestBody.payload.length, requestBody.payload.length);
+  const artifact = readArtifact(row);
+  assert.equal(payloadLength(artifact.requestBody), requestBody.payload.length);
 });
 
 test("saveCallLog logs and returns when sqlite persistence throws unexpectedly", async () => {
   const db = core.getDbInstance();
   const originalPrepare = db.prepare;
   const originalConsoleError = console.error;
-  const consoleCalls = [];
+  const consoleCalls: string[] = [];
 
   db.prepare = () => {
     throw new Error("simulated sqlite prepare failure");
   };
-  console.error = (...args) => {
+  console.error = (...args: unknown[]) => {
     consoleCalls.push(args.join(" "));
   };
 
