@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import type { ClaudeRequestBody } from "../../open-sse/translator/helpers/claudeHelper.ts";
 
 // cache_control 400-class regressions on claude 5.x (2026-09-29+):
 //   1. nested cache_control inside tool_result.content[] -> hoist onto the block
@@ -9,7 +10,10 @@ import assert from "node:assert/strict";
 
 const { prepareClaudeRequest } = await import("../../open-sse/translator/helpers/claudeHelper.ts");
 
-/** @typedef {{ type?: string; text?: string; cache_control?: unknown; content?: unknown; tool_use_id?: string }} Block */
+test.after(async () => {
+  const { resetDbInstance } = await import("../../src/lib/db/core.ts");
+  resetDbInstance();
+});
 
 function baseBody() {
   return {
@@ -29,12 +33,30 @@ function baseBody() {
   };
 }
 
-function marker(ttl = undefined) {
+function marker(ttl?: "1h" | "5m") {
   return ttl ? { type: "ephemeral", ttl } : { type: "ephemeral" };
 }
 
-function toolResultMessage(body) {
-  return body.messages[2].content[0];
+function firstBlock(body: ClaudeRequestBody, index: number) {
+  const content = body.messages?.[index]?.content;
+  assert.ok(Array.isArray(content) && content.length > 0);
+  return content[0];
+}
+
+function toolResultMessage(body: ClaudeRequestBody) {
+  const block = firstBlock(body, 2);
+  assert.equal(block.type, "tool_result");
+  return block;
+}
+
+function innerMarkers(content: unknown) {
+  assert.ok(Array.isArray(content));
+  const blocks: unknown[] = content;
+  assert.ok(blocks.length > 0);
+  return blocks.map((block) => {
+    assert.ok(block && typeof block === "object");
+    return "cache_control" in block ? block.cache_control : undefined;
+  });
 }
 
 test("nested tool_result.content cache_control is hoisted onto the tool_result block", () => {
@@ -46,8 +68,8 @@ test("nested tool_result.content cache_control is hoisted onto the tool_result b
   const out = prepareClaudeRequest(body, "claude", true, "claude-opus-5-5");
   const block = toolResultMessage(out);
   assert.deepEqual(block.cache_control, marker("1h"), "marker hoisted to tool_result");
-  for (const inner of block.content) {
-    assert.equal(inner.cache_control, undefined, "inner marker stripped");
+  for (const inner of innerMarkers(block.content)) {
+    assert.equal(inner, undefined, "inner marker stripped");
   }
 });
 
@@ -57,7 +79,7 @@ test("hoist applies in non-preserve mode too (translator-injected markers)", () 
   const out = prepareClaudeRequest(body, "claude", false, "claude-opus-5-5");
   const block = toolResultMessage(out);
   assert.ok(block.cache_control, "hoisted");
-  assert.equal(block.content[0].cache_control, undefined);
+  assert.equal(innerMarkers(block.content)[0], undefined);
 });
 
 test("existing block-level cache_control is preserved, inner markers still stripped", () => {
@@ -67,7 +89,7 @@ test("existing block-level cache_control is preserved, inner markers still strip
   const out = prepareClaudeRequest(body, "claude", true, "claude-opus-5-5");
   const block = toolResultMessage(out);
   assert.deepEqual(block.cache_control, marker(), "block marker untouched");
-  assert.equal(block.content[0].cache_control, undefined, "inner stripped");
+  assert.equal(innerMarkers(block.content)[0], undefined, "inner stripped");
 });
 
 function overLimitBody() {
@@ -91,7 +113,7 @@ function overLimitBody() {
   };
 }
 
-function countMarkers(body) {
+function countMarkers(body: ClaudeRequestBody) {
   let n = 0;
   if (Array.isArray(body.system))
     n += body.system.filter((b) => b.cache_control !== undefined).length;
@@ -108,9 +130,10 @@ test("more than 4 cache_control blocks are culled, keeping the last 4", () => {
   const body = overLimitBody();
   const out = prepareClaudeRequest(body, "claude", true, "claude-opus-5-5");
   assert.equal(countMarkers(out), 4, "exactly 4 remain");
+  assert.ok(out.system?.[0]);
   assert.equal(out.system[0].cache_control, undefined, "earliest (system) culled");
-  assert.ok(out.tools[0].cache_control, "tool marker kept");
-  assert.ok(out.messages[2].content[0].cache_control, "latest user marker kept");
+  assert.ok(out.tools?.[0].cache_control, "tool marker kept");
+  assert.ok(firstBlock(out, 2).cache_control, "latest user marker kept");
 });
 
 test("4 or fewer cache_control blocks are untouched", () => {
@@ -118,7 +141,7 @@ test("4 or fewer cache_control blocks are untouched", () => {
   body.system[0].cache_control = undefined;
   const out = prepareClaudeRequest(body, "claude", true, "claude-opus-5-5");
   assert.equal(countMarkers(out), 4);
-  assert.ok(out.messages[0].content[0].cache_control);
+  assert.ok(firstBlock(out, 0).cache_control);
 });
 
 test("cap does not apply to non-caching Claude-shape providers (kimi-coding)", () => {
