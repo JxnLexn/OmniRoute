@@ -52,11 +52,8 @@ async function resolveAutoTestCombo(
   if (!isAutoComboId(comboName)) {
     return NextResponse.json({ error: "Combo not found" }, { status: 404 });
   }
-  let virtual: Record<string, unknown>;
+  let virtual: Awaited<ReturnType<typeof materializeAutoCombo>>;
   try {
-    // Spread into a fresh object so the result fits ComboRecord
-    // (Record<string, unknown>) — interfaces like VirtualAutoCombo do not
-    // get an implicit index signature.
     virtual = { ...(await materializeAutoCombo(comboName)) };
   } catch {
     return NextResponse.json({ error: "Combo not found" }, { status: 404 });
@@ -228,7 +225,7 @@ async function testComboTarget(
 
     let errorMsg = "";
     try {
-      const errBody = await res.json();
+      const errBody: unknown = await res.json();
       // A target that reached a non-isolated provider indirectly (a nested combo or alias).
       if (isChatProbeRefusal(errBody)) return skippedTarget(target);
       errorMsg = extractProviderErrorMessage(errBody, res.statusText);
@@ -308,11 +305,11 @@ async function buildJevSummaryForComboTest(
  * Sends a real chat completion request through each model in the combo
  * and only reports success when the model returns usable text content.
  */
-export async function POST(request) {
+export async function POST(request: Request) {
   const authError = await requireManagementAuth(request);
   if (authError) return authError;
 
-  let rawBody;
+  let rawBody: unknown;
   try {
     rawBody = await request.json();
   } catch {
@@ -363,7 +360,7 @@ export async function POST(request) {
     return NextResponse.json(
       buildComboTestResponse(comboName, combo, results, totalAutoCandidates, jev)
     );
-  } catch (error) {
+  } catch (error: unknown) {
     console.log("Error testing combo:", error);
     return NextResponse.json({ error: "Failed to test combo" }, { status: 500 });
   }

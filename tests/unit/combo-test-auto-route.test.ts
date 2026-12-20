@@ -77,13 +77,13 @@ function getAuto(query: string) {
 
 function stubHealthyProbes() {
   const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
-  globalThis.fetch = (async (url: unknown, init: RequestInit = {}) => {
+  globalThis.fetch = async (url: unknown, init: RequestInit = {}) => {
     calls.push({ url: String(url), body: JSON.parse(String(init.body ?? "{}")) });
     return new Response(
       JSON.stringify({ choices: [{ message: { role: "assistant", content: "OK" } }] }),
       { status: 200, headers: { "content-type": "application/json" } }
     );
-  }) as typeof fetch;
+  };
   return calls;
 }
 
@@ -137,6 +137,7 @@ test("combo test route probes a bounded slice of an auto combo's live pool", asy
     typeof body.totalCandidates === "number" && body.totalCandidates > 0,
     "expected totalCandidates to report the unbounded pool size"
   );
+  assert.ok(body.results.length <= body.totalCandidates, "probes must fit the candidate pool");
   assert.ok(body.results.length > 0, "expected at least one probe result");
   assert.ok(
     body.results.length <= testRoute.AUTO_COMBO_TEST_MAX_PROBES,
