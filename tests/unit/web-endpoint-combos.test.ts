@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { z } from "zod";
+
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-web-combos-"));
 process.env.DATA_DIR = directory;
 process.env.API_KEY_SECRET = "web-combo-test-secret";
@@ -29,7 +31,7 @@ test.after(() => {
 });
 
 async function connection(provider: string, key = "test-key") {
-  return providers.createProviderConnection({
+  const created = await providers.createProviderConnection({
     provider,
     authType: "apikey",
     apiKey: key,
@@ -37,7 +39,15 @@ async function connection(provider: string, key = "test-key") {
     isActive: true,
     testStatus: "active",
   });
+  assert.ok(created && typeof created.id === "string");
+  return created;
 }
+
+function checkedResponse(value: unknown): Response {
+  assert.ok(value instanceof Response);
+  return value;
+}
+
 function request(endpoint: string, body: Record<string, unknown>, bearer?: string) {
   return new Request(`http://localhost/api/v1/${endpoint}`, {
     method: "POST",
@@ -58,7 +68,7 @@ test("search runs a named mixed combo in configured order and never calls chat",
     models: ["openai/gpt-4o", "tavily-search/web", "serper-search/web"],
   });
   const calls: string[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     const host = new URL(String(url)).hostname;
     calls.push(host);
     if (host === "api.tavily.com")
@@ -69,10 +79,14 @@ test("search runs a named mixed combo in configured order and never calls chat",
       });
     throw new Error(`Unexpected upstream ${host}`);
   };
-  const response = await search.POST(request("search", { query: "test combo", model: "mixed" }));
+  const response = checkedResponse(
+    await search.POST(request("search", { query: "test combo", model: "mixed" }))
+  );
   assert.equal(response.status, 200, await response.clone().text());
   assert.deepEqual(calls, ["api.tavily.com", "google.serper.dev"]);
-  const body = await response.json();
+  const body = z
+    .object({ provider: z.string(), results: z.array(z.object({ url: z.string() })) })
+    .parse(await response.json());
   assert.equal(body.provider, "serper-search");
   assert.equal(body.results[0].url, "https://example.com");
 });
@@ -86,7 +100,7 @@ test("fetch filters chat and search-only targets before selecting credentials", 
     models: ["openai/gpt-4o", "serper-search/web", "tavily-search/web", "firecrawl/web"],
   });
   const calls: string[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     const host = new URL(String(url)).hostname;
     calls.push(host);
     if (host === "api.tavily.com")
@@ -95,30 +109,39 @@ test("fetch filters chat and search-only targets before selecting credentials", 
       return Response.json({ success: true, data: { markdown: "Other page" } });
     throw new Error(`Unexpected upstream ${host}`);
   };
-  const response = await fetchRoute.POST(
-    request("web/fetch", { url: "https://example.com", model: "mixed" })
+  const response = checkedResponse(
+    await fetchRoute.POST(request("web/fetch", { url: "https://example.com", model: "mixed" }))
   );
   assert.equal(response.status, 200, await response.clone().text());
   assert.deepEqual(calls, ["api.tavily.com"]);
-  assert.equal((await response.json()).content, "Extracted page");
+  assert.equal(
+    z.object({ content: z.string() }).parse(await response.json()).content,
+    "Extracted page"
+  );
 });
 
 test("direct search-only chat requests return actionable JSON rather than an empty 500", async () => {
   await connection("tavily-search");
   const chat = await import("../../src/app/api/v1/chat/completions/route.ts");
   const calls: string[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     calls.push(String(url));
     throw new Error("No upstream is allowed for a search-only chat target");
   };
-  const response = await chat.POST(
-    request("chat/completions", {
-      model: "tavily-search/web",
-      messages: [{ role: "user", content: "test" }],
-    })
+  const response = checkedResponse(
+    await chat.POST(
+      request("chat/completions", {
+        model: "tavily-search/web",
+        messages: [{ role: "user", content: "test" }],
+      })
+    )
   );
   assert.equal(response.status, 400);
-  assert.match((await response.json()).error.message, /POST \/v1\/search/);
+  assert.match(
+    z.object({ error: z.object({ message: z.string() }) }).parse(await response.json()).error
+      .message,
+    /POST \/v1\/search/
+  );
   assert.deepEqual(calls, []);
 });
 
@@ -138,10 +161,11 @@ for (const endpoint of ["search", "web/fetch"] as const) {
       ],
     });
     const key = await apiKeys.createApiKey("scoped", "test", [], {
-      allowedConnections: [a.id as string],
+      allowedConnections: [a.id],
     });
+    assert.ok(typeof key.key === "string");
     const calls: string[] = [];
-    globalThis.fetch = async (_url, init) => {
+    globalThis.fetch = async (_url: RequestInfo | URL, init?: RequestInit) => {
       calls.push(`${JSON.stringify(init?.headers)} ${String(init?.body)}`);
       return endpoint === "search"
         ? Response.json({
@@ -149,8 +173,8 @@ for (const endpoint of ["search", "web/fetch"] as const) {
           })
         : Response.json({ results: [{ raw_content: "Page" }] });
     };
-    const response = await route.POST(
-      request(endpoint, { ...payload, model: "pinned" }, key.key as string)
+    const response = checkedResponse(
+      await route.POST(request(endpoint, { ...payload, model: "pinned" }, key.key))
     );
     assert.equal(response.status, 200, await response.clone().text());
     assert.equal(calls.length, 1);
@@ -160,7 +184,7 @@ for (const endpoint of ["search", "web/fetch"] as const) {
 
   test(`${endpoint} validates named routing without making upstream calls`, async () => {
     const calls: string[] = [];
-    globalThis.fetch = async (url) => {
+    globalThis.fetch = async (url: RequestInfo | URL) => {
       calls.push(String(url));
       throw new Error("No dispatch expected");
     };
@@ -180,9 +204,9 @@ for (const endpoint of ["search", "web/fetch"] as const) {
       [{ ...payload, model: "unsupported" }, 400],
       [{ ...payload, model: "chat-only", provider: "tavily-search" }, 400],
     ] as const) {
-      const response = await route.POST(request(endpoint, body));
+      const response = checkedResponse(await route.POST(request(endpoint, body)));
       assert.equal(response.status, status, await response.clone().text());
-      assert.ok((await response.json()).error);
+      assert.ok(z.object({ error: z.unknown() }).parse(await response.json()).error);
     }
     assert.deepEqual(calls, []);
   });
@@ -202,13 +226,15 @@ test("nested execute-mode web combos retain endpoint capability", async () => {
     models: [{ id: "child-step", kind: "combo-ref", comboName: "child" }],
   });
   const calls: string[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     calls.push(new URL(String(url)).hostname);
     return Response.json({
       results: [{ title: "Nested", url: "https://example.com", content: "Nested" }],
     });
   };
-  const response = await search.POST(request("search", { query: "nested", model: "parent" }));
+  const response = checkedResponse(
+    await search.POST(request("search", { query: "nested", model: "parent" }))
+  );
   assert.equal(response.status, 200, await response.clone().text());
   assert.deepEqual(calls, ["api.tavily.com"]);
 });
@@ -221,13 +247,14 @@ test("search skips unconfigured combo entries with a named-combo key grant", asy
     models: ["tavily-search/web", "serper-search/web"],
   });
   const key = await apiKeys.createApiKey("blocked", "test", []);
+  assert.ok(typeof key.key === "string");
   const calls: string[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     calls.push(new URL(String(url)).hostname);
     return Response.json({ organic: [{ title: "Allowed", link: "https://example.com" }] });
   };
-  const response = await search.POST(
-    request("search", { query: "sparse", model: "sparse" }, key.key as string)
+  const response = checkedResponse(
+    await search.POST(request("search", { query: "sparse", model: "sparse" }, key.key))
   );
   assert.equal(response.status, 200, await response.clone().text());
   assert.deepEqual(calls, ["google.serper.dev"]);
@@ -243,13 +270,14 @@ test("a key without the requested combo grant cannot reach its providers", async
   const key = await apiKeys.createApiKey("denied", "test", [], {
     allowedCombos: ["different-combo"],
   });
+  assert.ok(typeof key.key === "string");
   const calls: string[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     calls.push(String(url));
     throw new Error("No dispatch expected");
   };
-  const response = await search.POST(
-    request("search", { query: "denied", model: "private-combo" }, key.key as string)
+  const response = checkedResponse(
+    await search.POST(request("search", { query: "denied", model: "private-combo" }, key.key))
   );
   assert.equal(response.status, 403, await response.clone().text());
   assert.deepEqual(calls, []);
@@ -267,7 +295,7 @@ test("quota failure advances to the next pinned account of the same provider", a
     ],
   });
   const calls: string[] = [];
-  globalThis.fetch = async (_url, init) => {
+  globalThis.fetch = async (_url: RequestInfo | URL, init?: RequestInit) => {
     const body = `${JSON.stringify(init?.headers)} ${String(init?.body)}`;
     calls.push(body);
     return body.includes("exhausted-account")
@@ -276,8 +304,8 @@ test("quota failure advances to the next pinned account of the same provider", a
           results: [{ title: "Recovered", url: "https://example.com", content: "Text" }],
         });
   };
-  const response = await search.POST(
-    request("search", { query: "account fallback", model: "accounts" })
+  const response = checkedResponse(
+    await search.POST(request("search", { query: "account fallback", model: "accounts" }))
   );
   assert.equal(response.status, 200, await response.clone().text());
   assert.equal(calls.length, 2);
@@ -294,17 +322,22 @@ test("fetch combo quota fallback stays within the configured provider order", as
     models: ["tavily-search/web", "firecrawl/web"],
   });
   const calls: string[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     const host = new URL(String(url)).hostname;
     calls.push(host);
     return host === "api.tavily.com"
       ? Response.json({ error: "quota exhausted" }, { status: 429 })
       : Response.json({ success: true, data: { markdown: "Recovered page" } });
   };
-  const response = await fetchRoute.POST(
-    request("web/fetch", { url: "https://example.com", model: "fetch-fallback" })
+  const response = checkedResponse(
+    await fetchRoute.POST(
+      request("web/fetch", { url: "https://example.com", model: "fetch-fallback" })
+    )
   );
   assert.equal(response.status, 200, await response.clone().text());
   assert.deepEqual(calls, ["api.tavily.com", "api.firecrawl.dev"]);
-  assert.equal((await response.json()).provider, "firecrawl");
+  assert.equal(
+    z.object({ provider: z.string() }).parse(await response.json()).provider,
+    "firecrawl"
+  );
 });
