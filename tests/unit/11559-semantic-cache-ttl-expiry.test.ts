@@ -11,7 +11,7 @@
  * survived restarts because `getCachedResponse` promotes DB rows back into the LRU.
  */
 
-import { describe, it, before, beforeEach } from "node:test";
+import { describe, it, before, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 import {
   clearCache,
@@ -20,9 +20,10 @@ import {
   getCacheStats,
   setCachedResponse,
 } from "../../src/lib/semanticCache.ts";
-import { getDbInstance } from "../../src/lib/db/core.ts";
+import type { SqliteAdapter } from "../../src/lib/db/adapters/types.ts";
+import { getDbInstance, resetDbInstance } from "../../src/lib/db/core.ts";
 
-function ensureSemanticCacheTable(db) {
+function ensureSemanticCacheTable(db: SqliteAdapter) {
   db.prepare(
     `CREATE TABLE IF NOT EXISTS semantic_cache (
       id TEXT PRIMARY KEY,
@@ -39,12 +40,13 @@ function ensureSemanticCacheTable(db) {
 }
 
 /** Midnight of the UTC day SQLite itself considers "today" — always <= `datetime('now')`. */
-function startOfSqliteToday(db): string {
-  const row = db.prepare("SELECT datetime('now') AS now").get();
-  return `${String(row.now).slice(0, 10)}T00:00:00.000Z`;
+function startOfSqliteToday(db: SqliteAdapter): string {
+  const row = db.prepare<{ now: string }>("SELECT datetime('now') AS now").get();
+  assert.ok(row, "SQLite must return the current UTC time");
+  return `${row.now.slice(0, 10)}T00:00:00.000Z`;
 }
 
-function insertRow(db, signature: string, expiresAt: string, response: unknown) {
+function insertRow(db: SqliteAdapter, signature: string, expiresAt: string, response: unknown) {
   db.prepare(
     `INSERT OR REPLACE INTO semantic_cache
        (id, signature, model, prompt_hash, response, tokens_saved, hit_count, created_at, expires_at)
@@ -62,7 +64,9 @@ function insertRow(db, signature: string, expiresAt: string, response: unknown) 
 }
 
 describe("#11559 semantic cache TTL expiry", () => {
-  let db;
+  let db: SqliteAdapter;
+
+  after(resetDbInstance);
 
   before(() => {
     db = getDbInstance();
