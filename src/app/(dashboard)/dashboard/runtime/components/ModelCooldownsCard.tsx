@@ -14,6 +14,13 @@ type CooldownItem = {
   unavailableSince: string;
 };
 
+function checkCooldownResponse(response: Response, body: unknown): void {
+  if (!response.ok) {
+    const error = body && typeof body === "object" && "error" in body ? body.error : undefined;
+    throw new Error(error ? String(error) : `HTTP ${response.status}`);
+  }
+}
+
 export default function ModelCooldownsCard() {
   const t = useTranslations("settings");
   const notify = useNotificationStore();
@@ -25,9 +32,9 @@ export default function ModelCooldownsCard() {
     try {
       const res = await fetch("/api/resilience/model-cooldowns", { cache: "no-store" });
       const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
+      checkCooldownResponse(res, json);
       setItems(Array.isArray(json.items) ? json.items : []);
-    } catch (error) {
+    } catch (error: unknown) {
       notify.error(error instanceof Error ? error.message : t("modelCooldownsLoadFailed"));
     } finally {
       setLoading(false);
@@ -54,11 +61,10 @@ export default function ModelCooldownsCard() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ provider, model }),
         });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
+        checkCooldownResponse(res, await res.json());
         notify.success(t("modelCooldownReactivated", { model: `${provider}/${model}` }));
         await load();
-      } catch (error) {
+      } catch (error: unknown) {
         notify.error(error instanceof Error ? error.message : t("modelCooldownClearFailed"));
       } finally {
         setBusyKey(null);
@@ -75,11 +81,10 @@ export default function ModelCooldownsCard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ all: true }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
+      checkCooldownResponse(res, await res.json());
       notify.success(t("modelCooldownsAllReactivated"));
       await load();
-    } catch (error) {
+    } catch (error: unknown) {
       notify.error(error instanceof Error ? error.message : t("modelCooldownsClearFailed"));
     } finally {
       setBusyKey(null);
