@@ -47,8 +47,43 @@ CREATE TABLE IF NOT EXISTS version_manager (
 );
 `;
 
-let testDb;
-let testDbPath;
+type ToolInput = Parameters<typeof versionManagerDb.upsertVersionManagerTool>[0];
+
+interface ToolRow {
+  id: number;
+  tool: string;
+  current_version: string | null;
+  installed_version: string | null;
+  pinned_version: string | null;
+  binary_path: string | null;
+  status: string;
+  pid: number | null;
+  port: number | null;
+  api_key: string | null;
+  management_key: string | null;
+  auto_update: number;
+  auto_start: number;
+  last_health_check: string | null;
+  last_update_check: string | null;
+  health_status: string | null;
+  config_overrides: string | null;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+let testDb: Database.Database;
+let testDbPath: string;
+
+function findTool(db: Database.Database, tool: string) {
+  return db.prepare<[string], ToolRow>("SELECT * FROM version_manager WHERE tool = ?").get(tool);
+}
+
+function requireToolRow(tool: string) {
+  const row = findTool(testDb, tool);
+  assert.ok(row, `expected a row for ${tool}`);
+  return row;
+}
 
 beforeEach(() => {
   testDbPath = path.join(fileTmpDir, `test-${Date.now()}.db`);
@@ -74,7 +109,7 @@ async function resetModuleStorage() {
   fs.mkdirSync(moduleDataDir, { recursive: true });
 }
 
-function upsertTool(db, data) {
+function upsertTool(db: Database.Database, data: ToolInput) {
   db.prepare(
     `
     INSERT INTO version_manager (
@@ -120,20 +155,20 @@ function upsertTool(db, data) {
       : null,
     data.errorMessage ?? null
   );
-  return db.prepare("SELECT * FROM version_manager WHERE tool = ?").get(data.tool);
+  return findTool(db, data.tool);
 }
 
-function parseConfigOverrides(value) {
+function parseConfigOverrides(value: unknown) {
   if (!value || typeof value !== "string" || value.trim() === "") return null;
   try {
-    const parsed = JSON.parse(value);
+    const parsed: unknown = JSON.parse(value);
     return typeof parsed === "object" && parsed !== null ? parsed : null;
   } catch {
     return null;
   }
 }
 
-function toTool(row) {
+function toTool(row: ToolRow | undefined) {
   if (!row) return null;
   return {
     id: row.id,
@@ -170,6 +205,7 @@ describe("db/versionManager (logic)", () => {
           status: "installed",
         })
       );
+      assert.ok(tool);
       assert.equal(tool.tool, "cliproxyapi");
       assert.equal(tool.installedVersion, "6.9.7");
       assert.equal(tool.binaryPath, "/tmp/bin/cliproxyapi");
@@ -186,6 +222,7 @@ describe("db/versionManager (logic)", () => {
       const tool = toTool(
         upsertTool(testDb, { tool: "test-tool", installedVersion: "7.0.0", status: "running" })
       );
+      assert.ok(tool);
       assert.equal(tool.installedVersion, "7.0.0");
       assert.equal(tool.status, "running");
     });
@@ -194,17 +231,20 @@ describe("db/versionManager (logic)", () => {
       const tool = toTool(
         upsertTool(testDb, { tool: "bool-test", autoUpdate: false, autoStart: true })
       );
+      assert.ok(tool);
       assert.equal(tool.autoUpdate, false);
       assert.equal(tool.autoStart, true);
     });
 
     it("should store config overrides as JSON", () => {
       const tool = toTool(upsertTool(testDb, { tool: "cfg", configOverrides: { port: 9999 } }));
+      assert.ok(tool);
       assert.deepEqual(tool.configOverrides, { port: 9999 });
     });
 
     it("should handle null config overrides", () => {
       const tool = toTool(upsertTool(testDb, { tool: "null-cfg" }));
+      assert.ok(tool);
       assert.equal(tool.configOverrides, null);
     });
 
@@ -212,6 +252,7 @@ describe("db/versionManager (logic)", () => {
       const tool = toTool(
         upsertTool(testDb, { tool: "pid-test", pid: 12345, errorMessage: "err" })
       );
+      assert.ok(tool);
       assert.equal(tool.pid, 12345);
       assert.equal(tool.errorMessage, "err");
     });
@@ -219,17 +260,13 @@ describe("db/versionManager (logic)", () => {
 
   describe("getVersionManagerTool", () => {
     it("should return null for non-existent tool", () => {
-      assert.equal(
-        toTool(testDb.prepare("SELECT * FROM version_manager WHERE tool = ?").get("ghost")),
-        null
-      );
+      assert.equal(toTool(findTool(testDb, "ghost")), null);
     });
 
     it("should return tool by name", () => {
       upsertTool(testDb, { tool: "findme", installedVersion: "1.0.0" });
-      const tool = toTool(
-        testDb.prepare("SELECT * FROM version_manager WHERE tool = ?").get("findme")
-      );
+      const tool = toTool(findTool(testDb, "findme"));
+      assert.ok(tool);
       assert.equal(tool.installedVersion, "1.0.0");
     });
   });
@@ -254,9 +291,8 @@ describe("db/versionManager (logic)", () => {
           "UPDATE version_manager SET pinned_version = ?, auto_update = ?, updated_at = datetime('now') WHERE tool = ?"
         )
         .run("6.8.0", 0, "upd");
-      const tool = toTool(
-        testDb.prepare("SELECT * FROM version_manager WHERE tool = ?").get("upd")
-      );
+      const tool = toTool(findTool(testDb, "upd"));
+      assert.ok(tool);
       assert.equal(tool.pinnedVersion, "6.8.0");
       assert.equal(tool.autoUpdate, false);
       assert.equal(tool.status, "installed");
@@ -267,9 +303,8 @@ describe("db/versionManager (logic)", () => {
       testDb
         .prepare("UPDATE version_manager SET installed_version = NULL, pid = NULL WHERE tool = ?")
         .run("nulls");
-      const tool = toTool(
-        testDb.prepare("SELECT * FROM version_manager WHERE tool = ?").get("nulls")
-      );
+      const tool = toTool(findTool(testDb, "nulls"));
+      assert.ok(tool);
       assert.equal(tool.installedVersion, null);
       assert.equal(tool.pid, null);
     });
@@ -282,10 +317,7 @@ describe("db/versionManager (logic)", () => {
         testDb.prepare("DELETE FROM version_manager WHERE tool = ?").run("del").changes,
         1
       );
-      assert.equal(
-        testDb.prepare("SELECT * FROM version_manager WHERE tool = ?").get("del"),
-        undefined
-      );
+      assert.equal(findTool(testDb, "del"), undefined);
     });
 
     it("should return 0 changes for non-existent", () => {
@@ -305,7 +337,8 @@ describe("db/versionManager (logic)", () => {
         )
         .run("healthy", "h");
       assert.equal(r.changes, 1);
-      const tool = toTool(testDb.prepare("SELECT * FROM version_manager WHERE tool = ?").get("h"));
+      const tool = toTool(findTool(testDb, "h"));
+      assert.ok(tool);
       assert.equal(tool.healthStatus, "healthy");
       assert.ok(tool.lastHealthCheck);
     });
@@ -326,10 +359,7 @@ describe("db/versionManager (logic)", () => {
       testDb
         .prepare("UPDATE version_manager SET current_version = ? WHERE tool = ?")
         .run("7.0.0", "v1");
-      assert.equal(
-        testDb.prepare("SELECT * FROM version_manager WHERE tool = ?").get("v1").current_version,
-        "7.0.0"
-      );
+      assert.equal(requireToolRow("v1").current_version, "7.0.0");
     });
 
     it("should update installed_version", () => {
@@ -337,10 +367,7 @@ describe("db/versionManager (logic)", () => {
       testDb
         .prepare("UPDATE version_manager SET installed_version = ? WHERE tool = ?")
         .run("7.0.0", "v2");
-      assert.equal(
-        testDb.prepare("SELECT * FROM version_manager WHERE tool = ?").get("v2").installed_version,
-        "7.0.0"
-      );
+      assert.equal(requireToolRow("v2").installed_version, "7.0.0");
     });
   });
 
@@ -350,7 +377,7 @@ describe("db/versionManager (logic)", () => {
       testDb
         .prepare("UPDATE version_manager SET status = ?, pid = ?, error_message = ? WHERE tool = ?")
         .run("running", 9999, "ok", "s1");
-      const row = testDb.prepare("SELECT * FROM version_manager WHERE tool = ?").get("s1");
+      const row = requireToolRow("s1");
       assert.equal(row.status, "running");
       assert.equal(row.pid, 9999);
       assert.equal(row.error_message, "ok");
@@ -361,7 +388,7 @@ describe("db/versionManager (logic)", () => {
       testDb
         .prepare("UPDATE version_manager SET status = ?, error_message = ? WHERE tool = ?")
         .run("error", "crashed", "s2");
-      const row = testDb.prepare("SELECT * FROM version_manager WHERE tool = ?").get("s2");
+      const row = requireToolRow("s2");
       assert.equal(row.status, "error");
     });
 
@@ -410,6 +437,7 @@ describe("db/versionManager (module coverage)", () => {
       configOverrides: { port: 9999 },
     });
 
+    assert.ok(inserted);
     assert.equal(inserted.tool, "cliproxyapi");
     assert.equal(inserted.autoUpdate, false);
     assert.equal(inserted.autoStart, true);
@@ -422,6 +450,7 @@ describe("db/versionManager (module coverage)", () => {
       ignoredField: "noop",
     });
 
+    assert.ok(updated);
     assert.equal(updated.installedVersion, "7.0.0");
     assert.deepEqual(updated.configOverrides, { port: 8317, host: "127.0.0.1" });
 
@@ -443,6 +472,7 @@ describe("db/versionManager (module coverage)", () => {
 
     const loaded = await versionManagerDb.getVersionManagerTool("broken-tool");
 
+    assert.ok(loaded);
     assert.equal(loaded.configOverrides, null);
     assert.equal(
       await versionManagerDb.updateVersionManagerTool("ghost", { status: "running" }),
@@ -469,6 +499,7 @@ describe("db/versionManager (module coverage)", () => {
     assert.equal(await versionManagerDb.setToolStatus("managed-tool", "error"), true);
 
     const stored = await versionManagerDb.getVersionManagerTool("managed-tool");
+    assert.ok(stored);
     assert.equal(stored.currentVersion, "1.2.3");
     assert.equal(stored.installedVersion, "1.2.0");
     assert.equal(stored.status, "error");
