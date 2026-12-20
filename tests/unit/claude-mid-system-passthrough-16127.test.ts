@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { mock } from "node:test";
 import { MockAgent, getGlobalDispatcher, setGlobalDispatcher } from "undici";
+import { z } from "zod";
 
 const testRoot = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-mid-system-16127-"));
 const previousEnv = {
@@ -35,13 +36,19 @@ const core = await import("../../src/lib/db/core.ts");
 const { handleChatCore } = await import("../../open-sse/handlers/chatCore.ts");
 const { waitForCallLogSaves, closeCallLogSaves } = await import("../../src/lib/usage/callLogs.ts");
 
-type Message = { role: string; content: string | Record<string, unknown>[] };
-type CapturedBody = {
-  model: string;
-  system: Record<string, unknown>[];
-  tools: Record<string, unknown>[];
-  messages: Message[];
-};
+const blocks = z.array(z.record(z.string(), z.unknown()));
+const messageSchema = z.looseObject({
+  role: z.string(),
+  content: z.union([z.string(), blocks]),
+});
+const capturedBody = z.object({
+  model: z.string(),
+  system: blocks,
+  tools: blocks,
+  messages: z.array(messageSchema),
+});
+type Message = z.infer<typeof messageSchema>;
+type CapturedBody = z.infer<typeof capturedBody>;
 
 const USER_AGENT = "claude-code/2.1.295";
 const INSTRUCTION = "Keep the next answer concise for turn";
@@ -51,8 +58,8 @@ function stableSystemPrefix(blocks: Record<string, unknown>[]) {
   // BaseExecutor signs the serialized body with a changing five-digit CCH token.
   // Compare every other byte, including the billing version and all cached blocks.
   const [billing, ...rest] = blocks;
-  assert.equal(typeof billing.text, "string");
-  const text = String(billing.text);
+  const text = billing.text;
+  assert.ok(typeof text === "string");
   assert.ok(text.startsWith("x-anthropic-billing-header:"));
   assert.match(text, /; cch=[a-f0-9]{5};$/);
   return [
@@ -87,13 +94,13 @@ for (const [model, supportsMidSystem] of [
 ] as const) {
   test(`${model}: appended system instructions respect upstream model support (#16127)`, async () => {
     const captured: CapturedBody[] = [];
-    globalThis.fetch = async (input, init) => {
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
       assert.equal(url.origin, "https://api.anthropic.com");
       assert.equal(url.pathname, "/v1/messages");
       assert.equal(init?.method, "POST");
-      assert.equal(typeof init.body, "string");
-      captured.push(JSON.parse(String(init.body)) as CapturedBody);
+      assert.ok(typeof init?.body === "string");
+      captured.push(capturedBody.parse(JSON.parse(init.body)));
       return Response.json({
         id: `msg_16127_${captured.length}`,
         type: "message",
@@ -136,7 +143,7 @@ for (const [model, supportsMidSystem] of [
         { role: "user", content: `Continue after file ${turn}.` }
       );
       const body = { model, max_tokens: 64, stream: false, system, tools, messages };
-      const result = await handleChatCore({
+      const result: unknown = await handleChatCore({
         body: structuredClone(body),
         modelInfo: { provider: "claude", model, extendedContext: false },
         credentials: { apiKey: "synthetic-key-16127", providerSpecificData: {} },
@@ -150,7 +157,9 @@ for (const [model, supportsMidSystem] of [
         onDisconnect() {},
         comboName: null,
       });
+      assert.ok(result && typeof result === "object" && "success" in result);
       assert.equal(result.success, true);
+      assert.ok("response" in result && result.response instanceof Response);
       await result.response.text();
       assert.equal(captured.length, turn, "each turn should produce exactly one upstream POST");
     }
