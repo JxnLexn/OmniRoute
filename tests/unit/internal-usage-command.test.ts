@@ -529,3 +529,21 @@ test("handleInternalUsageCommand ignores normal prompts", async () => {
 
   assert.equal(response, null);
 });
+
+test("extractLastUserText keeps part order and distinguishes empty text from missing text", () => {
+  const extract = (content: unknown) =>
+    extractLastUserText({ messages: [{ role: "user", content }], input: "fallback" });
+  assert.equal(
+    extract([
+      "a",
+      null,
+      { text: null, content: "b" },
+      { text: 0, content: "ignored" },
+      { text: "c" },
+    ]),
+    "abc"
+  );
+  assert.equal(extract([{ text: "" }]), "");
+  assert.equal(extract([false, ["nested"]]), "fallback");
+  assert.equal(extract({ content: "single" }), "single");
+});

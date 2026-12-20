@@ -188,29 +188,22 @@ function toNumber(value: unknown, fallback = Number.NaN): number {
   return fallback;
 }
 
+function textFromPart(part: unknown): string | null {
+  if (typeof part === "string") return part;
+  if (!isRecord(part)) return null;
+  const text = part.text ?? part.content;
+  return typeof text === "string" ? text : null;
+}
+
 function textFromContent(content: unknown): string | null {
-  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return textFromPart(content);
 
-  if (Array.isArray(content)) {
-    const parts: string[] = [];
-    for (const part of content) {
-      if (typeof part === "string") {
-        parts.push(part);
-        continue;
-      }
-      if (!isRecord(part)) continue;
-      const text = part.text ?? part.content;
-      if (typeof text === "string") parts.push(text);
-    }
-    return parts.length > 0 ? parts.join("") : null;
+  const parts: string[] = [];
+  for (const part of content) {
+    const text = textFromPart(part);
+    if (text !== null) parts.push(text);
   }
-
-  if (isRecord(content)) {
-    const text = content.text ?? content.content;
-    return typeof text === "string" ? text : null;
-  }
-
-  return null;
+  return parts.length > 0 ? parts.join("") : null;
 }
 
 function extractLastRoleText(items: unknown, role: string): string | null {
