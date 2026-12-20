@@ -2,7 +2,37 @@
 
 import { useTranslations } from "next-intl";
 
-export function getI18nOrFallback(t, key, fallback, values = undefined) {
+import type { JevComboTestSummary } from "@omniroute/open-sse/services/combo/jevTestSummary";
+
+type LabelValues = Record<string, string | number>;
+type Translator = {
+  (key: string, values?: LabelValues): string;
+  has?: (key: string) => boolean;
+};
+
+type StepLabelInput = {
+  kind?: string;
+  model?: string;
+  connectionId?: string | null;
+  providerId?: string | null;
+};
+
+type SummaryProps = {
+  results: {
+    comboType?: string;
+    totalCandidates?: number;
+    results?: unknown[];
+    strategy?: string;
+    jev?: JevComboTestSummary | null;
+  };
+};
+
+export function getI18nOrFallback(
+  t: Translator,
+  key: string,
+  fallback: string,
+  values: LabelValues | undefined = undefined
+) {
   try {
     if (typeof t.has === "function" && t.has(key)) return t(key, values);
   } catch {}
@@ -10,7 +40,7 @@ export function getI18nOrFallback(t, key, fallback, values = undefined) {
 }
 
 /** Subtitle naming the kind of target a combo editor step points at. */
-export function getComboStepKindLabel(t, entry) {
+export function getComboStepKindLabel(t: Translator, entry: StepLabelInput) {
   if (entry.kind === "combo-ref") {
     return getI18nOrFallback(t, "builderComboRefStep", "Nested combo reference");
   }
@@ -24,7 +54,7 @@ export function getComboStepKindLabel(t, entry) {
   return getI18nOrFallback(t, "builderLegacyEntry", "Legacy model entry");
 }
 
-export function AutoComboTruncatedNote({ results }) {
+export function AutoComboTruncatedNote({ results }: SummaryProps) {
   const t = useTranslations("combos");
   const tested = Array.isArray(results.results) ? results.results.length : 0;
   const total = results.totalCandidates;
@@ -43,7 +73,7 @@ export function AutoComboTruncatedNote({ results }) {
   );
 }
 
-export function ComboTestSummaryNote({ results }) {
+export function ComboTestSummaryNote({ results }: SummaryProps) {
   const t = useTranslations("combos");
   if (
     String(results?.strategy || "")

@@ -1,6 +1,9 @@
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
-import { getComboStepKindLabel } from "@/app/(dashboard)/dashboard/combos/comboPageHelpers";
+import {
+  getComboStepKindLabel,
+  getI18nOrFallback,
+} from "@/app/(dashboard)/dashboard/combos/comboPageHelpers";
 
 // The step row and the review summary share one subtitle for each step kind.
 describe("getComboStepKindLabel", () => {
@@ -26,5 +29,26 @@ describe("getComboStepKindLabel", () => {
 
   it("falls back to English when a key is missing", () => {
     assert.equal(getComboStepKindLabel(t, { model: "openai/gpt-4o" }), "Legacy model entry");
+  });
+});
+
+describe("getI18nOrFallback", () => {
+  it("passes counts to the translator when the key exists", () => {
+    const translate = Object.assign(
+      (_key: string, values?: Record<string, string | number>) =>
+        `${values?.tested}/${values?.total}`,
+      { has: () => true }
+    );
+    assert.equal(
+      getI18nOrFallback(translate, "autoComboTestTruncated", "fallback", { tested: 2, total: 5 }),
+      "2/5"
+    );
+  });
+
+  it("uses the fallback when the translator cannot check a key", () => {
+    assert.equal(
+      getI18nOrFallback(() => "translation", "key", "fallback"),
+      "fallback"
+    );
   });
 });
