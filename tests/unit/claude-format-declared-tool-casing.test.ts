@@ -234,3 +234,33 @@ describe("non-streaming OpenAI -> Claude (the JSON path OpenCode hits with strea
     assert.deepEqual(names(out), ["Read"]);
   });
 });
+describe("declared tool lookup precedence", () => {
+  it("skips malformed entries and prefers a later exact match over the first case-insensitive match", () => {
+    const tools = [
+      null,
+      [],
+      { name: 12 },
+      { name: "  " },
+      { function: { name: "  Lookup  " }, name: "ignored" },
+      { name: "lookup" },
+    ];
+    assert.equal(findDeclaredToolName(tools, "lookup"), "lookup");
+    assert.equal(findDeclaredToolName(tools, "LOOKUP"), "Lookup");
+    assert.equal(findDeclaredToolName(tools, "ignored"), null);
+  });
+
+  it("matches either side of an alias after unrelated entries and falls back on a miss", () => {
+    const aliases = new Map([
+      ["other", "OtherTool"],
+      ["find_file", "FindFile"],
+    ]);
+    const tools = [{ name: "find_file" }, { name: "Lookup" }];
+    assert.equal(restoreDeclaredToolName("FIND_FILE", aliases, tools), "FindFile");
+    assert.equal(restoreDeclaredToolName("findfile", aliases, tools), "FindFile");
+    assert.equal(restoreDeclaredToolName("lookup", aliases, tools), "Lookup");
+  });
+
+  it("keeps an empty response name empty even if a map contains an empty key", () => {
+    assert.equal(restoreDeclaredToolName("", new Map([["", "Fallback"]]), []), "");
+  });
+});
