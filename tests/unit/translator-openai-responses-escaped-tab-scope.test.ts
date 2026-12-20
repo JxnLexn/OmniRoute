@@ -1,15 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { z } from "zod";
+
 const { openaiToOpenAIResponsesResponse } =
   await import("../../open-sse/translator/response/openai-responses.ts");
 const { initState } = await import("../../open-sse/translator/index.ts");
 const { FORMATS } = await import("../../open-sse/translator/formats.ts");
 
+type ToolCallDelta = {
+  tool_calls?: Array<{
+    index: number;
+    id?: string;
+    function: { name?: string; arguments: string };
+  }>;
+};
+
+const eventEnvelope = z.object({ event: z.string(), data: z.unknown() });
+const argumentData = z.object({ arguments: z.string() });
+const toolArguments = z.object({ c: z.string() });
+
 function finalArgs(model: string, fragments: string[]): string {
   const state = initState(FORMATS.OPENAI_RESPONSES);
-  const events = [];
-  const chunk = (delta, finish = null) => ({
+  const events: unknown[] = [];
+  const chunk = (delta: ToolCallDelta, finish: "tool_calls" | null = null) => ({
     id: "c1",
     model,
     choices: [{ index: 0, delta, finish_reason: finish }],
@@ -29,8 +43,12 @@ function finalArgs(model: string, fragments: string[]): string {
       state
     ) || [])
   );
-  const done = events.find((e) => e.event === "response.function_call_arguments.done");
-  return JSON.parse(done.data.arguments).c;
+  const done = events
+    .map((event) => eventEnvelope.parse(event))
+    .find((e) => e.event === "response.function_call_arguments.done");
+  assert.ok(done, "expected completed function arguments");
+  const data = argumentData.parse(done.data);
+  return toolArguments.parse(JSON.parse(data.arguments)).c;
 }
 
 // Every two-way split of the same arguments string.
