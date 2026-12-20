@@ -40,14 +40,14 @@ describe("Gemini tool-schema sanitising", () => {
     ];
     const out = sanitizeToolInputSchemas(tools);
     assert.notEqual(out, undefined, "a payload that needed cleaning must come back changed");
-    const schema = out![0]!.inputSchema as Record<string, any>;
-    assert.equal("$schema" in schema, false);
-    assert.equal("additionalProperties" in schema, false);
-    assert.equal("additionalProperties" in schema["properties"]["nested"], false);
-    assert.equal("additionalProperties" in schema["properties"]["list"]["items"][0], false);
-    // What the schema means must survive the cleaning.
-    assert.equal(schema["properties"]["path"]["type"], "string");
-    assert.equal(schema["properties"]["nested"]["properties"]["deep"]["type"], "string");
+    assert.deepEqual(out?.[0]?.inputSchema, {
+      type: "object",
+      properties: {
+        path: { type: "string" },
+        nested: { type: "object", properties: { deep: { type: "string" } } },
+        list: { type: "array", items: [{ type: "object" }] },
+      },
+    });
   });
 
   it("leaves the caller's tools untouched", () => {
@@ -105,12 +105,14 @@ describe("the sanitiser repairs schemas without mangling them", () => {
         },
       },
     ]);
-    const schema = out![0]!.inputSchema as Record<string, any>;
-    // The keyword goes; the parameters keep their names, or `required` would
-    // point at a property the model can no longer send.
-    assert.equal("additionalProperties" in schema, false);
-    assert.deepEqual(Object.keys(schema["properties"]).sort(), ["additionalProperties", "ref"]);
-    assert.deepEqual(schema["required"], ["ref"]);
+    assert.deepEqual(out?.[0]?.inputSchema, {
+      type: "object",
+      required: ["ref"],
+      properties: {
+        ref: { type: "string", description: "a git ref" },
+        additionalProperties: { type: "boolean" },
+      },
+    });
   });
 
   it("forwards a $ref schema untouched rather than widening it to anything", () => {

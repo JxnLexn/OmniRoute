@@ -110,9 +110,12 @@ describe("Gemini sanitising on the language model", () => {
     );
     await wrapped.doGenerate({ prompt: [], tools: structuredClone(dirtyTools) } as never);
     await wrapped.doGenerate({ prompt: [], tools: structuredClone(dirtyTools) } as never);
-    const schema = (seen[0] as { tools: Array<{ inputSchema: Record<string, any> }> }).tools[0]!
-      .inputSchema;
-    assert.equal(schema["properties"]["p"]["type"], "string");
+    assert.equal(seen.length, 2);
+    for (const options of seen) {
+      assert.partialDeepStrictEqual(options, {
+        tools: [{ inputSchema: { properties: { p: { type: "string" } } } }],
+      });
+    }
     assert.equal(warnings.length, 0, "a routine cleaning is not a warning");
   });
 
