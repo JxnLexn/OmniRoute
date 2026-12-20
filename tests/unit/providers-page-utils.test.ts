@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import type { ProviderEntry } from "../../src/app/(dashboard)/dashboard/providers/providerPageUtils.ts";
+
+type TestProviderEntry = ProviderEntry<{ id: string; name?: string }>;
+
 const providerPageUtils =
   await import("../../src/app/(dashboard)/dashboard/providers/providerPageUtils.ts");
 const providerPageStorage =
@@ -9,9 +13,10 @@ const providers = await import("../../src/shared/constants/providers.ts");
 const providerCatalog = await import("../../src/lib/providers/catalog.ts");
 
 test("merged OAuth providers keep free-tier providers in the OAuth section", () => {
-  const statsCalls = [];
-  const getProviderStats = (providerId, authType) => {
-    statsCalls.push({ providerId, authType });
+  type GetStats = Parameters<typeof providerPageUtils.buildMergedOAuthProviderEntries>[2];
+  const statsCalls: Parameters<GetStats>[] = [];
+  const getProviderStats: GetStats = (providerId, authType) => {
+    statsCalls.push([providerId, authType]);
     return { total: authType === "free" ? 1 : 0 };
   };
 
@@ -41,13 +46,13 @@ test("merged OAuth providers keep free-tier providers in the OAuth section", () 
   assert.equal(freeEntry.displayAuthType, "oauth");
   assert.equal(freeEntry.toggleAuthType, "free");
   assert.equal(
-    statsCalls.some((call) => call.providerId === freeIds[0] && call.authType === "free"),
+    statsCalls.some(([id, authType]) => id === freeIds[0] && authType === "free"),
     true
   );
 });
 
 test("configured-only filter keeps only providers with saved connections", () => {
-  const entries = [
+  const entries: TestProviderEntry[] = [
     {
       providerId: "claude",
       provider: { id: "claude" },
@@ -81,7 +86,7 @@ test("configured-only filter keeps only providers with saved connections", () =>
 });
 
 test("configured-only filter keeps no-auth providers even without a saved connection (#3290)", () => {
-  const entries = [
+  const entries: TestProviderEntry[] = [
     {
       providerId: "claude",
       provider: { id: "claude" },
@@ -115,28 +120,28 @@ test("configured-only filter keeps no-auth providers even without a saved connec
 });
 
 test("compact provider entries dedupe providers and move no-auth entries to the end", () => {
-  const openRouterFromFree = {
+  const openRouterFromFree: TestProviderEntry = {
     providerId: "openrouter",
     provider: { id: "openrouter", name: "OpenRouter" },
     stats: { total: 1 },
     displayAuthType: "apikey",
     toggleAuthType: "apikey",
   };
-  const openRouterFromAggregator = {
+  const openRouterFromAggregator: TestProviderEntry = {
     providerId: "openrouter",
     provider: { id: "openrouter", name: "OpenRouter" },
     stats: { total: 1 },
     displayAuthType: "apikey",
     toggleAuthType: "apikey",
   };
-  const claude = {
+  const claude: TestProviderEntry = {
     providerId: "claude",
     provider: { id: "claude", name: "Claude" },
     stats: { total: 1 },
     displayAuthType: "oauth",
     toggleAuthType: "oauth",
   };
-  const opencode = {
+  const opencode: TestProviderEntry = {
     providerId: "opencode",
     provider: { id: "opencode", name: "OpenCode" },
     stats: { total: 0 },
@@ -157,14 +162,14 @@ test("compact provider entries dedupe providers and move no-auth entries to the 
 });
 
 test("compact provider entries prefer non-no-auth duplicates over deferred no-auth entries", () => {
-  const noAuthEntry = {
+  const noAuthEntry: TestProviderEntry = {
     providerId: "opencode",
     provider: { id: "opencode", name: "OpenCode" },
     stats: { total: 0 },
     displayAuthType: "no-auth",
     toggleAuthType: "no-auth",
   };
-  const configuredEntry = {
+  const configuredEntry: TestProviderEntry = {
     providerId: "opencode",
     provider: { id: "opencode", name: "OpenCode" },
     stats: { total: 1 },
@@ -183,7 +188,7 @@ test("compact provider entries prefer non-no-auth duplicates over deferred no-au
 });
 
 test("search filter matches provider name and id case-insensitively", () => {
-  const entries = [
+  const entries: TestProviderEntry[] = [
     {
       providerId: "claude",
       provider: { id: "claude", name: "Claude" },
@@ -246,7 +251,7 @@ test("search filter matches provider name and id case-insensitively", () => {
 });
 
 test("search and configured-only filters work together", () => {
-  const entries = [
+  const entries: TestProviderEntry[] = [
     {
       providerId: "claude",
       provider: { id: "claude", name: "Claude" },
@@ -325,11 +330,11 @@ test("first-provider hint is shown only when no providers are connected and sear
   assert.equal(providerPageUtils.shouldShowFirstProviderHint(1, ""), false);
 });
 
-test("configured-only preference storage round-trips correctly", () => {
-  const storage = new Map();
-  const mockStorage = {
+function createPreferenceStorage() {
+  const storage = new Map<string, string>();
+  const mockStorage: Pick<Storage, "getItem" | "setItem" | "removeItem"> = {
     getItem(key) {
-      return storage.has(key) ? storage.get(key) : null;
+      return storage.get(key) ?? null;
     },
     setItem(key, value) {
       storage.set(key, value);
@@ -338,6 +343,11 @@ test("configured-only preference storage round-trips correctly", () => {
       storage.delete(key);
     },
   };
+  return { storage, mockStorage };
+}
+
+test("configured-only preference storage round-trips correctly", () => {
+  const { storage, mockStorage } = createPreferenceStorage();
 
   assert.equal(providerPageStorage.readConfiguredOnlyPreference(mockStorage), false);
 
@@ -351,18 +361,7 @@ test("configured-only preference storage round-trips correctly", () => {
 });
 
 test("provider display mode storage round-trips and migrates the old configured-only key", () => {
-  const storage = new Map();
-  const mockStorage = {
-    getItem(key) {
-      return storage.has(key) ? storage.get(key) : null;
-    },
-    setItem(key, value) {
-      storage.set(key, value);
-    },
-    removeItem(key) {
-      storage.delete(key);
-    },
-  };
+  const { storage, mockStorage } = createPreferenceStorage();
 
   assert.equal(providerPageStorage.readProviderDisplayModePreference(mockStorage), "all");
 
@@ -1119,14 +1118,37 @@ test("#16943 counts bulk cookie imports only on Web Cookie provider cards", () =
   assert.equal(connectionMatchesProviderCard(imported, "deepseek-web", "apikey"), true);
   assert.equal(connectionMatchesProviderCard(added, "deepseek-web", "apikey"), true);
   assert.equal(connectionMatchesProviderCard(imported, "deepseek-web", "free"), true);
-  assert.equal(connectionMatchesProviderCard({ provider: "deepseek-web", authType: "cookie" }, "deepseek-web", "oauth"), false);
-  assert.equal(connectionMatchesProviderCard({ provider: "deepseek-web", authType: "cookie" }, "deepseek-web", "free"), true);
+  assert.equal(
+    connectionMatchesProviderCard(
+      { provider: "deepseek-web", authType: "cookie" },
+      "deepseek-web",
+      "oauth"
+    ),
+    false
+  );
+  assert.equal(
+    connectionMatchesProviderCard(
+      { provider: "deepseek-web", authType: "cookie" },
+      "deepseek-web",
+      "free"
+    ),
+    true
+  );
   assert.equal(connectionMatchesProviderCard(imported, "claude", "apikey"), false);
-  assert.equal(connectionMatchesProviderCard({ provider: "openai", authType: "cookie" }, "openai", "apikey"), false);
-  assert.equal(connectionMatchesProviderCard({ provider: "claude", authType: "cookie" }, "claude", "oauth"), false);
+  assert.equal(
+    connectionMatchesProviderCard({ provider: "openai", authType: "cookie" }, "openai", "apikey"),
+    false
+  );
+  assert.equal(
+    connectionMatchesProviderCard({ provider: "claude", authType: "cookie" }, "claude", "oauth"),
+    false
+  );
 
   const all = [imported, added];
-  assert.equal(all.filter((conn) => connectionMatchesProviderCard(conn, "deepseek-web", "apikey")).length, 2);
+  assert.equal(
+    all.filter((conn) => connectionMatchesProviderCard(conn, "deepseek-web", "apikey")).length,
+    2
+  );
 });
 
 test("#16943 cookie imports are counted for every currently registered Web Cookie provider", () => {
@@ -1137,17 +1159,25 @@ test("#16943 cookie imports are counted for every currently registered Web Cooki
 
   for (const providerId of webCookieIds) {
     const imported = { provider: providerId, authType: "cookie" };
-    assert.equal(connectionMatchesProviderCard(imported, providerId, "apikey"), true,
-      `imported cookie should count for ${providerId}`);
-    assert.equal(connectionMatchesProviderCard(imported, providerId, "oauth"), false,
-      `cookie must not count as OAuth for ${providerId}`);
+    assert.equal(
+      connectionMatchesProviderCard(imported, providerId, "apikey"),
+      true,
+      `imported cookie should count for ${providerId}`
+    );
+    assert.equal(
+      connectionMatchesProviderCard(imported, providerId, "oauth"),
+      false,
+      `cookie must not count as OAuth for ${providerId}`
+    );
     assert.equal(connectionMatchesProviderCard(imported, providerId, "free"), true);
   }
   // Even with a registered cookie provider, a mismatched provider id must
   // never be counted as a connected account on another provider card.
   const first = webCookieIds[0];
-  assert.equal(connectionMatchesProviderCard(
-    { provider: "openai", authType: "cookie" }, first, "apikey"), false);
+  assert.equal(
+    connectionMatchesProviderCard({ provider: "openai", authType: "cookie" }, first, "apikey"),
+    false
+  );
 });
 
 test("unified xAI OAuth card includes canonical and legacy connection provider IDs", () => {
@@ -1176,10 +1206,8 @@ test("unified xAI OAuth card includes canonical and legacy connection provider I
     ["xai", "xai-oauth", "xao"]
   );
   assert.equal(resolveProviderOAuthBackendId("xai", providers.APIKEY_PROVIDERS.xai), "xai-oauth");
-  assert.equal(
-    resolveProviderOAuthBackendId("openai", providers.APIKEY_PROVIDERS.openai),
-    "openai"
-  );
+  const openai: { id: string; oauthProviderId?: string } = providers.APIKEY_PROVIDERS.openai;
+  assert.equal(resolveProviderOAuthBackendId("openai", openai), "openai");
   assert.equal(providers.OAUTH_PROVIDERS["xai-oauth"].hiddenFromDashboard, true);
   assert.equal(providers.supportsDualAuthProvider("xai"), true);
 
