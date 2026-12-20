@@ -5,6 +5,7 @@ import { DefaultExecutor } from "../../open-sse/executors/default.ts";
 import { xiaomi_mimo_token_planProvider } from "../../open-sse/config/providers/registry/xiaomi-mimo-token-plan/index.ts";
 import { DEFAULT_PROVIDER_BASE_URLS } from "../../src/app/(dashboard)/dashboard/providers/[id]/providerPageHelpers.ts";
 import { getProviderRegionConfig } from "../../src/app/(dashboard)/dashboard/providers/[id]/components/modals/AlibabaProviderRegionField.tsx";
+import { createInitialAddApiKeyFormData } from "../../src/app/(dashboard)/dashboard/providers/[id]/components/modals/addApiKeyInitialFormData.ts";
 import { buildAddProviderSpecificData } from "../../src/app/(dashboard)/dashboard/providers/[id]/components/modals/connectionProviderSpecificData.ts";
 import { validateProviderApiKey } from "../../src/lib/providers/validation.ts";
 import {
@@ -23,33 +24,8 @@ const REGION_ENDPOINTS = {
   ams: "https://token-plan-ams.xiaomimimo.com",
 } as const;
 
-const BASE_FORM_DATA = {
-  accountId: "",
-  apiRegion: "international",
-  awsAccessKeyId: "",
-  awsSessionToken: "",
-  ccCompatibleContext1m: false,
-  ccCompatibleRedactThinking: false,
-  ccCompatibleSummarizeThinking: false,
-  consoleApiKey: "",
-  customUserAgent: "",
-  cx: "",
-  excludedModels: "",
-  importFreeModelsOnly: false,
-  newApiAggregatorBalance: false,
-  newApiUserId: "",
-  passthroughModels: false,
-  quotaPerUnit: "",
-  region: "",
-  routingTags: "",
-  tag: "",
-  validationModelId: undefined,
-  tunnelId: "",
-  connectorName: "",
-};
-
 function credentials(providerSpecificData: Record<string, unknown>) {
-  return { apiKey: "tp-test", providerSpecificData } as never;
+  return { apiKey: "tp-test", providerSpecificData };
 }
 
 test("Xiaomi Token Plan exposes the three documented regional clusters", () => {
@@ -146,7 +122,7 @@ test("saved regional presets follow a changed selector while custom endpoints ke
 test("credential validation probes only the selected regional cluster", async () => {
   const originalFetch = globalThis.fetch;
   const urls: string[] = [];
-  globalThis.fetch = async (input) => {
+  globalThis.fetch = async (input: RequestInfo | URL) => {
     urls.push(String(input));
     return new Response(JSON.stringify({ error: "request accepted" }), {
       status: 400,
@@ -172,9 +148,16 @@ test("dashboard region config defaults Token Plan to Singapore and persists a se
   assert.equal(regionConfig.showsRegion, true);
   assert.equal(regionConfig.defaultRegion, "sgp");
 
+  const formData = createInitialAddApiKeyFormData({
+    provider: "xiaomi-mimo-token-plan",
+    defaultBaseUrl: "",
+    showsRegion: regionConfig.showsRegion,
+    defaultRegion: regionConfig.defaultRegion,
+  });
+  assert.equal(formData.region, "sgp");
   const providerSpecificData = buildAddProviderSpecificData({
     provider: "xiaomi-mimo-token-plan",
-    formData: { ...BASE_FORM_DATA, region: "ams" } as never,
+    formData: { ...formData, region: "ams" },
     openRouterPreset: { applyTo: () => {} },
     showFreeModelsToggle: false,
     isGooglePse: false,
