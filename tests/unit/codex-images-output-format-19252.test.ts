@@ -74,3 +74,20 @@ test("#19252 request without output_format keeps the upstream body unchanged", a
   assert.equal(result.success, true);
   assert.equal("output_format" in calls[0], false);
 });
+
+test("non-string image formats report their type without forwarding the request", async () => {
+  const { result, calls } = await run({ output_format: { format: "nested-value" } });
+  assert.equal(result.status, 400);
+  assert.match(String(result.error), /output_format "object"/);
+  assert.doesNotMatch(String(result.error), /nested-value/);
+  assert.deepEqual(calls, []);
+});
+
+test("unsupported image format diagnostics trim and limit the displayed value", async () => {
+  const visible = "x".repeat(32);
+  const { result, calls } = await run({ output_format: `  ${visible}omitted  ` });
+  assert.equal(result.status, 400);
+  assert.ok(String(result.error).includes(`output_format "${visible}"`));
+  assert.doesNotMatch(String(result.error), /omitted/);
+  assert.deepEqual(calls, []);
+});
