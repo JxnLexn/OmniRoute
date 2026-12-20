@@ -141,3 +141,16 @@ test("normalizeDocsMarkdownLinks: rewrites markdown and HTML images", () => {
   );
   assert.ok(out.includes("![external](https://x.test/c.png)"));
 });
+
+test("resolveDocHref preserves fragments when selecting relative assets, routes and repository files", () => {
+  const page = "guide/start.md";
+  assert.equal(
+    resolveDocHref("./figure.SVG#layer", page),
+    `${GITHUB_REPO_BLOB_URL}/docs/guide/figure.SVG#layer`
+  );
+  assert.equal(resolveDocHref("../reference.MD#one#two", page), "/docs/reference#one#two");
+  assert.equal(
+    resolveDocHref("../../README.md#intro", page),
+    `${GITHUB_REPO_BLOB_URL}/README.md#intro`
+  );
+});

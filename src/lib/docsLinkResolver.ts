@@ -4,6 +4,33 @@ export const GITHUB_REPO_BLOB_URL = "https://github.com/cheaper-inference/OmniRo
 export const GITHUB_REPO_RAW_URL =
   "https://raw.githubusercontent.com/cheaper-inference/OmniRoute/main";
 
+function resolveRelativeDocHref(
+  rawPath: string,
+  currentDocRelPath: string,
+  anchorSuffix: string
+): string {
+  const currentDir = currentDocRelPath ? path.dirname(currentDocRelPath) : "";
+  const resolvedInDocs = path.normalize(path.join(currentDir, rawPath)).replace(/\\/g, "/");
+
+  // If the path escapes the docs/ tree into repo root (e.g. ../../src/... or ../../package.json)
+  if (resolvedInDocs.startsWith("../") || resolvedInDocs === "..") {
+    const repoRel = path.normalize(path.join("docs", currentDir, rawPath)).replace(/\\/g, "/");
+    return `${GITHUB_REPO_BLOB_URL}/${repoRel}${anchorSuffix}`;
+  }
+
+  // Inside docs/ ending with .md -> strip .md to form Fumadocs route slug
+  if (resolvedInDocs.toLowerCase().endsWith(".md")) {
+    return `/docs/${resolvedInDocs.slice(0, -3)}${anchorSuffix}`;
+  }
+
+  // Static asset inside docs/ (e.g. diagrams/exported/foo.svg)
+  if (/\.(?:png|jpe?g|gif|svg|webp|json|yaml|yml|ts|js|mjs)$/i.test(resolvedInDocs)) {
+    return `${GITHUB_REPO_BLOB_URL}/docs/${resolvedInDocs}${anchorSuffix}`;
+  }
+
+  return `/docs/${resolvedInDocs}${anchorSuffix}`;
+}
+
 /**
  * Resolves a doc link (e.g. `../routing/AUTO-COMBO.md#14-factors`, `./RESILIENCE_GUIDE.md`,
  * or `../../src/lib/db/core.ts`) into a proper Next.js Fumadocs route path or GitHub blob URL.
@@ -38,26 +65,7 @@ export function resolveDocHref(href: string, currentDocRelPath: string = ""): st
 
   // Relative links starting with ./ or ../
   if (rawPath.startsWith("./") || rawPath.startsWith("../")) {
-    const currentDir = currentDocRelPath ? path.dirname(currentDocRelPath) : "";
-    const resolvedInDocs = path.normalize(path.join(currentDir, rawPath)).replace(/\\/g, "/");
-
-    // If the path escapes the docs/ tree into repo root (e.g. ../../src/... or ../../package.json)
-    if (resolvedInDocs.startsWith("../") || resolvedInDocs === "..") {
-      const repoRel = path.normalize(path.join("docs", currentDir, rawPath)).replace(/\\/g, "/");
-      return `${GITHUB_REPO_BLOB_URL}/${repoRel}${anchorSuffix}`;
-    }
-
-    // Inside docs/ ending with .md -> strip .md to form Fumadocs route slug
-    if (resolvedInDocs.toLowerCase().endsWith(".md")) {
-      return `/docs/${resolvedInDocs.slice(0, -3)}${anchorSuffix}`;
-    }
-
-    // Static asset inside docs/ (e.g. diagrams/exported/foo.svg)
-    if (/\.(?:png|jpe?g|gif|svg|webp|json|yaml|yml|ts|js|mjs)$/i.test(resolvedInDocs)) {
-      return `${GITHUB_REPO_BLOB_URL}/docs/${resolvedInDocs}${anchorSuffix}`;
-    }
-
-    return `/docs/${resolvedInDocs}${anchorSuffix}`;
+    return resolveRelativeDocHref(rawPath, currentDocRelPath, anchorSuffix);
   }
 
   // Relative doc path without leading dots, e.g. "routing/AUTO-COMBO.md"
