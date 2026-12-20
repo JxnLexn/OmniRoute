@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-quota-probe-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -62,11 +63,12 @@ test.after(() => {
 });
 
 function readRateLimitedUntil(connId: string): unknown {
-  const db = core.getDbInstance() as unknown as {
-    prepare: (sql: string) => { get: (id: string) => { rate_limited_until: unknown } | undefined };
-  };
-  return db.prepare("SELECT rate_limited_until FROM provider_connections WHERE id = ?").get(connId)
-    ?.rate_limited_until;
+  const row: unknown = core
+    .getDbInstance()
+    .prepare("SELECT rate_limited_until FROM provider_connections WHERE id = ?")
+    .get(connId);
+  assert.ok(row !== null && typeof row === "object" && "rate_limited_until" in row);
+  return row.rate_limited_until;
 }
 
 async function createConnection(): Promise<string> {
@@ -78,7 +80,8 @@ async function createConnection(): Promise<string> {
     isActive: true,
     testStatus: "active",
   });
-  return String((conn as { id: string }).id);
+  assert.ok(conn && typeof conn.id === "string");
+  return conn.id;
 }
 
 function lock(connId: string, model: string) {
@@ -105,10 +108,10 @@ function candidateFor(connId: string, model: string) {
 
 /** Records every upstream body and answers with `respond`. */
 function mockUpstream(respond: () => Response) {
-  const bodies: Array<Record<string, unknown>> = [];
-  globalThis.fetch = async (_input, init = {}) => {
+  const bodies: unknown[] = [];
+  globalThis.fetch = async (_input: RequestInfo | URL, init: RequestInit = {}) => {
     try {
-      bodies.push(JSON.parse(String((init as RequestInit).body ?? "{}")));
+      bodies.push(JSON.parse(String(init.body ?? "{}")));
     } catch {
       bodies.push({});
     }
@@ -135,8 +138,15 @@ test("the probe reaches upstream with the smallest cap upstreams accept, for the
 
   assert.equal(verdict, "recovered", `the model lock must not stop its own probe: ${warnings}`);
   assert.equal(bodies.length, 1, "exactly one upstream request");
-  assert.equal(bodies[0].model, "gpt-4o", "the locked model is what reaches upstream");
-  const cap = bodies[0].max_tokens ?? bodies[0].max_completion_tokens;
+  const body = z
+    .object({
+      model: z.string(),
+      max_tokens: z.number().nullish(),
+      max_completion_tokens: z.number().nullish(),
+    })
+    .parse(bodies[0]);
+  assert.equal(body.model, "gpt-4o", "the locked model is what reaches upstream");
+  const cap = body.max_tokens ?? body.max_completion_tokens;
   assert.equal(cap, QUOTA_PROBE_MAX_OUTPUT_TOKENS, "the probe's small answer cap");
 });
 
