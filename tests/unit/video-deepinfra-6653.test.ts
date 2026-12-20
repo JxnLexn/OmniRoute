@@ -4,20 +4,29 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { z } from "zod";
+
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "omniroute-video-deepinfra-"));
 
 const { handleVideoGeneration } = await import("../../open-sse/handlers/videoGeneration.ts");
-const { VIDEO_PROVIDERS, parseVideoModel } = await import(
-  "../../open-sse/config/videoRegistry.ts"
-);
-const {
-  buildDeepinfraVideoRequestBody,
-  extractDeepinfraErrorMessage,
-} = await import("../../open-sse/handlers/videoGeneration/deepinfraHandler.ts");
+const { VIDEO_PROVIDERS, parseVideoModel } = await import("../../open-sse/config/videoRegistry.ts");
+const { buildDeepinfraVideoRequestBody, extractDeepinfraErrorMessage } =
+  await import("../../open-sse/handlers/videoGeneration/deepinfraHandler.ts");
 
 const INFERENCE_URL = "https://api.deepinfra.com/v1/inference/Wan-AI/Wan2.2-T2V-A14B";
 
-function jsonResponse(body, status = 200) {
+test.after(async () => {
+  const { resetDbInstance } = await import("../../src/lib/db/core.ts");
+  resetDbInstance();
+});
+
+const videoSuccess = z.object({
+  success: z.literal(true),
+  data: z.object({ data: z.array(z.object({ url: z.string(), format: z.string() })) }),
+});
+const videoFailure = z.object({ success: z.literal(false), status: z.number(), error: z.string() });
+
+function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json" },
@@ -65,10 +74,7 @@ test("buildDeepinfraVideoRequestBody omits optional fields when absent", () => {
 test("extractDeepinfraErrorMessage reads string error/detail/message and inference_status.error", () => {
   assert.equal(extractDeepinfraErrorMessage({ error: "bad request" }), "bad request");
   assert.equal(extractDeepinfraErrorMessage({ detail: "invalid model" }), "invalid model");
-  assert.equal(
-    extractDeepinfraErrorMessage({ error: { message: "nested" } }),
-    "nested"
-  );
+  assert.equal(extractDeepinfraErrorMessage({ error: { message: "nested" } }), "nested");
   assert.equal(
     extractDeepinfraErrorMessage({ inference_status: { error: "queue timeout" } }),
     "queue timeout"
@@ -79,9 +85,9 @@ test("extractDeepinfraErrorMessage reads string error/detail/message and inferen
 
 test("handleVideoGeneration builds a synchronous DeepInfra request and returns the mp4 url", async () => {
   const originalFetch = globalThis.fetch;
-  let capturedRequest;
+  let capturedRequest: { url: string; headers: unknown; body: unknown } | undefined;
 
-  globalThis.fetch = async (url, options = {}) => {
+  globalThis.fetch = async (url: RequestInfo | URL, options: RequestInit = {}) => {
     capturedRequest = {
       url: String(url),
       headers: options.headers,
@@ -96,7 +102,7 @@ test("handleVideoGeneration builds a synchronous DeepInfra request and returns t
   };
 
   try {
-    const result = await handleVideoGeneration({
+    const response = await handleVideoGeneration({
       body: {
         model: "deepinfra/Wan-AI/Wan2.2-T2V-A14B",
         prompt: "a neon city in the rain",
@@ -106,12 +112,17 @@ test("handleVideoGeneration builds a synchronous DeepInfra request and returns t
       log: null,
     });
 
+    assert.ok(capturedRequest);
     assert.equal(capturedRequest.url, INFERENCE_URL);
-    assert.equal(capturedRequest.headers["Authorization"], "Bearer deepinfra-key");
-    assert.equal(capturedRequest.body.prompt, "a neon city in the rain");
-    assert.equal(capturedRequest.body.negative_prompt, "blurry");
+    const headers = z.object({ Authorization: z.string() }).parse(capturedRequest.headers);
+    const requestBody = z
+      .object({ prompt: z.string(), negative_prompt: z.string() })
+      .parse(capturedRequest.body);
+    assert.equal(headers.Authorization, "Bearer deepinfra-key");
+    assert.equal(requestBody.prompt, "a neon city in the rain");
+    assert.equal(requestBody.negative_prompt, "blurry");
 
-    assert.equal(result.success, true);
+    const result = videoSuccess.parse(response);
     assert.equal(result.data.data[0].url, "https://deepinfra-cdn.example.com/wan-out.mp4");
     assert.equal(result.data.data[0].format, "mp4");
   } finally {
@@ -120,30 +131,29 @@ test("handleVideoGeneration builds a synchronous DeepInfra request and returns t
 });
 
 test("handleVideoGeneration rejects DeepInfra video requests without credentials", async () => {
-  const result = await handleVideoGeneration({
+  const response = await handleVideoGeneration({
     body: { model: "deepinfra/Wan-AI/Wan2.2-T2V-A14B", prompt: "x" },
     credentials: null,
     log: null,
   });
 
-  assert.equal(result.success, false);
+  const result = videoFailure.parse(response);
   assert.equal(result.status, 401);
   assert.match(result.error, /DeepInfra API key is required/);
 });
 
 test("handleVideoGeneration surfaces upstream HTTP errors without leaking a stack trace", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () =>
-    jsonResponse({ error: "Invalid API key" }, 401);
+  globalThis.fetch = async () => jsonResponse({ error: "Invalid API key" }, 401);
 
   try {
-    const result = await handleVideoGeneration({
+    const response = await handleVideoGeneration({
       body: { model: "deepinfra/Wan-AI/Wan2.2-T2V-A14B", prompt: "x" },
       credentials: { apiKey: "bad-key" },
       log: null,
     });
 
-    assert.equal(result.success, false);
+    const result = videoFailure.parse(response);
     assert.equal(result.status, 401);
     assert.equal(result.error, "Invalid API key");
     assert.ok(!result.error.includes("at /"), "error must not leak a stack trace");
@@ -157,13 +167,13 @@ test("handleVideoGeneration returns 502 when DeepInfra succeeds without a video_
   globalThis.fetch = async () => jsonResponse({ seed: 1, request_id: "req-2" });
 
   try {
-    const result = await handleVideoGeneration({
+    const response = await handleVideoGeneration({
       body: { model: "deepinfra/Wan-AI/Wan2.2-T2V-A14B", prompt: "x" },
       credentials: { apiKey: "deepinfra-key" },
       log: null,
     });
 
-    assert.equal(result.success, false);
+    const result = videoFailure.parse(response);
     assert.equal(result.status, 502);
     assert.match(result.error, /did not return video_url/);
   } finally {
@@ -180,13 +190,13 @@ test("handleVideoGeneration sanitizes network-level failures via sanitizeErrorMe
   };
 
   try {
-    const result = await handleVideoGeneration({
+    const response = await handleVideoGeneration({
       body: { model: "deepinfra/Wan-AI/Wan2.2-T2V-A14B", prompt: "x" },
       credentials: { apiKey: "deepinfra-key" },
       log: null,
     });
 
-    assert.equal(result.success, false);
+    const result = videoFailure.parse(response);
     assert.equal(result.status, 502);
     assert.ok(!result.error.includes("at Object.fetch"), "error must not leak a stack trace");
     assert.ok(!result.error.includes("/home/user"), "error must not leak an absolute path");
