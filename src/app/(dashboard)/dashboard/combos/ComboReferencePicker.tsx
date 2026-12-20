@@ -1,15 +1,32 @@
 "use client";
 
+import type { ComboBuilderComboRefOption } from "@/lib/combos/builderOptions";
 import Button from "@/shared/components/Button";
 import SearchableSelectField from "@/shared/components/SearchableSelectField";
 import { getI18nOrFallback } from "./comboPageHelpers";
+
+interface ComboReferencePickerProps {
+  t: ((key: string) => string) & { has?: (key: string) => boolean };
+  value: string;
+  onChange: (value: string) => void;
+  options: readonly Pick<ComboBuilderComboRefOption, "name" | "strategy" | "stepCount">[];
+  onAdd: () => void;
+  resetKey?: string | number;
+}
 
 /**
  * "Reference another combo" picker of the combo builder. Extracted from page.tsx to keep that
  * frozen god-file under its file-size ceiling; the builder hides it for `jev` combos, whose
  * ordered list must stay a flat set of provider models.
  */
-export default function ComboReferencePicker({ t, value, onChange, options, onAdd, resetKey }) {
+export default function ComboReferencePicker({
+  t,
+  value,
+  onChange,
+  options,
+  onAdd,
+  resetKey,
+}: ComboReferencePickerProps) {
   return (
     <div className="mt-3 pt-3 border-t border-border">
       <div className="flex flex-col sm:flex-row sm:items-end gap-2">

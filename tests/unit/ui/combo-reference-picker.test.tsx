@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, beforeAll, vi } from "vitest";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, type RenderResult } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ComboReferencePicker from "@/app/(dashboard)/dashboard/combos/ComboReferencePicker";
@@ -17,13 +17,13 @@ const options = [
 
 // The searchable adapter opens from a labelled button and exposes a search combobox
 // plus role="option" items, rather than a native select.
-function openPicker(getByRole) {
+function openPicker(getByRole: RenderResult["getByRole"]) {
   fireEvent.keyDown(getByRole("button", { name: "Reference another combo" }), { key: "Enter" });
 }
 
 beforeAll(() => {
   // Radix Select calls these on open; jsdom does not implement them.
-  const proto = window.HTMLElement.prototype as unknown as Record<string, unknown>;
+  const proto = window.HTMLElement.prototype;
   proto.hasPointerCapture ??= () => false;
   proto.releasePointerCapture ??= () => {};
   proto.scrollIntoView ??= () => {};
@@ -32,6 +32,23 @@ beforeAll(() => {
 describe("ComboReferencePicker", () => {
   afterEach(() => {
     cleanup();
+  });
+
+  it("uses the translated add label when available", () => {
+    const translate = Object.assign(
+      (key: string) => (key === "builderAddComboRef" ? "Hinzufügen" : t(key)),
+      { has: (key: string) => key === "builderAddComboRef" }
+    );
+    const { getByRole } = render(
+      <ComboReferencePicker
+        t={translate}
+        value=""
+        options={[]}
+        onChange={() => {}}
+        onAdd={() => {}}
+      />
+    );
+    expect(getByRole("button", { name: "Hinzufügen" })).toHaveProperty("disabled", true);
   });
 
   it("lists the referenceable combos with strategy and step count", () => {
@@ -52,15 +69,16 @@ describe("ComboReferencePicker", () => {
     const { getByRole, rerender } = render(
       <ComboReferencePicker t={t} value="" onChange={onChange} options={options} onAdd={onAdd} />
     );
-    const button = getByRole("button", { name: "Add combo ref" }) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
+    const button = getByRole("button", { name: "Add combo ref" });
+    expect(button).toHaveProperty("disabled", true);
 
     openPicker(getByRole);
     fireEvent.change(getByRole("combobox", { name: "Search" }), {
       target: { value: "round-robin" },
     });
     expect(onChange).not.toHaveBeenCalled();
-    expect(button.disabled).toBe(true);
+    expect(button).toHaveProperty("disabled", true);
+
     fireEvent.click(getByRole("option", { name: "beta round-robin · Steps: 3" }));
     expect(onChange).toHaveBeenCalledWith("beta");
 
@@ -73,8 +91,8 @@ describe("ComboReferencePicker", () => {
         onAdd={onAdd}
       />
     );
-    const enabled = getByRole("button", { name: "Add combo ref" }) as HTMLButtonElement;
-    expect(enabled.disabled).toBe(false);
+    const enabled = getByRole("button", { name: "Add combo ref" });
+    expect(enabled).toHaveProperty("disabled", false);
     fireEvent.click(enabled);
     expect(onAdd).toHaveBeenCalledTimes(1);
   });
