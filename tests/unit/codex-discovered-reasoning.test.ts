@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { z } from "zod";
+
 import { CALL_LOG_SETTLE_TIMEOUT_MS } from "../helpers/callLogSettle.ts";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-discovered-reasoning-"));
@@ -34,6 +36,7 @@ test.before(async () => {
     accessToken: "test",
     isActive: true,
   });
+  assert.ok(c && typeof c.id === "string");
   connectionId = c.id;
 });
 test.after(async () => {
@@ -87,7 +90,7 @@ test("dashboard and public catalog expose future model wire tiers without client
   const listing = mergeProviderModelListing({
     providerId: "codex",
     registryModels: [{ id: "gpt-5.6-sol-ultra" }],
-    syncedModels: saved,
+    syncedModels: saved.map((model) => ({ ...model })),
     customModels: [],
   });
   for (const tier of efforts.filter((e) => e !== "ultra"))
@@ -101,13 +104,24 @@ test("dashboard and public catalog expose future model wire tiers without client
   assert.ok(!listing.some((m) => m.id === "gpt-5.6-sol-ultra"));
   assert.equal(new Set(listing.map((m) => m.id)).size, listing.length);
   const response = await getUnifiedModelsResponse(new Request("http://localhost/api/v1/models"));
-  const catalog = await response.json();
-  assert.ok(catalog.data.some((m: { id: string }) => m.id === `cx/${modelId}-max`));
-  assert.ok(!catalog.data.some((m: { id: string }) => m.id === `cx/${modelId}-ultra`));
+  const catalog = z
+    .object({ data: z.array(z.object({ id: z.string() })) })
+    .parse(await response.json());
+  assert.ok(catalog.data.some((m) => m.id === `cx/${modelId}-max`));
+  assert.ok(!catalog.data.some((m) => m.id === `cx/${modelId}-ultra`));
 });
 
+const upstreamRequest = z.object({
+  model: z.string(),
+  reasoning: z.object({ effort: z.string() }),
+});
+function parseRequest(init?: RequestInit) {
+  assert.ok(typeof init?.body === "string");
+  return upstreamRequest.parse(JSON.parse(init.body));
+}
+
 async function capture(model: string, body: Record<string, unknown> = {}) {
-  const info = await getModelInfo(`cx/${model}`);
+  const info = z.looseObject({ model: z.string() }).parse(await getModelInfo(`cx/${model}`));
   const credentials = resolveExecutionCredentials({
     credentials: { accessToken: "test", connectionId },
     nativeCodexPassthrough: false,
@@ -118,10 +132,10 @@ async function capture(model: string, body: Record<string, unknown> = {}) {
     modelInfo: info,
   });
   const executor = new CodexExecutor();
-  const captured: Array<{ model: string; reasoning: { effort: string } }> = [];
+  const captured: z.infer<typeof upstreamRequest>[] = [];
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (_url, init) => {
-    captured.push(JSON.parse(String(init?.body)));
+  globalThis.fetch = async (_url: RequestInfo | URL, init?: RequestInit) => {
+    captured.push(parseRequest(init));
     return new Response(JSON.stringify({ id: "resp_test", object: "response" }), {
       headers: { "Content-Type": "application/json" },
     });
@@ -172,10 +186,10 @@ test("chat route preserves the declared native max through Responses translation
   await sync();
   const { POST } = await import("../../src/app/api/v1/chat/completions/route.ts");
   const originalFetch = globalThis.fetch;
-  const captured: Array<{ model: string; reasoning: { effort: string } }> = [];
-  globalThis.fetch = async (url, init) => {
+  const captured: z.infer<typeof upstreamRequest>[] = [];
+  globalThis.fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
     assert.equal(String(url), "https://chatgpt.com/backend-api/codex/responses");
-    captured.push(JSON.parse(String(init?.body)));
+    captured.push(parseRequest(init));
     const response = {
       id: "resp_test",
       object: "response",
@@ -233,12 +247,14 @@ test("resync replaces changed tiers and default without stale variants", async (
   const listing = mergeProviderModelListing({
     providerId: "codex",
     registryModels: [],
-    syncedModels: saved,
+    syncedModels: saved.map((model) => ({ ...model })),
     customModels: [],
   });
   assert.equal(listing.length, 3);
   assert.ok(!listing.some((m) => m.id === `${modelId}-max`));
-  const info = await getModelInfo(`cx/${modelId}`);
+  const info = z
+    .object({ supportedThinkingEfforts: z.array(z.string()), defaultThinkingEffort: z.string() })
+    .parse(await getModelInfo(`cx/${modelId}`));
   assert.deepEqual(info.supportedThinkingEfforts, ["low", "high"]);
   assert.equal(info.defaultThinkingEffort, "high");
 });
