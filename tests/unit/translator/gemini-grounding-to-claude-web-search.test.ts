@@ -7,6 +7,7 @@
  * gemini-to-claude translator used to drop entirely — Claude Code then reported
  * zero results even though the upstream answer was grounded.
  */
+import { z } from "zod";
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -26,22 +27,68 @@ const GROUNDING = {
   ],
 };
 
-function events(chunk, state = {}) {
-  return translateResponse(FORMATS.ANTIGRAVITY, FORMATS.CLAUDE, chunk, state) || [];
-}
+test.after(async () => {
+  const { resetDbInstance } = await import("../../../src/lib/db/core.ts");
+  resetDbInstance();
+});
 
-function searchBlocks(result) {
-  return result.filter(
-    (event) =>
-      event.type === "content_block_start" &&
-      (event.content_block.type === "server_tool_use" ||
-        event.content_block.type === "web_search_tool_result")
+const eventSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("content_block_start"),
+    index: z.number(),
+    content_block: z.object({
+      type: z.string(),
+      id: z.string().optional(),
+      name: z.string().optional(),
+      input: z.unknown().optional(),
+      tool_use_id: z.string().optional(),
+      content: z.array(z.looseObject({ title: z.string() })).optional(),
+    }),
+  }),
+  z.object({ type: z.literal("content_block_stop"), index: z.number() }),
+  z.object({
+    type: z.literal("content_block_delta"),
+    index: z.number(),
+    delta: z.object({
+      type: z.string(),
+      partial_json: z.string().optional(),
+      text: z.string().optional(),
+    }),
+  }),
+  z.object({ type: z.enum(["message_start", "message_delta", "message_stop"]) }),
+]);
+const eventList = z.array(eventSchema);
+type StreamEvent = z.infer<typeof eventSchema>;
+
+function events(chunk: Record<string, unknown>, state: Record<string, unknown> = {}) {
+  return eventList.parse(
+    translateResponse(FORMATS.ANTIGRAVITY, FORMATS.CLAUDE, chunk, state) || []
   );
 }
 
+function searchBlocks(result: StreamEvent[]) {
+  return result
+    .filter((event) => event.type === "content_block_start")
+    .filter(
+      ({ content_block }) =>
+        content_block.type === "server_tool_use" || content_block.type === "web_search_tool_result"
+    );
+}
+
+function findQueryDelta(result: StreamEvent[]) {
+  for (const event of result) {
+    if (event.type === "content_block_delta" && event.delta.type === "input_json_delta") {
+      assert.ok(typeof event.delta.partial_json === "string");
+      const input: unknown = JSON.parse(event.delta.partial_json);
+      return { index: event.index, input };
+    }
+  }
+  assert.fail("missing input_json_delta carrying the search query");
+}
+
 /** Every content_block_start must be closed by exactly one content_block_stop at the same index. */
-function assertBalancedBlocks(result) {
-  const open = new Set();
+function assertBalancedBlocks(result: StreamEvent[]) {
+  const open = new Set<number>();
   for (const event of result) {
     if (event.type === "content_block_start") {
       assert.ok(!open.has(event.index), `block ${event.index} started twice`);
@@ -55,7 +102,7 @@ function assertBalancedBlocks(result) {
 }
 
 /** Start indices must be strictly increasing, and each start must precede its stop. */
-function assertIncreasingIndices(result) {
+function assertIncreasingIndices(result: StreamEvent[]) {
   const startIndices = result
     .filter((event) => event.type === "content_block_start")
     .map((event) => event.index);
@@ -87,15 +134,13 @@ test("grounding: single final chunk emits server_tool_use + web_search_tool_resu
   assert.equal(serverToolUse.content_block.type, "server_tool_use");
   assert.equal(serverToolUse.content_block.name, "web_search");
   assert.deepEqual(serverToolUse.content_block.input, {});
+  assert.ok(serverToolUse.content_block.id);
   assert.match(serverToolUse.content_block.id, /^srvtoolu_/);
 
   // query travels in the input_json_delta of the same block
-  const queryDelta = result.find(
-    (event) => event.type === "content_block_delta" && event.delta.type === "input_json_delta"
-  );
-  assert.ok(queryDelta, "missing input_json_delta carrying the search query");
+  const queryDelta = findQueryDelta(result);
   assert.equal(queryDelta.index, serverToolUse.index);
-  assert.deepEqual(JSON.parse(queryDelta.delta.partial_json), { query: "weather sao paulo" });
+  assert.deepEqual(queryDelta.input, { query: "weather sao paulo" });
 
   assert.equal(toolResult.content_block.type, "web_search_tool_result");
   assert.equal(toolResult.content_block.tool_use_id, serverToolUse.content_block.id);
@@ -228,10 +273,8 @@ test("grounding: snake_case grounding_metadata is read", () => {
     ],
   });
 
-  const queryDelta = result.find(
-    (event) => event.type === "content_block_delta" && event.delta.type === "input_json_delta"
-  );
-  assert.deepEqual(JSON.parse(queryDelta.delta.partial_json), { query: "snake query" });
+  const queryDelta = findQueryDelta(result);
+  assert.deepEqual(queryDelta.input, { query: "snake query" });
 
   const toolResult = searchBlocks(result)[1];
   assert.deepEqual(toolResult.content_block.content, [
@@ -261,7 +304,9 @@ test("grounding: no groundingMetadata keeps the previous event sequence (regress
       "message_stop",
     ]
   );
+  assert.equal(result[1].type, "content_block_start");
   assert.equal(result[1].content_block.type, "text");
+  assert.equal(result[2].type, "content_block_delta");
   assert.equal(result[2].delta.text, "plain");
 });
 
@@ -291,14 +336,12 @@ test("grounding: query falls back to empty string when webSearchQueries is absen
     ],
   });
 
-  const queryDelta = result.find(
-    (event) => event.type === "content_block_delta" && event.delta.type === "input_json_delta"
-  );
-  assert.deepEqual(JSON.parse(queryDelta.delta.partial_json), { query: "" });
+  const queryDelta = findQueryDelta(result);
+  assert.deepEqual(queryDelta.input, { query: "" });
 
   // missing title defaults to the URL
   const toolResult = searchBlocks(result)[1];
-  assert.equal(toolResult.content_block.content[0].title, "https://only.example");
+  assert.equal(toolResult.content_block.content?.[0].title, "https://only.example");
 });
 
 test("grounding: direct translator call closes an open text block before the search pair", () => {
@@ -312,24 +355,28 @@ test("grounding: direct translator call closes an open text block before the sea
     state
   );
 
-  const result = geminiToClaudeResponse(
-    {
-      candidates: [
-        {
-          content: { parts: [] },
-          finishReason: "STOP",
-          groundingMetadata: GROUNDING,
-        },
-      ],
-    },
-    state
+  const result = eventList.parse(
+    geminiToClaudeResponse(
+      {
+        candidates: [
+          {
+            content: { parts: [] },
+            finishReason: "STOP",
+            groundingMetadata: GROUNDING,
+          },
+        ],
+      },
+      state
+    )
   );
 
   // text block (0) closed, then server_tool_use (1) and result (2)
   assert.equal(result[0].type, "content_block_stop");
   assert.equal(result[0].index, 0);
+  assert.equal(result[1].type, "content_block_start");
   assert.equal(result[1].content_block.type, "server_tool_use");
   assert.equal(result[1].index, 1);
+  assert.equal(result[4].type, "content_block_start");
   assert.equal(result[4].content_block.type, "web_search_tool_result");
   assert.equal(result[4].index, 2);
   assert.equal(result[result.length - 1].type, "message_stop");
