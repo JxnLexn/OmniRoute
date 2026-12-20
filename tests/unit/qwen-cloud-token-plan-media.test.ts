@@ -4,6 +4,13 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { z } from "zod";
+import {
+  captureMediaRequest,
+  mockMediaPolling,
+  assertMediaError,
+} from "../helpers/dashscopeMedia.ts";
+
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "omniroute-qwen-token-plan-media-"));
 
 const { IMAGE_PROVIDERS, parseImageModel } = await import("../../open-sse/config/imageRegistry.ts");
@@ -14,17 +21,10 @@ const { handleVideoGeneration } = await import("../../open-sse/handlers/videoGen
 const { resolveAlibabaProviderMediaBaseUrl } =
   await import("../../src/shared/constants/alibabaProviderRegions.ts");
 
-function jsonResponse(body, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
-}
-
-function immediateTimeout(callback, _ms, ...args) {
-  if (typeof callback === "function") callback(...args);
-  return 0;
-}
+const mediaResult = z.object({
+  success: z.literal(true),
+  data: z.object({ data: z.array(z.object({ url: z.string() })) }),
+});
 
 test("Qwen Cloud Token Plan registers Wan image and HappyHorse video models", () => {
   assert.deepEqual(
@@ -67,15 +67,11 @@ test("Qwen Cloud Token Plan media URLs follow the saved region", () => {
 
 test("Wan image generation uses the Token Plan multimodal endpoint and normalizes URLs", async () => {
   const originalFetch = globalThis.fetch;
-  let captured;
+  let captured: ReturnType<typeof captureMediaRequest> | undefined;
 
-  globalThis.fetch = async (url, options = {}) => {
-    captured = {
-      url: String(url),
-      headers: options.headers,
-      body: JSON.parse(String(options.body || "{}")),
-    };
-    return jsonResponse({
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
+    captured = captureMediaRequest(url, options);
+    return Response.json({
       output: {
         choices: [
           {
@@ -92,7 +88,7 @@ test("Wan image generation uses the Token Plan multimodal endpoint and normalize
   };
 
   try {
-    const result = await handleImageGeneration({
+    const result: unknown = await handleImageGeneration({
       body: {
         model: "qwen-cloud-token-plan/wan2.7-image-pro",
         prompt: "A watercolor horse",
@@ -106,17 +102,20 @@ test("Wan image generation uses the Token Plan multimodal endpoint and normalize
       log: null,
     });
 
+    assert.ok(captured);
     assert.equal(
       captured.url,
       "https://token-plan.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation"
     );
-    assert.equal(captured.headers.Authorization, "Bearer token-plan-key");
+    assert.equal(captured.headers.get("authorization"), "Bearer token-plan-key");
     assert.equal(captured.body.model, "wan2.7-image-pro");
-    assert.deepEqual(captured.body.input.messages[0].content, [{ text: "A watercolor horse" }]);
-    assert.deepEqual(captured.body.parameters, { size: "2048*2048", n: 2 });
-    assert.equal(result.success, true);
     assert.deepEqual(
-      result.data.data.map((item) => item.url),
+      z.array(z.object({ content: z.unknown() })).parse(captured.body.input.messages)[0].content,
+      [{ text: "A watercolor horse" }]
+    );
+    assert.deepEqual(captured.body.parameters, { size: "2048*2048", n: 2 });
+    assert.deepEqual(
+      mediaResult.parse(result).data.data.map((item) => item.url),
       ["https://cdn.example.com/wan-1.png", "https://cdn.example.com/wan-2.png"]
     );
   } finally {
@@ -124,24 +123,19 @@ test("Wan image generation uses the Token Plan multimodal endpoint and normalize
   }
 });
 
-async function captureHappyHorseRequest(body) {
+async function captureHappyHorseRequest(body: Record<string, unknown>) {
   const originalFetch = globalThis.fetch;
-  const originalSetTimeout = globalThis.setTimeout;
-  let captured;
+  let captured: ReturnType<typeof captureMediaRequest> | undefined;
 
-  globalThis.setTimeout = immediateTimeout;
-  globalThis.fetch = async (url, options = {}) => {
+  const timer = mockMediaPolling();
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
     const stringUrl = String(url);
     if (stringUrl.endsWith("/services/aigc/video-generation/video-synthesis")) {
-      captured = {
-        url: stringUrl,
-        headers: options.headers,
-        body: JSON.parse(String(options.body || "{}")),
-      };
-      return jsonResponse({ output: { task_id: "happyhorse-task", task_status: "PENDING" } });
+      captured = captureMediaRequest(url, options);
+      return Response.json({ output: { task_id: "happyhorse-task", task_status: "PENDING" } });
     }
     if (stringUrl.endsWith("/tasks/happyhorse-task")) {
-      return jsonResponse({
+      return Response.json({
         output: {
           task_status: "SUCCEEDED",
           video_url: "https://cdn.example.com/happyhorse.mp4",
@@ -160,10 +154,11 @@ async function captureHappyHorseRequest(body) {
       },
       log: null,
     });
+    assert.ok(captured);
     return { captured, result };
   } finally {
     globalThis.fetch = originalFetch;
-    globalThis.setTimeout = originalSetTimeout;
+    timer.mock.restore();
   }
 }
 
@@ -187,8 +182,10 @@ test("HappyHorse T2V uses resolution, ratio, and async Token Plan polling", asyn
     duration: 8,
     watermark: false,
   });
-  assert.equal(result.success, true);
-  assert.equal(result.data.data[0].url, "https://cdn.example.com/happyhorse.mp4");
+  assert.equal(
+    mediaResult.parse(result).data.data[0].url,
+    "https://cdn.example.com/happyhorse.mp4"
+  );
 });
 
 test("HappyHorse I2V maps an image URL to a first-frame media item", async () => {
@@ -238,7 +235,6 @@ test("HappyHorse I2V and R2V reject missing image input before calling upstream"
     });
 
     assert.equal(result.success, false);
-    assert.equal(result.status, 400);
-    assert.match(result.error, /image input is required/i);
+    assertMediaError(result, /image input is required/i);
   }
 });

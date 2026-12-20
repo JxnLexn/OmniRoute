@@ -4,6 +4,12 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import {
+  captureMediaRequest,
+  mockMediaPolling,
+  assertMediaError,
+} from "../helpers/dashscopeMedia.ts";
+
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "omniroute-bailian-coding-plan-media-"));
 
 const { IMAGE_PROVIDERS, parseImageModel } = await import("../../open-sse/config/imageRegistry.ts");
@@ -13,18 +19,6 @@ const { handleImageGeneration } = await import("../../open-sse/handlers/imageGen
 const { handleVideoGeneration } = await import("../../open-sse/handlers/videoGeneration.ts");
 const { resolveAlibabaProviderMediaBaseUrl } =
   await import("../../src/shared/constants/alibabaProviderRegions.ts");
-
-function jsonResponse(body, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
-}
-
-function immediateTimeout(callback, _ms, ...args) {
-  if (typeof callback === "function") callback(...args);
-  return 0;
-}
 
 test("Bailian Coding Plan owns an independent seven-model media catalog", () => {
   assert.deepEqual(
@@ -97,15 +91,11 @@ test("Bailian Coding Plan media URLs are isolated from both Qwen Cloud providers
 
 test("Bailian image models use only the Coding Plan endpoint and key", async () => {
   const originalFetch = globalThis.fetch;
-  let captured;
+  let captured: ReturnType<typeof captureMediaRequest> | undefined;
 
-  globalThis.fetch = async (url, options = {}) => {
-    captured = {
-      url: String(url),
-      headers: options.headers,
-      body: JSON.parse(String(options.body || "{}")),
-    };
-    return jsonResponse({
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
+    captured = captureMediaRequest(url, options);
+    return Response.json({
       output: {
         choices: [
           {
@@ -125,7 +115,7 @@ test("Bailian image models use only the Coding Plan endpoint and key", async () 
       "qwen-image-2.0",
       "qwen-image-2.0-pro",
     ]) {
-      const result = await handleImageGeneration({
+      const result: unknown = await handleImageGeneration({
         body: {
           model: `bailian-coding-plan/${model}`,
           prompt: "A watercolor horse",
@@ -138,13 +128,15 @@ test("Bailian image models use only the Coding Plan endpoint and key", async () 
         log: null,
       });
 
+      assert.ok(captured);
       assert.equal(
         captured.url,
         "https://coding.dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation"
       );
-      assert.equal(captured.headers.Authorization, "Bearer bailian-plan-key");
+      assert.equal(captured.headers.get("authorization"), "Bearer bailian-plan-key");
       assert.equal(captured.body.model, model);
       assert.deepEqual(captured.body.parameters, { size: "2048*2048" });
+      assert.ok(result && typeof result === "object" && "success" in result);
       assert.equal(result.success, true);
     }
   } finally {
@@ -154,22 +146,17 @@ test("Bailian image models use only the Coding Plan endpoint and key", async () 
 
 test("HappyHorse video generation uses only the Bailian Coding Plan endpoint and key", async () => {
   const originalFetch = globalThis.fetch;
-  const originalSetTimeout = globalThis.setTimeout;
-  let captured;
+  let captured: ReturnType<typeof captureMediaRequest> | undefined;
 
-  globalThis.setTimeout = immediateTimeout;
-  globalThis.fetch = async (url, options = {}) => {
+  const timer = mockMediaPolling();
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
     const stringUrl = String(url);
     if (stringUrl.endsWith("/services/aigc/video-generation/video-synthesis")) {
-      captured = {
-        url: stringUrl,
-        headers: options.headers,
-        body: JSON.parse(String(options.body || "{}")),
-      };
-      return jsonResponse({ output: { task_id: "bailian-task", task_status: "PENDING" } });
+      captured = captureMediaRequest(url, options);
+      return Response.json({ output: { task_id: "bailian-task", task_status: "PENDING" } });
     }
     if (stringUrl.endsWith("/tasks/bailian-task")) {
-      return jsonResponse({
+      return Response.json({
         output: {
           task_status: "SUCCEEDED",
           video_url: "https://cdn.example.com/bailian-happyhorse.mp4",
@@ -193,23 +180,24 @@ test("HappyHorse video generation uses only the Bailian Coding Plan endpoint and
       log: null,
     });
 
+    assert.ok(captured);
     assert.equal(
       captured.url,
       "https://coding-intl.dashscope.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis"
     );
-    assert.equal(captured.headers.Authorization, "Bearer bailian-plan-key");
+    assert.equal(captured.headers.get("authorization"), "Bearer bailian-plan-key");
     assert.deepEqual(captured.body.input.media, [
       { type: "first_frame", url: "https://cdn.example.com/first-frame.png" },
     ]);
     assert.equal(result.success, true);
   } finally {
     globalThis.fetch = originalFetch;
-    globalThis.setTimeout = originalSetTimeout;
+    timer.mock.restore();
   }
 });
 
 test("Bailian Coding Plan rejects models outside its own media allowlists", async () => {
-  const imageResult = await handleImageGeneration({
+  const imageResult: unknown = await handleImageGeneration({
     body: {
       model: "bailian-coding-plan/qwen-image-3.0-pro",
       prompt: "wrong catalog",
@@ -226,8 +214,6 @@ test("Bailian Coding Plan rejects models outside its own media allowlists", asyn
     log: null,
   });
 
-  assert.equal(imageResult.status, 400);
-  assert.match(imageResult.error, /unsupported bailian-coding-plan image model/i);
-  assert.equal(videoResult.status, 400);
-  assert.match(videoResult.error, /unsupported bailian-coding-plan video model/i);
+  assertMediaError(imageResult, /unsupported bailian-coding-plan image model/i);
+  assertMediaError(videoResult, /unsupported bailian-coding-plan video model/i);
 });
