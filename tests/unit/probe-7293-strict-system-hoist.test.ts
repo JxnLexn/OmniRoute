@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { hoistLeadingSystemMessage } from "../../open-sse/translator/helpers/strictSystemHoist.ts";
 import { translateRequest } from "../../open-sse/translator/index.ts";
 import { FORMATS } from "../../open-sse/translator/formats.ts";
 import { NON_ANTHROPIC_THINKING_PLACEHOLDER } from "../../open-sse/utils/reasoningPlaceholder.ts";
@@ -202,4 +203,36 @@ test("#7293: Claude-source request keeps a single leading system message after c
     ["hi", "deferred tools list", "go"],
     "corrected ordering — the demoted turn keeps its chronological position (#13948)"
   );
+});
+
+test("system text blocks merge in order without changing the original messages", () => {
+  const leading = { role: "system", name: "context", content: [{ type: "text", text: "first" }] };
+  const user = { role: "user", content: "hello" };
+  const messages = [
+    leading,
+    user,
+    {
+      role: "system",
+      content: [
+        { type: "text", text: "second" },
+        null,
+        { type: "image", text: "ignored" },
+        { type: "text", text: "third" },
+      ],
+    },
+    { role: "system", content: null },
+    { role: "system", content: [{ type: "text" }] },
+    { role: "system", content: "last" },
+  ];
+  const before = structuredClone(messages);
+  assert.deepEqual(hoistLeadingSystemMessage(messages, "xiaomi-mimo"), [
+    { ...leading, content: "first\nsecond\nthird\nlast" },
+    user,
+  ]);
+  assert.deepEqual(messages, before);
+});
+
+test("an empty strict-provider conversation keeps its original list", () => {
+  const messages: Parameters<typeof hoistLeadingSystemMessage>[0] = [];
+  assert.strictEqual(hoistLeadingSystemMessage(messages, "xiaomi-mimo"), messages);
 });
