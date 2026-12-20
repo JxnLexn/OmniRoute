@@ -12,6 +12,23 @@ const { handleChat, buildRequest, resetStorage, seedConnection, settingsDb } = h
 const malformedArguments = "{private_argument:do-not-echo}";
 const privateCallId = "call_private_do_not_echo";
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readWireBody(init?: RequestInit) {
+  const body: unknown = JSON.parse(String(init?.body));
+  assert.ok(isRecord(body));
+  return body;
+}
+
+function readInput(wire: Record<string, unknown> | undefined) {
+  const isArray: (value: unknown) => value is unknown[] = Array.isArray;
+  const input = wire?.input;
+  assert.ok(isArray(input) && input.every(isRecord));
+  return input;
+}
+
 /** Submit native history and count any forbidden upstream attempts. */
 async function post(input: unknown[], stream: boolean) {
   await seedConnection("codex", {
@@ -42,9 +59,9 @@ async function postContinuation(stream: boolean) {
   });
   let upstreamAttempts = 0;
   let wireBody: Record<string, unknown> | undefined;
-  globalThis.fetch = async (_input, init) => {
+  globalThis.fetch = async (_input: RequestInfo | URL, init?: RequestInit) => {
     upstreamAttempts++;
-    wireBody = JSON.parse(String(init?.body));
+    wireBody = readWireBody(init);
     return new Response(
       'data: {"type":"response.completed","response":{"id":"resp_ok","object":"response","status":"completed","output":[]}}\n\ndata: [DONE]\n\n',
       { status: 200, headers: { "content-type": "text/event-stream" } }
@@ -144,10 +161,10 @@ for (const stream of [false, true]) {
           previousResponseIdMode: "strip",
         }),
       (error: unknown) => {
-        const requestError = error as Error & { statusCode?: number; errorType?: string };
-        assert.equal(requestError.statusCode, 400);
-        assert.equal(requestError.errorType, "invalid_tool_call_output");
-        assert.match(requestError.message, /does not match a local tool call/i);
+        assert.ok(error instanceof Error && "statusCode" in error && "errorType" in error);
+        assert.equal(error.statusCode, 400);
+        assert.equal(error.errorType, "invalid_tool_call_output");
+        assert.match(error.message, /does not match a local tool call/i);
         return true;
       }
     );
@@ -182,8 +199,8 @@ for (const stream of [false, true]) {
       { type: "custom_tool_call_output", call_id: "custom_ok", output: "custom result" },
     ];
     let wireBody: Record<string, unknown> | undefined;
-    globalThis.fetch = async (_input, init) => {
-      wireBody = JSON.parse(String(init?.body));
+    globalThis.fetch = async (_input: RequestInfo | URL, init?: RequestInit) => {
+      wireBody = readWireBody(init);
       if (stream) {
         return new Response(
           'data: {"type":"response.completed","response":{"id":"resp_ok","object":"response","status":"completed","output":[]}}\n\ndata: [DONE]\n\n',
@@ -341,9 +358,9 @@ for (const stream of [false, true]) {
       const messages = chatPair("  exact-id  ", "  exact-id  ", args);
       let wire: Record<string, unknown> | undefined;
       let attempts = 0;
-      globalThis.fetch = async (_url, init) => {
+      globalThis.fetch = async (_url: RequestInfo | URL, init?: RequestInit) => {
         attempts++;
-        wire = JSON.parse(String(init?.body));
+        wire = readWireBody(init);
         return new Response(
           'data: {"type":"response.completed","response":{"id":"resp_ok","object":"response","status":"completed","output":[]}}\n\ndata: [DONE]\n\n',
           { status: 200, headers: { "content-type": "text/event-stream" } }
@@ -355,7 +372,7 @@ for (const stream of [false, true]) {
       await response.text();
       assert.equal(response.status, 200);
       assert.equal(attempts, 1);
-      const input = wire?.input as Array<Record<string, unknown>>;
+      const input = readInput(wire);
       assert.equal(input.find((i) => i.type === "function_call")?.call_id, "  exact-id  ");
       assert.equal(input.find((i) => i.type === "function_call")?.arguments, args);
       assert.equal(input.find((i) => i.type === "function_call_output")?.call_id, "  exact-id  ");
@@ -375,8 +392,8 @@ async function postRepaired(input: unknown[], stream: boolean) {
     providerSpecificData: { planType: "plus" },
   });
   let wire: Record<string, unknown> | undefined;
-  globalThis.fetch = async (_url, init) => {
-    wire = JSON.parse(String(init?.body));
+  globalThis.fetch = async (_url: RequestInfo | URL, init?: RequestInit) => {
+    wire = readWireBody(init);
     return new Response(
       'data: {"type":"response.completed","response":{"id":"resp_ok","object":"response","status":"completed","output":[]}}\n\ndata: [DONE]\n\n',
       { status: 200, headers: { "content-type": "text/event-stream" } }
@@ -389,7 +406,7 @@ async function postRepaired(input: unknown[], stream: boolean) {
     })
   );
   await response.text();
-  return { status: response.status, input: wire?.input as Array<Record<string, unknown>> };
+  return { status: response.status, input: readInput(wire) };
 }
 
 for (const stream of [false, true]) {
