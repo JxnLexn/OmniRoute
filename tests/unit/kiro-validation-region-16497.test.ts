@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { z } from "zod";
+
 // Kiro API-key validator cases (#16497): the key is proven on the Amazon Q model catalog of the
 // connection's region before profile lookup. Moved out of the frozen
 // provider-validation-specialty.test.ts so that file does not grow.
@@ -12,16 +14,22 @@ test.afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
-function toPlainHeaders(headers: HeadersInit | undefined) {
+function toPlainHeaders(headers: HeadersInit | undefined): Record<string, string> {
   if (headers instanceof Headers) return Object.fromEntries(headers.entries());
-  return Object.fromEntries(
-    Object.entries(headers || {}).map(([key, value]) => [key, String(value)])
-  );
+  if (Array.isArray(headers)) return Object.fromEntries(headers);
+  return headers ?? {};
 }
+
+const generationProbe = z.object({
+  conversationState: z.object({
+    currentMessage: z.object({ userInputMessage: z.object({ modelId: z.string() }) }),
+  }),
+  inferenceConfig: z.object({ maxTokens: z.number() }),
+});
 
 test("Kiro API key validator resolves profiles with bearer auth", async () => {
   const calls: Array<{ url: string; headers: Record<string, string> }> = [];
-  globalThis.fetch = async (url, init = {}) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     const headers = toPlainHeaders(init.headers);
     calls.push({ url: String(url), headers });
 
@@ -63,13 +71,13 @@ test("Kiro API key validator accepts API keys that cannot list profiles", async 
   const calls: Array<{
     url: string;
     headers: Record<string, string>;
-    body?: Record<string, unknown>;
+    body: unknown;
   }> = [];
   globalThis.fetch = async () => new Response("unexpected", { status: 500 });
 
-  globalThis.fetch = async (url, init = {}) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     const headers = toPlainHeaders(init.headers);
-    const body = init.body ? JSON.parse(String(init.body)) : undefined;
+    const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ url: String(url), headers, body });
 
     if (calls.length === 1) {
@@ -92,8 +100,9 @@ test("Kiro API key validator accepts API keys that cannot list profiles", async 
       headers["X-Amz-Target"] || headers["x-amz-target"],
       "AmazonCodeWhispererStreamingService.GenerateAssistantResponse"
     );
-    assert.equal(body.conversationState.currentMessage.userInputMessage.modelId, "auto");
-    assert.equal(body.inferenceConfig.maxTokens, 1);
+    const probe = generationProbe.parse(body);
+    assert.equal(probe.conversationState.currentMessage.userInputMessage.modelId, "auto");
+    assert.equal(probe.inferenceConfig.maxTokens, 1);
     return new Response(new ReadableStream(), { status: 200 });
   };
 
