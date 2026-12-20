@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-compat-402-health-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -36,7 +37,7 @@ async function resetStorage() {
 }
 
 async function seedCompatibleConnection(overrides: Record<string, unknown> = {}) {
-  return providersDb.createProviderConnection({
+  const connection = await providersDb.createProviderConnection({
     provider: COMPAT_PROVIDER,
     authType: "apikey",
     apiKey: "sk-compat-gateway",
@@ -48,6 +49,8 @@ async function seedCompatibleConnection(overrides: Record<string, unknown> = {})
     },
     ...overrides,
   });
+  assert.ok(connection && typeof connection.id === "string");
+  return connection.id;
 }
 
 test.after(() => {
@@ -67,10 +70,10 @@ test("valid 402 status is preserved so CredentialHealth can lock only the probed
 
 test("live 402 on one openai-compatible model keeps the connection active", async () => {
   await resetStorage();
-  const conn = await seedCompatibleConnection();
+  const connectionId = await seedCompatibleConnection();
 
   const result = await auth.markAccountUnavailable(
-    (conn as { id: string }).id,
+    connectionId,
     402,
     CREDITS_402,
     COMPAT_PROVIDER,
@@ -78,27 +81,29 @@ test("live 402 on one openai-compatible model keeps the connection active", asyn
   );
   assert.equal(result.shouldFallback, true);
 
-  const after = await providersDb.getProviderConnectionById((conn as { id: string }).id);
+  const after = await providersDb.getProviderConnectionById(connectionId);
+  assert.ok(after);
   assert.equal(after.testStatus, "active");
   assert.notEqual(after.testStatus, "credits_exhausted");
 
   const paidLockout = accountFallback.getModelLockoutInfo(
     COMPAT_PROVIDER,
-    (conn as { id: string }).id,
+    connectionId,
     PAID_MODEL
   );
   assert.equal(paidLockout?.reason, "credits");
 
   const freeLockout = accountFallback.getModelLockoutInfo(
     COMPAT_PROVIDER,
-    (conn as { id: string }).id,
+    connectionId,
     FREE_MODEL
   );
   assert.equal(freeLockout, null);
 
   const selected = await auth.getProviderCredentials(COMPAT_PROVIDER, null, null, FREE_MODEL);
   assert.ok(selected, "sibling model must still resolve credentials on the same connection");
-  assert.equal(selected.connectionId, (conn as { id: string }).id);
+  assert.ok("connectionId" in selected);
+  assert.equal(selected.connectionId, connectionId);
 });
 
 test("402 on an openai-compatible key does not invalidate the credential for sibling models", () => {
@@ -133,10 +138,10 @@ test("402 still terminalizes a single-credential OpenAI key (#5239)", () => {
 
 test("CredentialHealth representative-model 402 stays connection-active and model-scoped", async () => {
   await resetStorage();
-  const conn = await seedCompatibleConnection();
+  const connectionId = await seedCompatibleConnection();
   const originalFetch = globalThis.fetch;
 
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     if (String(url).endsWith("/models")) {
       return new Response(JSON.stringify({ error: "Not Found" }), { status: 404 });
     }
@@ -144,25 +149,28 @@ test("CredentialHealth representative-model 402 stays connection-active and mode
   };
 
   try {
-    const probe = await testSingleConnection((conn as { id: string }).id, PAID_MODEL);
+    const probe = z
+      .object({ valid: z.boolean(), statusCode: z.number() })
+      .parse(await testSingleConnection(connectionId, PAID_MODEL));
     assert.equal(probe.valid, true);
     assert.equal(probe.statusCode, 402);
 
-    const after = await providersDb.getProviderConnectionById((conn as { id: string }).id);
+    const after = await providersDb.getProviderConnectionById(connectionId);
+    assert.ok(after);
     assert.equal(after.testStatus, "active");
     assert.notEqual(after.testStatus, "credits_exhausted");
     assert.notEqual(after.testStatus, "error");
 
     const paidLockout = accountFallback.getModelLockoutInfo(
       COMPAT_PROVIDER,
-      (conn as { id: string }).id,
+      connectionId,
       PAID_MODEL
     );
     assert.equal(paidLockout?.reason, "credits");
 
     const freeLockout = accountFallback.getModelLockoutInfo(
       COMPAT_PROVIDER,
-      (conn as { id: string }).id,
+      connectionId,
       FREE_MODEL
     );
     assert.equal(freeLockout, null);
@@ -173,7 +181,7 @@ test("CredentialHealth representative-model 402 stays connection-active and mode
 
 test("CredentialHealth /models 402 does not fail the openai-compatible connection", async () => {
   await resetStorage();
-  const conn = await seedCompatibleConnection({
+  const connectionId = await seedCompatibleConnection({
     providerSpecificData: { baseUrl: "https://gateway.example.test/v1" },
   });
   const originalFetch = globalThis.fetch;
@@ -182,10 +190,11 @@ test("CredentialHealth /models 402 does not fail the openai-compatible connectio
     new Response(JSON.stringify({ error: "Payment required" }), { status: 402 });
 
   try {
-    const probe = await testSingleConnection((conn as { id: string }).id);
+    const probe = z.object({ valid: z.boolean() }).parse(await testSingleConnection(connectionId));
     assert.equal(probe.valid, true);
 
-    const after = await providersDb.getProviderConnectionById((conn as { id: string }).id);
+    const after = await providersDb.getProviderConnectionById(connectionId);
+    assert.ok(after);
     assert.equal(after.testStatus, "active");
     assert.notEqual(after.testStatus, "credits_exhausted");
     assert.notEqual(after.testStatus, "error");
