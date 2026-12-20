@@ -1,13 +1,9 @@
 import { describe, it, beforeEach, afterEach, after } from "node:test";
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
 
 // Top-level awaits MUST run before any describe registers: under
 // --test-force-exit (the CI runner flag) the process exits when the already-
