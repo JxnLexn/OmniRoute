@@ -1,7 +1,8 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { z } from "zod";
+
 import {
   parseProvidersYaml,
   splitProviderModel,
@@ -9,6 +10,22 @@ import {
   handleSelfHostedCompletions,
 } from "../../open-sse/services/selfHostedEntry.ts";
 import { ProviderRouter } from "../../open-sse/services/providerAdapters.ts";
+
+const { resetDbInstance } = await import("../../src/lib/db/core.ts");
+after(() => resetDbInstance());
+
+const completion = z.object({
+  choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1),
+});
+const errorResponse = z.object({
+  error: z.object({ message: z.string(), type: z.string().optional() }),
+});
+
+function listeningPort(server: Server) {
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  return address.port;
+}
 
 /**
  * Unified entry tests (RIC-738 — D4 接入即用).
@@ -114,7 +131,10 @@ describe("selfHostedEntry unified entry (HTTP contract)", () => {
   before(async () => {
     server = createServer((req, res) => {
       let body = "";
-      req.on("data", (chunk) => (body += chunk));
+      req.on("data", (chunk: unknown) => {
+        assert.ok(Buffer.isBuffer(chunk) || typeof chunk === "string");
+        body += chunk;
+      });
       req.on("end", () => {
         const xApiKey = req.headers["x-api-key"];
         calls.push({
@@ -146,7 +166,7 @@ describe("selfHostedEntry unified entry (HTTP contract)", () => {
     });
     await new Promise<void>((resolve) =>
       server.listen(0, "127.0.0.1", () => {
-        const { port } = server.address() as AddressInfo;
+        const port = listeningPort(server);
         baseUrl = `http://127.0.0.1:${port}/v1`;
         resolve();
       })
@@ -170,13 +190,15 @@ describe("selfHostedEntry unified entry (HTTP contract)", () => {
       { model: "claude/claude-sonnet", messages: [{ role: "user", content: "hi" }] },
       { providers: yamlFor(baseUrl) }
     );
-    assert.equal(resp?.status, 200);
-    assert.equal(resp?.headers.get("x-omniroute-routed-by"), "self-hosted-openai-compat");
-    const parsed = JSON.parse(await resp!.text());
+    assert.ok(resp);
+    assert.equal(resp.status, 200);
+    assert.equal(resp.headers.get("x-omniroute-routed-by"), "self-hosted-openai-compat");
+    const parsed = completion.parse(await resp.json());
     assert.equal(parsed.choices[0].message.content, "pong");
-    const call = calls.at(-1)!;
+    const call = calls.at(-1);
+    assert.ok(call);
     assert.equal(call.url, "/v1/messages");
-    const sent = JSON.parse(call.body);
+    const sent = z.object({ model: z.string() }).parse(JSON.parse(call.body));
     assert.equal(sent.model, "claude-sonnet");
   });
 
@@ -191,10 +213,12 @@ describe("selfHostedEntry unified entry (HTTP contract)", () => {
       { model: "openai/gpt-4o", messages: [{ role: "user", content: "hi" }] },
       { providers: yamlFor(baseUrl) }
     );
-    assert.equal(resp?.status, 200);
-    const call = calls.at(-1)!;
+    assert.ok(resp);
+    assert.equal(resp.status, 200);
+    const call = calls.at(-1);
+    assert.ok(call);
     assert.equal(call.auth, "Bearer upstream-token");
-    assert.equal(resp!.headers.get("authorization"), null);
+    assert.equal(resp.headers.get("authorization"), null);
   });
 
   it("returns 401 when a configured API key is missing/wrong", async () => {
@@ -208,8 +232,9 @@ describe("selfHostedEntry unified entry (HTTP contract)", () => {
       { messages: [{ role: "user", content: "hi" }] },
       { providers: yamlFor(baseUrl), apiKey: "sk-required" }
     );
-    assert.equal(resp?.status, 401);
-    const parsed = JSON.parse(await resp!.text());
+    assert.ok(resp);
+    assert.equal(resp.status, 401);
+    const parsed = errorResponse.parse(await resp.json());
     assert.equal(parsed.error.type, "authentication_error");
   });
 
@@ -233,8 +258,9 @@ describe("selfHostedEntry unified entry (HTTP contract)", () => {
     );
     // Upstream returns 401; the unified entry normalizes the body to the OpenAI
     // error shape without leaking upstream details.
-    assert.equal(resp?.status, 401);
-    const parsed = JSON.parse(await resp!.text());
+    assert.ok(resp);
+    assert.equal(resp.status, 401);
+    const parsed = errorResponse.parse(await resp.json());
     assert.ok(parsed.error, "must carry an OpenAI error object");
     assert.equal(parsed.error.type, "authentication_error");
   });
@@ -243,7 +269,10 @@ describe("selfHostedEntry unified entry (HTTP contract)", () => {
     const sseCalls: Array<{ url: string; body: string }> = [];
     const sseServer = createServer((req, res) => {
       let body = "";
-      req.on("data", (c) => (body += c));
+      req.on("data", (chunk: unknown) => {
+        assert.ok(Buffer.isBuffer(chunk) || typeof chunk === "string");
+        body += chunk;
+      });
       req.on("end", () => {
         sseCalls.push({ url: req.url ?? "", body });
         res.setHeader("content-type", "text/event-stream");
@@ -253,7 +282,7 @@ describe("selfHostedEntry unified entry (HTTP contract)", () => {
     });
     await new Promise<void>((resolve) =>
       sseServer.listen(0, "127.0.0.1", () => {
-        const { port } = sseServer.address() as AddressInfo;
+        const port = listeningPort(sseServer);
         const sseBase = `http://127.0.0.1:${port}/v1`;
         const sseYaml = `providers:
   - id: openai
@@ -272,13 +301,14 @@ describe("selfHostedEntry unified entry (HTTP contract)", () => {
             { stream: true, messages: [{ role: "user", content: "hi" }] },
             { providers: sseYaml }
           );
-          assert.equal(resp?.status, 200);
-          assert.equal(resp?.headers.get("content-type"), "text/event-stream");
-          const text = await resp!.text();
+          assert.ok(resp);
+          assert.equal(resp.status, 200);
+          assert.equal(resp.headers.get("content-type"), "text/event-stream");
+          const text = await resp.text();
           assert.ok(text.includes("data: [DONE]"));
           assert.equal(sseCalls[0].url, "/v1/chat/completions");
           resolve();
-        })().catch((error) => {
+        })().catch((error: unknown) => {
           server?.close();
           throw error;
         });
@@ -304,8 +334,9 @@ describe("selfHostedEntry unified entry (HTTP contract)", () => {
       { model: "dead/x", messages: [{ role: "user", content: "hi" }] },
       { providers: unreachableYaml }
     );
-    assert.equal(resp?.status, 502);
-    const parsed = JSON.parse(await resp!.text());
+    assert.ok(resp);
+    assert.equal(resp.status, 502);
+    const parsed = errorResponse.parse(await resp.json());
     assert.ok(parsed.error);
     assert.match(parsed.error.message, /Upstream provider unreachable/);
   });
@@ -325,8 +356,9 @@ describe("selfHostedEntry unified entry (HTTP contract)", () => {
       { model: "gpt-4o", messages: [] },
       { providers: "providers: nope" }
     );
-    assert.equal(resp?.status, 500);
-    const parsed = JSON.parse(await resp!.text());
+    assert.ok(resp);
+    assert.equal(resp.status, 500);
+    const parsed = errorResponse.parse(await resp.json());
     assert.ok(parsed.error);
   });
 });
@@ -343,7 +375,10 @@ describe("selfHostedEntry deterministic routing (fault injection)", () => {
     const okCalls: Array<{ url: string; body: string }> = [];
     const okServer = createServer((req, res) => {
       let body = "";
-      req.on("data", (c) => (body += c));
+      req.on("data", (chunk: unknown) => {
+        assert.ok(Buffer.isBuffer(chunk) || typeof chunk === "string");
+        body += chunk;
+      });
       req.on("end", () => {
         okCalls.push({ url: req.url ?? "", body });
         res.setHeader("content-type", "application/json");
@@ -360,7 +395,7 @@ describe("selfHostedEntry deterministic routing (fault injection)", () => {
       });
     });
     await new Promise<void>((resolve) => okServer.listen(0, "127.0.0.1", () => resolve()));
-    const okPort = (okServer.address() as AddressInfo).port;
+    const okPort = listeningPort(okServer);
 
     try {
       // Port 1 refuses connections: primary "dead" is unreachable; backup is live.
@@ -388,11 +423,12 @@ strategy:
         { messages: [{ role: "user", content: "hi" }] },
         { providers: yaml }
       );
-      assert.equal(resp?.status, 200);
-      const parsed = JSON.parse(await resp!.text());
+      assert.ok(resp);
+      assert.equal(resp.status, 200);
+      const parsed = completion.parse(await resp.json());
       assert.equal(parsed.choices[0].message.content, "backup-pong");
       assert.equal(okCalls.length, 1);
-      assert.match(resp!.headers.get("x-omniroute-route-decision") ?? "", /dead.*backup/);
+      assert.match(resp.headers.get("x-omniroute-route-decision") ?? "", /dead.*backup/);
     } finally {
       okServer.close();
     }
@@ -419,8 +455,9 @@ strategy:
       { messages: [{ role: "user", content: "hi" }] },
       { providers: yaml }
     );
-    assert.equal(resp?.status, 502);
-    const parsed = JSON.parse(await resp!.text());
+    assert.ok(resp);
+    assert.equal(resp.status, 502);
+    const parsed = errorResponse.parse(await resp.json());
     assert.ok(parsed.error);
     assert.match(parsed.error.message, /Upstream provider unreachable/);
   });
@@ -449,8 +486,9 @@ strategy:
       { model: "a/m", messages: [{ role: "user", content: "hi" }] },
       { providers: yaml }
     );
-    assert.equal(resp?.status, 400);
-    const parsed = JSON.parse(await resp!.text());
+    assert.ok(resp);
+    assert.equal(resp.status, 400);
+    const parsed = errorResponse.parse(await resp.json());
     assert.match(parsed.error.message, /blacklist/);
   });
 
@@ -458,7 +496,10 @@ strategy:
     const okCalls: Array<{ url: string; body: string }> = [];
     const okServer = createServer((req, res) => {
       let body = "";
-      req.on("data", (c) => (body += c));
+      req.on("data", (chunk: unknown) => {
+        assert.ok(Buffer.isBuffer(chunk) || typeof chunk === "string");
+        body += chunk;
+      });
       req.on("end", () => {
         okCalls.push({ url: req.url ?? "", body });
         res.setHeader("content-type", "application/json");
@@ -473,7 +514,7 @@ strategy:
       });
     });
     await new Promise<void>((resolve) => okServer.listen(0, "127.0.0.1", () => resolve()));
-    const okPort = (okServer.address() as AddressInfo).port;
+    const okPort = listeningPort(okServer);
 
     try {
       const yaml = `providers:
@@ -516,8 +557,9 @@ strategy:
         { model: "dead/d", messages: [{ role: "user", content: "hi" }] },
         { providers: yaml }
       );
-      assert.equal(second?.status, 400);
-      const parsed = JSON.parse(await second!.text());
+      assert.ok(second);
+      assert.equal(second.status, 400);
+      const parsed = errorResponse.parse(await second.json());
       assert.match(parsed.error.message, /cooldown/);
       // The backup must NOT have been hit on the excluded-pin request.
       assert.equal(okCalls.length, 1);
@@ -546,8 +588,9 @@ strategy:
       { messages: [{ role: "user", content: "hi" }] },
       { providers: yaml }
     );
-    assert.equal(resp?.status, 503);
-    const parsed = JSON.parse(await resp!.text());
+    assert.ok(resp);
+    assert.equal(resp.status, 503);
+    const parsed = errorResponse.parse(await resp.json());
     assert.match(parsed.error.message, /No eligible providers/);
     assert.match(parsed.error.message, /blacklist/);
   });
