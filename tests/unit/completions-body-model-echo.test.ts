@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 
 import {
   toTextCompletionObject,
@@ -7,6 +8,16 @@ import {
   createTextCompletionStreamTransformer,
   asTextCompletionResponse,
 } from "../../src/app/api/v1/completions/textCompletionTransform.ts";
+
+const textCompletion = z.object({
+  object: z.literal("text_completion"),
+  model: z.string(),
+});
+
+function assertCompletionModel(value: unknown, expected: string) {
+  const completion = textCompletion.parse(value);
+  assert.equal(completion.model, expected);
+}
 
 // Regression: `/v1/completions` response `body.model` must echo the caller's
 // requested model identifier (matching the `x-omniroute-model` response
@@ -26,8 +37,7 @@ test("body.model echoes requestedModel (non-stream, JSON)", () => {
     },
     "ds/deepseek-v4-flash" // what the caller asked for
   );
-  assert.equal(out.model, "ds/deepseek-v4-flash");
-  assert.equal(out.object, "text_completion");
+  assertCompletionModel(out, "ds/deepseek-v4-flash");
 });
 
 test("body.model falls back to upstream model when requestedModel omitted", () => {
@@ -38,18 +48,15 @@ test("body.model falls back to upstream model when requestedModel omitted", () =
     model: "deepseek-v4.1-flash-preview",
     choices: [{ index: 0, message: { content: "hi" }, finish_reason: "stop" }],
   });
-  assert.equal(out.model, "deepseek-v4.1-flash-preview"); // backward-compat
+  assertCompletionModel(out, "deepseek-v4.1-flash-preview"); // backward-compat
 });
 
 test("transformSseData rewrites SSE chunk model when requestedModel given", () => {
-  const rewritten = JSON.parse(
-    transformSseData(
-      '{"object":"chat.completion.chunk","model":"gpt-5.5-turbo-2026-01","choices":[{"delta":{"content":"X"}}]}',
-      "gpt-5.5"
-    )
+  const rewritten = transformSseData(
+    '{"object":"chat.completion.chunk","model":"gpt-5.5-turbo-2026-01","choices":[{"delta":{"content":"X"}}]}',
+    "gpt-5.5"
   );
-  assert.equal(rewritten.object, "text_completion");
-  assert.equal(rewritten.model, "gpt-5.5");
+  assertCompletionModel(JSON.parse(rewritten), "gpt-5.5");
 });
 
 test("streaming transformer rewrites every chunk's model to requestedModel", async () => {
@@ -79,9 +86,7 @@ test("streaming transformer rewrites every chunk's model to requestedModel", asy
   const dataLines = text.split("\n").filter((l) => l.startsWith("data:") && !l.includes("[DONE]"));
   assert.equal(dataLines.length, 2);
   for (const line of dataLines) {
-    const parsed = JSON.parse(line.slice("data:".length).trim());
-    assert.equal(parsed.object, "text_completion");
-    assert.equal(parsed.model, "caller/requested");
+    assertCompletionModel(JSON.parse(line.slice("data:".length).trim()), "caller/requested");
   }
   // sanity: upstream ids replaced
   assert.equal(text.includes("upstream-inner-1"), false);
@@ -103,7 +108,5 @@ test("asTextCompletionResponse (JSON path) rewrites body.model", async () => {
     }
   );
   const wrapped = await asTextCompletionResponse(upstream, "caller/asked-for");
-  const body = await wrapped.json();
-  assert.equal(body.object, "text_completion");
-  assert.equal(body.model, "caller/asked-for");
+  assertCompletionModel(await wrapped.json(), "caller/asked-for");
 });
