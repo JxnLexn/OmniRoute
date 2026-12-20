@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-openrouter-reasoning-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -16,33 +17,38 @@ const { handleChat } = await import("../../src/sse/handlers/chat.ts");
 const { initTranslators } = await import("../../open-sse/translator/index.ts");
 const { clearInflight } = await import("../../open-sse/services/requestDedup.ts");
 const { BaseExecutor } = await import("../../open-sse/executors/base.ts");
-const { resetAllCircuitBreakers } =
-  await import("../../src/shared/utils/circuitBreaker.ts");
+const { resetAllCircuitBreakers } = await import("../../src/shared/utils/circuitBreaker.ts");
 
 const originalFetch = globalThis.fetch;
 const originalRetryDelayMs = BaseExecutor.RETRY_CONFIG.delayMs;
 
-type FetchCall = {
-  url: string;
-  method?: string;
-  headers: Record<string, string>;
-  body: Record<string, unknown> | null;
-};
-
-function toPlainHeaders(headers: HeadersInit | undefined | null) {
-  if (!headers) return {};
-  if (headers instanceof Headers) return Object.fromEntries(headers.entries());
-  if (Array.isArray(headers)) return Object.fromEntries(headers);
-  return Object.fromEntries(
-    Object.entries(headers).map(([key, value]) => [key, value == null ? "" : String(value)])
-  );
-}
+const completion = z.object({
+  choices: z
+    .array(
+      z.object({
+        message: z.object({
+          content: z.string(),
+          reasoning: z.string(),
+          reasoning_content: z.string(),
+          reasoning_details: z.array(z.looseObject({ type: z.string(), text: z.string() })),
+        }),
+      })
+    )
+    .min(1),
+});
+const streamChunk = z.object({
+  choices: z
+    .array(
+      z.object({
+        delta: z.object({ reasoning_content: z.string().nullish() }).nullish(),
+      })
+    )
+    .optional(),
+});
 
 function buildRequest(url: string, overrides: RequestInit = {}) {
-  const headers = new Headers({
-    "content-type": "application/json",
-    ...((overrides.headers as Record<string, string>) || {}),
-  });
+  const headers = new Headers(overrides.headers);
+  if (!headers.has("content-type")) headers.set("content-type", "application/json");
   return new Request(url, { ...overrides, headers });
 }
 
@@ -62,12 +68,13 @@ function buildOpenRouterStreamingSse({
       object: "chat.completion.chunk",
       created: 1783636289,
       model: "deepseek/deepseek-v4-flash",
-      choices: [
-        { index: 0, delta, finish_reason: null, logprobs: null },
-      ],
+      choices: [{ index: 0, delta, finish_reason: null, logprobs: null }],
     })}\n\n`;
   return (
-    chunk({ reasoning: thinking, reasoning_details: [{ type: "reasoning.text", text: thinking }] }) +
+    chunk({
+      reasoning: thinking,
+      reasoning_details: [{ type: "reasoning.text", text: thinking }],
+    }) +
     chunk({ content }) +
     chunk({}) +
     chunk({}) +
@@ -111,7 +118,7 @@ test.before(async () => {
 test.afterEach(() => {
   globalThis.fetch = originalFetch;
   BaseExecutor.RETRY_CONFIG.delayMs = originalRetryDelayMs;
-  BaseExecutor.freeze?.();
+  if ("freeze" in BaseExecutor && typeof BaseExecutor.freeze === "function") BaseExecutor.freeze();
   clearInflight();
   resetAllCircuitBreakers();
   core.resetDbInstance();
@@ -130,15 +137,13 @@ test("openrouter provider: reasoning_details[].text is mirrored to reasoning_con
     providerSpecificData: { baseUrl: "http://mock-openrouter.invalid/v1" },
   });
 
-  const fetchCalls: FetchCall[] = [];
-
-  globalThis.fetch = async (input, init: RequestInit = {}) => {
-    fetchCalls.push({
-      url: String(input),
-      method: init.method || "GET",
-      headers: toPlainHeaders(init.headers),
-      body: init.body ? JSON.parse(String(init.body)) : null,
-    });
+  const upstreamUrls: string[] = [];
+  globalThis.fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    if (init.body) {
+      assert.ok(typeof init.body === "string");
+      z.record(z.string(), z.unknown()).parse(JSON.parse(init.body));
+    }
+    upstreamUrls.push(String(input));
     return buildOpenRouterResponse();
   };
 
@@ -153,22 +158,12 @@ test("openrouter provider: reasoning_details[].text is mirrored to reasoning_con
     })
   );
 
-  const json = (await response.json()) as {
-    choices: Array<{
-      message: {
-        content?: unknown;
-        reasoning?: unknown;
-        reasoning_content?: unknown;
-        reasoning_details?: unknown;
-      };
-    }>;
-  };
-
+  const json: unknown = await response.json();
   assert.equal(response.status, 200, JSON.stringify(json));
-  assert.equal(fetchCalls.length, 1, "should make exactly one upstream call");
-  assert.match(fetchCalls[0].url, /mock-openrouter\.invalid/, fetchCalls[0].url);
+  assert.equal(upstreamUrls.length, 1, "should make exactly one upstream call");
+  assert.match(upstreamUrls[0], /mock-openrouter\.invalid/, upstreamUrls[0]);
 
-  const message = json.choices[0].message;
+  const message = completion.parse(json).choices[0].message;
   assert.equal(message.content, "Visible answer");
   // The client-readable field must be populated from reasoning_details[].text
   // even though the `reasoning` alias is also present (#12665).
@@ -191,9 +186,7 @@ test("openrouter provider: streaming deltas carry reasoning_content from reasoni
   });
 
   let fetched = false;
-  globalThis.fetch = async (input, init: RequestInit = {}) => {
-    void input;
-    void init;
+  globalThis.fetch = async () => {
     fetched = true;
     return new Response(buildOpenRouterStreamingSse(), {
       status: 200,
@@ -220,13 +213,11 @@ test("openrouter provider: streaming deltas carry reasoning_content from reasoni
   const payloads = chunks
     .map((line) => line.replace(/^data: /, ""))
     .filter((json) => json !== "[DONE]")
-    .map((json) => JSON.parse(json) as {
-      choices?: Array<{ delta?: Record<string, unknown> }>;
-    });
+    .map((json) => streamChunk.parse(JSON.parse(json)));
 
   const reasoningContentDeltas = payloads
     .map((payload) => payload.choices?.[0]?.delta?.reasoning_content)
-    .filter((content): content is string => Boolean(content));
+    .filter((content): content is string => typeof content === "string" && content.length > 0);
 
   assert.equal(reasoningContentDeltas.length, 1, JSON.stringify(payloads));
   assert.equal(reasoningContentDeltas[0], "Hmm, let me think this through");
