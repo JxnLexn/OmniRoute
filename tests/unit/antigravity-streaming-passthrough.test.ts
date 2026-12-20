@@ -1,13 +1,15 @@
 // Antigravity streaming-passthrough behavior (#7408): the buffered non-streaming
 // response path and the credits-extraction pass-through TransformStream. Kept
 // separate from executor-antigravity.test.ts to respect its frozen file-size cap.
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
 
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-ag-passthrough-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -30,33 +32,32 @@ test.after(() => {
   fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
-type ChatCompletionPayload = {
-  object?: string;
-  choices: Array<{
-    message: { content: string };
-    finish_reason: string;
-  }>;
-  usage?: {
-    prompt_tokens: number;
-    completion_tokens: number;
-    total_tokens: number;
-  };
-};
+const chatCompletionPayload = z.object({
+  object: z.string(),
+  choices: z.array(
+    z.object({ message: z.object({ content: z.string() }), finish_reason: z.string() })
+  ),
+  usage: z.looseObject({
+    prompt_tokens: z.number(),
+    completion_tokens: z.number(),
+    total_tokens: z.number(),
+  }),
+});
 
 test.afterEach(() => {
   clearAntigravityVersionCaches();
 });
 
-test("AntigravityExecutor.execute auto-retries short 429 responses and collects SSE for non-stream clients", async () => {
+test("AntigravityExecutor.execute auto-retries short 429 responses and collects SSE for non-stream clients", async (t: TestContext) => {
   const executor = new AntigravityExecutor();
   const originalFetch = globalThis.fetch;
   const originalSetTimeout = globalThis.setTimeout;
-  const calls = [];
+  const calls: string[] = [];
   const telemetry: string[] = [];
   seedAntigravityIdeVersionCache("2026.04.17-test");
   seedAntigravityCliVersionCache("2026.04.17-test");
 
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     calls.push(String(url));
 
     if (calls.length === 1) {
@@ -79,13 +80,17 @@ test("AntigravityExecutor.execute auto-retries short 429 responses and collects 
   };
   // Skip only the short 429 retry backoff; the first-SSE-event readiness watchdog
   // (tens of seconds) must keep its real timer or it fires instantly.
-  globalThis.setTimeout = ((callback, ms, ...args) => {
-    if (typeof ms === "number" && ms >= 30_000) {
-      return originalSetTimeout(callback, ms, ...args);
+  const timerMock = t.mock.method(
+    globalThis,
+    "setTimeout",
+    (callback: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+      if (typeof ms === "number" && ms >= 30_000) {
+        return originalSetTimeout(callback, ms, ...args);
+      }
+      callback();
+      return 0;
     }
-    (callback as () => void)();
-    return 0;
-  }) as typeof setTimeout;
+  );
 
   try {
     const result = await executor.execute({
@@ -94,7 +99,7 @@ test("AntigravityExecutor.execute auto-retries short 429 responses and collects 
       stream: false,
       credentials: { accessToken: "token", projectId: "project-1" },
       log: {
-        debug(_scope, message) {
+        debug(_scope: unknown, message: unknown) {
           telemetry.push(String(message));
         },
         warn() {},
@@ -103,7 +108,7 @@ test("AntigravityExecutor.execute auto-retries short 429 responses and collects 
     });
     // Non-streaming collects the upstream SSE and returns the already-converted
     // OpenAI chat.completion payload — no further SSE parsing on the caller side.
-    const payload = JSON.parse(await result.response.text()) as ChatCompletionPayload;
+    const payload = chatCompletionPayload.parse(await result.response.json());
     assert.equal(payload.object, "chat.completion");
 
     assert.equal(calls.length, 2);
@@ -121,7 +126,7 @@ test("AntigravityExecutor.execute auto-retries short 429 responses and collects 
     });
   } finally {
     globalThis.fetch = originalFetch;
-    globalThis.setTimeout = originalSetTimeout;
+    timerMock.mock.restore();
   }
 });
 
@@ -137,7 +142,7 @@ test("createCreditsExtractionTransform extracts remainingCredits from SSE data",
   ].join("");
 
   const transform = createCreditsExtractionTransform("test-account");
-  const readable = new ReadableStream({
+  const readable = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(encoder.encode(sseData));
       controller.close();
@@ -181,7 +186,7 @@ test("createCreditsExtractionTransform with buffer cap truncates large buffers",
 
   // Use a 512-byte buffer cap -- the large text line should be discarded
   const transform = createCreditsExtractionTransform("test-account", 512);
-  const readable = new ReadableStream({
+  const readable = new ReadableStream<Uint8Array>({
     start(controller) {
       // Send in small chunks to exercise the sliding-window logic
       const encoded = encoder.encode(fullData);
@@ -212,7 +217,7 @@ test("createCreditsExtractionTransform handles malformed SSE gracefully", async 
   const badData = "not valid sse\ndata: {broken json\n\ndata: [DONE]\n\n";
 
   const transform = createCreditsExtractionTransform("test-account");
-  const readable = new ReadableStream({
+  const readable = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(encoder.encode(badData));
       controller.close();
