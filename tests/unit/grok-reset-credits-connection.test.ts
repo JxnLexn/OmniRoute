@@ -100,6 +100,11 @@ async function resetStorage() {
   fs.mkdirSync(TEST_DATA_DIR, { recursive: true });
 }
 
+function connectionId(row: unknown): string {
+  assert.ok(row && typeof row === "object" && "id" in row && typeof row.id === "string");
+  return row.id;
+}
+
 async function createGrokConnection(overrides: Record<string, unknown> = {}) {
   return providersDb.createProviderConnection({
     provider: "grok-cli",
@@ -125,27 +130,28 @@ test.after(async () => {
 
 test("listGrokResetCredits returns public rows without logging token ids in usage", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: FIXTURE_NOW_MS });
-  const connection = (await createGrokConnection()) as { id: string };
-  globalThis.fetch = async (url) => {
+  const id = connectionId(await createGrokConnection());
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     if (String(url) === LIST_URL) return listResponse([{ id: TOKEN_ID, expires: EXPIRES }]);
     return new Response("unexpected", { status: 500 });
   };
 
-  const result = await grokReset.listGrokResetCredits(connection.id);
+  const result = await grokReset.listGrokResetCredits(id);
   assert.equal(result.availableCount, 1);
   assert.equal(result.credits[0]?.selectionToken, TOKEN_ID);
   assert.equal(result.credits[0]?.expiresAt, new Date(EXPIRES * 1000).toISOString());
 });
 
 test("consumeGrokResetCredit posts RedeemReset then refreshes usage", async () => {
-  const connection = (await createGrokConnection()) as { id: string };
+  const id = connectionId(await createGrokConnection());
   const calls: string[] = [];
 
-  globalThis.fetch = async (url, init = {}) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     calls.push(String(url));
     if (String(url) === LIST_URL) return listResponse([{ id: TOKEN_ID, expires: EXPIRES }]);
     if (String(url) === REDEEM_URL) {
-      const headers = init.headers as Record<string, string>;
+      const { headers } = init;
+      assert.ok(headers && "Authorization" in headers);
       assert.equal(headers.Authorization, ["Bearer", "grok-access-token"].join(" "));
       return trailerResponse(0);
     }
@@ -171,24 +177,26 @@ test("consumeGrokResetCredit posts RedeemReset then refreshes usage", async () =
     return usageJsonResponse();
   };
 
-  const result = await grokReset.consumeGrokResetCredit(connection.id, "redeem-1", TOKEN_ID);
+  const result = await grokReset.consumeGrokResetCredit(id, "redeem-1", TOKEN_ID);
   assert.equal(result.outcome, "reset");
   assert.equal(calls.includes(REDEEM_URL), true);
   assert.equal(typeof result.usage, "object");
 });
 
 test("consumeGrokResetCredit rejects non-grok connections", async () => {
-  const connection = (await providersDb.createProviderConnection({
-    provider: "codex",
-    authType: "oauth",
-    name: "Codex decoy",
-    email: `codex-${Date.now()}@example.test`,
-    accessToken: "codex-access-token",
-    refreshToken: "codex-refresh-token",
-  })) as { id: string };
+  const id = connectionId(
+    await providersDb.createProviderConnection({
+      provider: "codex",
+      authType: "oauth",
+      name: "Codex decoy",
+      email: `codex-${Date.now()}@example.test`,
+      accessToken: "codex-access-token",
+      refreshToken: "codex-refresh-token",
+    })
+  );
 
   await assert.rejects(
-    () => grokReset.consumeGrokResetCredit(connection.id, "redeem-wrong"),
+    () => grokReset.consumeGrokResetCredit(id, "redeem-wrong"),
     (error: unknown) =>
       error instanceof grokReset.GrokResetCreditError &&
       error.status === 400 &&
@@ -197,7 +205,7 @@ test("consumeGrokResetCredit rejects non-grok connections", async () => {
 });
 
 function redeemThenUsageFetch(creditUsagePercent: number): typeof fetch {
-  return (async (url) => {
+  return async (url: RequestInfo | URL) => {
     if (String(url) === LIST_URL) return listResponse([{ id: TOKEN_ID, expires: EXPIRES }]);
     if (String(url) === REDEEM_URL) return trailerResponse(0);
     if (String(url).includes("/user?include=subscription")) {
@@ -220,7 +228,7 @@ function redeemThenUsageFetch(creditUsagePercent: number): typeof fetch {
       return new Response(JSON.stringify({}), { status: 200 });
     }
     return usageJsonResponse();
-  }) as typeof fetch;
+  };
 }
 
 async function parkOnQuota429(id: string, testStatus = "unavailable") {
@@ -235,17 +243,15 @@ async function parkOnQuota429(id: string, testStatus = "unavailable") {
 }
 
 test("#4305 consumeGrokResetCredit releases the account's quota cooldown", async () => {
-  const connection = (await createGrokConnection()) as { id: string };
-  await parkOnQuota429(connection.id);
+  const id = connectionId(await createGrokConnection());
+  await parkOnQuota429(id);
   globalThis.fetch = redeemThenUsageFetch(0);
 
-  const result = await grokReset.consumeGrokResetCredit(connection.id, "redeem-4305", TOKEN_ID);
+  const result = await grokReset.consumeGrokResetCredit(id, "redeem-4305", TOKEN_ID);
   assert.equal(result.outcome, "reset");
 
-  const after = (await providersDb.getProviderConnectionById(connection.id)) as Record<
-    string,
-    unknown
-  >;
+  const after = await providersDb.getProviderConnectionById(id);
+  assert.ok(after);
   assert.equal(after.rateLimitedUntil ?? null, null);
   assert.equal(after.testStatus, "active");
   assert.equal(after.lastErrorType ?? null, null);
@@ -253,16 +259,14 @@ test("#4305 consumeGrokResetCredit releases the account's quota cooldown", async
 });
 
 test("#4305 consumeGrokResetCredit never resets a terminal account", async () => {
-  const connection = (await createGrokConnection()) as { id: string };
-  await parkOnQuota429(connection.id, "banned");
+  const id = connectionId(await createGrokConnection());
+  await parkOnQuota429(id, "banned");
   globalThis.fetch = redeemThenUsageFetch(0);
 
-  await grokReset.consumeGrokResetCredit(connection.id, "redeem-4305-banned", TOKEN_ID);
+  await grokReset.consumeGrokResetCredit(id, "redeem-4305-banned", TOKEN_ID);
 
-  const after = (await providersDb.getProviderConnectionById(connection.id)) as Record<
-    string,
-    unknown
-  >;
+  const after = await providersDb.getProviderConnectionById(id);
+  assert.ok(after);
   assert.equal(after.testStatus, "banned");
   assert.ok(after.rateLimitedUntil);
 });
