@@ -140,10 +140,10 @@ test("handleWebFetch wraps fetch errors via buildErrorBody (no raw stack)", asyn
 
 test("handleWebFetch sends a selector wait action and drops depth on the firecrawl cloud endpoint", async () => {
   const originalFetch = globalThis.fetch;
-  let captured: { body: Record<string, unknown> } = { body: {} };
+  let requestBody: RequestInit["body"];
 
-  globalThis.fetch = async (_url, init) => {
-    captured.body = JSON.parse(String((init as RequestInit).body ?? "{}"));
+  globalThis.fetch = async (_url: RequestInfo | URL, init?: RequestInit) => {
+    requestBody = init?.body;
     return new Response(JSON.stringify({ data: { markdown: "" } }), {
       status: 200,
       headers: { "content-type": "application/json" },
@@ -157,9 +157,12 @@ test("handleWebFetch sends a selector wait action and drops depth on the firecra
       "firecrawl"
     );
 
-    assert.equal(captured.body.maxDepth, undefined, "v2 scrape has no maxDepth");
-    assert.equal(captured.body.waitFor, undefined, "v2 waitFor is a delay, not a selector");
-    assert.deepEqual(captured.body.actions, [{ type: "wait", selector: "main" }]);
+    assert.ok(typeof requestBody === "string", "expected a JSON request body");
+    const body: unknown = JSON.parse(requestBody);
+    assert.ok(body && typeof body === "object" && "actions" in body);
+    assert.ok(!("maxDepth" in body), "v2 scrape has no maxDepth");
+    assert.ok(!("waitFor" in body), "v2 waitFor is a delay, not a selector");
+    assert.deepEqual(body.actions, [{ type: "wait", selector: "main" }]);
   } finally {
     globalThis.fetch = originalFetch;
   }
