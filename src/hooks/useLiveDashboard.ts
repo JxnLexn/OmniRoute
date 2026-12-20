@@ -511,43 +511,30 @@ export function useLiveRequests(options?: UseLiveDashboardOptions) {
         }
         return { active, completed: prev.completed };
       });
-    } else if (event.event === "request.completed") {
-      const data = event.data as any;
+    } else if (event.event === "request.completed" || event.event === "request.failed") {
+      const failed = event.event === "request.failed";
+      const data = event.data as Pick<
+        LiveRequest,
+        "id" | "tokensInput" | "tokensOutput" | "latencyMs" | "error"
+      > & { status?: string };
       setRequestState((prev) => {
+        const existing = prev.active.get(data.id);
+        if (!existing) return prev;
+
         const active = new Map(prev.active);
-        const existing = active.get(data.id);
-        if (existing) {
-          active.delete(data.id);
-          const done: LiveRequest = {
-            ...existing,
-            status: data.status === "success" ? "success" : "error",
-            tokensInput: data.tokensInput,
-            tokensOutput: data.tokensOutput,
-            latencyMs: data.latencyMs,
-            error: data.error,
-          };
-          const completed = [done, ...prev.completed].slice(0, maxCompleted);
-          return { active, completed };
-        }
-        return prev;
-      });
-    } else if (event.event === "request.failed") {
-      const data = event.data as any;
-      setRequestState((prev) => {
-        const active = new Map(prev.active);
-        const existing = active.get(data.id);
-        if (existing) {
-          active.delete(data.id);
-          const done: LiveRequest = {
-            ...existing,
-            status: "error",
-            error: data.error,
-            latencyMs: data.latencyMs,
-          };
-          const completed = [done, ...prev.completed].slice(0, maxCompleted);
-          return { active, completed };
-        }
-        return prev;
+        active.delete(data.id);
+        const done: LiveRequest = failed
+          ? { ...existing, status: "error", error: data.error, latencyMs: data.latencyMs }
+          : {
+              ...existing,
+              status: data.status === "success" ? "success" : "error",
+              tokensInput: data.tokensInput,
+              tokensOutput: data.tokensOutput,
+              latencyMs: data.latencyMs,
+              error: data.error,
+            };
+        const completed = [done, ...prev.completed].slice(0, maxCompleted);
+        return { active, completed };
       });
     }
   }, []);
