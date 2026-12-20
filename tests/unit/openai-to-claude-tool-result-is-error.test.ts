@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 
 const { openaiToClaudeRequest } =
   await import("../../open-sse/translator/request/openai-to-claude.ts");
@@ -9,11 +10,25 @@ const { openaiToClaudeRequest } =
 // `400: failed to parse Anthropic request: missing field is_error` when it is
 // absent. OpenAI tool messages carry no such flag, so the translator must
 // always emit a boolean (default false).
-function collectToolResults(translated) {
-  const out = [];
-  for (const msg of translated.messages ?? []) {
-    for (const block of msg.content ?? []) {
-      if (block?.type === "tool_result") out.push(block);
+const toolResult = z.object({
+  type: z.literal("tool_result"),
+  tool_use_id: z.string(),
+  is_error: z.boolean(),
+});
+
+const translatedRequest = z.object({
+  messages: z.array(
+    z.object({ content: z.union([z.string(), z.array(z.looseObject({ type: z.string() }))]) })
+  ),
+});
+
+function collectToolResults(translated: unknown) {
+  const { messages } = translatedRequest.parse(translated);
+  const out: z.infer<typeof toolResult>[] = [];
+  for (const { content } of messages) {
+    if (typeof content === "string") continue;
+    for (const block of content) {
+      if (block.type === "tool_result") out.push(toolResult.parse(block));
     }
   }
   return out;
@@ -93,5 +108,9 @@ test("openaiToClaudeRequest: explicit is_error:true is preserved", () => {
 
   const results = collectToolResults(translated);
   assert.equal(results.length, 2);
+  assert.deepEqual(
+    results.map((result) => result.tool_use_id),
+    ["call_3", "call_4"]
+  );
   for (const r of results) assert.equal(r.is_error, true);
 });
