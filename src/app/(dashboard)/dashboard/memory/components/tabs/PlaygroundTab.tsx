@@ -40,7 +40,9 @@ export default function PlaygroundTab() {
         const data: RetrievePreviewResult = await res.json();
         setResult(data);
       } else {
-        const data = await res.json().catch(() => null);
+        const data: { error?: { message?: string | null } } | null = await res
+          .json()
+          .catch(() => null);
         setError(data?.error?.message ?? t("playground.errorFetch"));
       }
     } catch {
@@ -83,7 +85,12 @@ export default function PlaygroundTab() {
               label={t("playground.strategyLabel")}
               data-testid="playground-strategy-select"
               value={strategy}
-              onChange={(e) => setStrategy(e.target.value as "exact" | "semantic" | "hybrid")}
+              onChange={(e) => {
+                const value = e.target.value;
+                if (value === "exact" || value === "semantic" || value === "hybrid") {
+                  setStrategy(value);
+                }
+              }}
               className="w-full"
             >
               <option value="exact">{t("playground.strategyExact")}</option>
