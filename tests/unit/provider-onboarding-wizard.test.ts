@@ -1,5 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import type { WizardProviderOption } from "../../src/app/(dashboard)/dashboard/providers/components/onboarding/providerOnboardingCatalog.ts";
+
+type FetchCall = { url: string; init?: RequestInit };
+
+function requestBody(call: FetchCall): unknown {
+  const body = call.init?.body;
+  assert.ok(typeof body === "string", "expected a JSON request body");
+  return JSON.parse(body);
+}
 
 const catalog =
   await import("../../src/app/(dashboard)/dashboard/providers/components/onboarding/providerOnboardingCatalog.ts");
@@ -29,11 +38,10 @@ test("provider onboarding catalog exposes API-key and OAuth providers for the wi
 });
 
 test("provider onboarding option filter matches id, name, alias, and description", () => {
-  const options = [
+  const options: WizardProviderOption[] = [
     {
       id: "openrouter",
       name: "OpenRouter",
-      icon: "router",
       alias: "or",
       description: "multi-model routing gateway",
       authKind: "apikey",
@@ -43,7 +51,6 @@ test("provider onboarding option filter matches id, name, alias, and description
     {
       id: "claude",
       name: "Claude Code",
-      icon: "smart_toy",
       alias: "cc",
       description: "OAuth coding provider",
       authKind: "oauth",
@@ -80,9 +87,9 @@ test("provider onboarding builds providerSpecificData without empty fields", () 
 });
 
 test("provider onboarding API sends validate, create, and test requests with expected payloads", async () => {
-  const calls = [];
+  const calls: FetchCall[] = [];
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (url, init) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
     calls.push({ url: String(url), init });
     if (String(url) === "/api/providers/validate") {
       return Response.json({ valid: true });
@@ -117,13 +124,13 @@ test("provider onboarding API sends validate, create, and test requests with exp
     assert.equal(result.valid, true);
     assert.equal(calls.length, 3);
     assert.equal(calls[0].url, "/api/providers/validate");
-    assert.deepEqual(JSON.parse(String(calls[0].init.body)), {
+    assert.deepEqual(requestBody(calls[0]), {
       provider: "openai",
       apiKey: "sk-test",
       baseUrl: "https://api.example/v1",
     });
     assert.equal(calls[1].url, "/api/providers");
-    assert.deepEqual(JSON.parse(String(calls[1].init.body)), {
+    assert.deepEqual(requestBody(calls[1]), {
       provider: "openai",
       name: "OpenAI Primary",
       apiKey: "sk-test",
@@ -132,7 +139,7 @@ test("provider onboarding API sends validate, create, and test requests with exp
       providerSpecificData: { baseUrl: "https://api.example/v1" },
     });
     assert.equal(calls[2].url, "/api/providers/conn-1/test");
-    assert.equal(calls[2].init.method, "POST");
+    assert.equal(calls[2].init?.method, "POST");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -141,7 +148,7 @@ test("provider onboarding API sends validate, create, and test requests with exp
 test("provider onboarding validation rejects HTTP 200 responses with valid false", async () => {
   const originalFetch = globalThis.fetch;
   let createCalled = false;
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     if (String(url) === "/api/providers/validate") {
       return Response.json({ valid: false, error: "Invalid API key" });
     }
@@ -165,7 +172,7 @@ test("provider onboarding validation rejects HTTP 200 responses with valid false
 
 test("#5692 onboarding validation treats unsupported providers as non-blocking (save proceeds)", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     if (String(url) === "/api/providers/validate") {
       // #5565/#5567: providers with no live validator (lmarena, piapi, …) return
       // HTTP 400 + { unsupported: true }. The wizard must NOT treat this as a hard
@@ -230,9 +237,9 @@ test("provider onboarding validates API payloads before sending requests", async
 });
 
 test("provider onboarding loads provider node feature flags through the API helper", async () => {
-  const calls = [];
+  const calls: FetchCall[] = [];
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (url, init) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
     calls.push({ url: String(url), init });
     return Response.json({ ccCompatibleProviderEnabled: true });
   };
@@ -249,9 +256,9 @@ test("provider onboarding loads provider node feature flags through the API help
 });
 
 test("provider onboarding can create compatible connections without an API key", async () => {
-  const calls = [];
+  const calls: FetchCall[] = [];
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (url, init) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
     calls.push({ url: String(url), init });
     return Response.json(
       { connection: { id: "conn-custom", provider: "openai-compatible-local" } },
@@ -266,7 +273,7 @@ test("provider onboarding can create compatible connections without an API key",
     });
 
     assert.equal(connection.id, "conn-custom");
-    assert.deepEqual(JSON.parse(String(calls[0].init.body)), {
+    assert.deepEqual(requestBody(calls[0]), {
       provider: "openai-compatible-local",
       name: "Local Gateway",
       priority: 1,
