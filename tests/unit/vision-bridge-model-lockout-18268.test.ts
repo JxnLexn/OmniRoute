@@ -12,9 +12,13 @@ test("#18268: model-scoped 400 locks the Vision Bridge model and fallback contin
     name: "vision-lockout",
     apiKey: "sk-vision-lockout",
   });
+  assert.ok(connection, "expected a provider connection for the lockout test");
   const attemptedModels: string[] = [];
-  const fetchImpl: typeof fetch = async (_input, init) => {
-    const body = JSON.parse(String(init?.body)) as { model: string };
+  const fetchImpl: typeof fetch = async (_input: RequestInfo | URL, init?: RequestInit) => {
+    assert.ok(typeof init?.body === "string", "expected a JSON vision request");
+    const body: unknown = JSON.parse(init.body);
+    assert.ok(body && typeof body === "object" && "model" in body);
+    assert.ok(typeof body.model === "string" && body.model.length > 0, "expected a model ID");
     attemptedModels.push(body.model);
     if (body.model === "gpt-4o-mini")
       return new Response(
