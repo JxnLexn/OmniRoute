@@ -42,7 +42,7 @@ async function resetStorage() {
 }
 
 async function seedOpenRouterConnection(providerSpecificData: Record<string, unknown>) {
-  return providersDb.createProviderConnection({
+  const connection = await providersDb.createProviderConnection({
     provider: "openrouter",
     authType: "apikey",
     name: `openrouter-${Math.random().toString(16).slice(2, 8)}`,
@@ -51,11 +51,13 @@ async function seedOpenRouterConnection(providerSpecificData: Record<string, unk
     testStatus: "active",
     providerSpecificData,
   });
+  assert.ok(connection);
+  return connection;
 }
 
 async function discover(connectionId: string) {
   const seenUrls: string[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0]) => {
     seenUrls.push(String(url));
     return Response.json({ data: [{ id: "openai/gpt-5.6-luna", name: "GPT-5.6 Luna" }] });
   };
