@@ -14,6 +14,22 @@ export type VideoModelTarget = {
   isCustomModel: boolean;
 };
 
+function findCustomVideoModel(
+  providerId: string,
+  models: unknown,
+  modelStr: string
+): VideoModelTarget | null {
+  if (!Array.isArray(models)) return null;
+  for (const model of models as Array<{ id?: string; supportedEndpoints?: unknown }>) {
+    if (!model?.id || !Array.isArray(model.supportedEndpoints)) continue;
+    if (!model.supportedEndpoints.includes("videos")) continue;
+    if (`${providerId}/${model.id}` === modelStr) {
+      return { provider: providerId, model: model.id, isCustomModel: true };
+    }
+  }
+  return null;
+}
+
 /**
  * Resolve a `provider/model` string to a video target, checking the built-in
  * video registry first and falling back to custom OpenAI-compatible provider
@@ -36,15 +52,8 @@ export async function resolveVideoModelTarget(
   try {
     const customModelsMap = (await getAllCustomModels()) as Record<string, unknown>;
     for (const [providerId, models] of Object.entries(customModelsMap)) {
-      if (!Array.isArray(models)) continue;
-      for (const model of models as Array<{ id?: string; supportedEndpoints?: unknown }>) {
-        if (!model?.id || !Array.isArray(model.supportedEndpoints)) continue;
-        if (!model.supportedEndpoints.includes("videos")) continue;
-        const fullId = `${providerId}/${model.id}`;
-        if (fullId === modelStr) {
-          return { provider: providerId, model: model.id, isCustomModel: true };
-        }
-      }
+      const match = findCustomVideoModel(providerId, models, modelStr);
+      if (match) return match;
     }
   } catch {
     // registry read failure — fall through to "not found"
