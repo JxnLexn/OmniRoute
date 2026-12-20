@@ -35,9 +35,10 @@ test("#5899 openai gateway baseUrl ending in /v1/chat/completions never probes /
     providerSpecificData: { baseUrl: "https://api.airforce/v1/chat/completions" },
   });
 
+  assert.ok(connection, "Expected the gateway connection to be created");
   const requestedUrls: string[] = [];
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     const u = String(url);
     requestedUrls.push(u);
     // The correctly-stripped candidate must be the one that serves models.
