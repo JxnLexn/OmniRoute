@@ -4,19 +4,27 @@ import dns from "node:dns";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
 
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "omniroute-gemini-edits-"));
 
 const originalDnsLookup = dns.promises.lookup;
-(dns.promises as { lookup: unknown }).lookup = (async (
-  _hostname: string,
-  options?: { all?: boolean }
-) => {
+function lookup(hostname: string, options: dns.LookupAllOptions): Promise<dns.LookupAddress[]>;
+function lookup(
+  hostname: string,
+  options?: number | dns.LookupOneOptions
+): Promise<dns.LookupAddress>;
+function lookup(
+  hostname: string,
+  options: dns.LookupOptions
+): Promise<dns.LookupAddress | dns.LookupAddress[]>;
+async function lookup(_hostname: string, options?: number | dns.LookupOptions) {
   const record = { address: "203.0.113.1", family: 4 };
-  return options && options.all ? [record] : record;
-}) as typeof dns.promises.lookup;
+  return typeof options === "object" && options?.all ? [record] : record;
+}
+dns.promises.lookup = lookup;
 process.on("exit", () => {
-  (dns.promises as { lookup: unknown }).lookup = originalDnsLookup;
+  dns.promises.lookup = originalDnsLookup;
 });
 
 const { handleImageGeneration } = await import("../../open-sse/handlers/imageGeneration.ts");
@@ -25,33 +33,31 @@ const { handleImageGeneration } = await import("../../open-sse/handlers/imageGen
 const SINGLE_REFERENCE_PREAMBLE =
   "Generate an image as the final response. Use all 1 attached reference image in the result. Do not answer with text only.\n\n";
 
-interface CapturedGeminiImageRequest {
-  url: string;
-  headers?: HeadersInit;
-  body: {
-    model?: string;
-    project?: string;
-    request?: {
-      contents?: Array<{
-        parts?: Array<{
-          text?: string;
-          inlineData?: { mimeType?: string; data?: string };
-        }>;
-      }>;
-    };
-  };
-}
+const editRequest = z.object({
+  model: z.string().optional(),
+  project: z.string().optional(),
+  request: z.object({
+    contents: z
+      .array(
+        z.object({
+          parts: z.tuple([
+            z.object({ inlineData: z.object({ mimeType: z.string(), data: z.string() }) }),
+            z.object({ text: z.string() }),
+          ]),
+        })
+      )
+      .min(1),
+  }),
+});
+const successfulEdit = z.object({ success: z.literal(true) });
 
 test("handleImageGeneration forwards inlineData parts for Antigravity Gemini image edits with Buffer", async () => {
   const originalFetch = globalThis.fetch;
-  let captured: CapturedGeminiImageRequest | undefined;
+  let captured: unknown;
 
-  globalThis.fetch = async (url, options = {}) => {
-    captured = {
-      url: String(url),
-      headers: options.headers,
-      body: JSON.parse(String(options.body || "{}")),
-    };
+  globalThis.fetch = async (_url: RequestInfo | URL, options: RequestInit = {}) => {
+    assert.ok(typeof options.body === "string");
+    captured = JSON.parse(options.body);
 
     return new Response(
       JSON.stringify({
@@ -77,7 +83,7 @@ test("handleImageGeneration forwards inlineData parts for Antigravity Gemini ima
 
   try {
     const imageBuffer = Buffer.from("fake-png-binary-data");
-    const result = await handleImageGeneration({
+    const result: unknown = await handleImageGeneration({
       body: {
         model: "antigravity/gemini-3.1-flash-image-preview",
         prompt: "add a sunset in the background",
@@ -88,12 +94,12 @@ test("handleImageGeneration forwards inlineData parts for Antigravity Gemini ima
       log: null,
     });
 
-    assert.equal(result.success, true);
-    assert.equal(captured.body.model, "gemini-3.1-flash-image");
-    assert.equal(captured.body.project, "project-123");
+    successfulEdit.parse(result);
+    const body = editRequest.parse(captured);
+    assert.equal(body.model, "gemini-3.1-flash-image");
+    assert.equal(body.project, "project-123");
 
-    const parts = captured.body.request.contents[0].parts;
-    assert.equal(parts.length, 2);
+    const parts = body.request.contents[0].parts;
     assert.equal(parts[0].inlineData.mimeType, "image/png");
     assert.equal(parts[0].inlineData.data, imageBuffer.toString("base64"));
     assert.equal(parts[1].text, `${SINGLE_REFERENCE_PREAMBLE}add a sunset in the background`);
@@ -104,14 +110,11 @@ test("handleImageGeneration forwards inlineData parts for Antigravity Gemini ima
 
 test("handleImageGeneration forwards inlineData parts for Antigravity Gemini image edits with data URI", async () => {
   const originalFetch = globalThis.fetch;
-  let captured: CapturedGeminiImageRequest | undefined;
+  let captured: unknown;
 
-  globalThis.fetch = async (url, options = {}) => {
-    captured = {
-      url: String(url),
-      headers: options.headers,
-      body: JSON.parse(String(options.body || "{}")),
-    };
+  globalThis.fetch = async (_url: RequestInfo | URL, options: RequestInit = {}) => {
+    assert.ok(typeof options.body === "string");
+    captured = JSON.parse(options.body);
 
     return new Response(
       JSON.stringify({
@@ -136,7 +139,7 @@ test("handleImageGeneration forwards inlineData parts for Antigravity Gemini ima
 
   try {
     const dataUri = "data:image/jpeg;base64,dGVzdC1qcGVnLWRhdGE=";
-    const result = await handleImageGeneration({
+    const result: unknown = await handleImageGeneration({
       body: {
         model: "antigravity/gemini-3.1-flash-image-preview",
         prompt: "remove person from background",
@@ -146,9 +149,9 @@ test("handleImageGeneration forwards inlineData parts for Antigravity Gemini ima
       log: null,
     });
 
-    assert.equal(result.success, true);
-    const parts = captured.body.request.contents[0].parts;
-    assert.equal(parts.length, 2);
+    successfulEdit.parse(result);
+    const body = editRequest.parse(captured);
+    const parts = body.request.contents[0].parts;
     assert.equal(parts[0].inlineData.mimeType, "image/jpeg");
     assert.equal(parts[0].inlineData.data, "dGVzdC1qcGVnLWRhdGE=");
     assert.equal(parts[1].text, `${SINGLE_REFERENCE_PREAMBLE}remove person from background`);
@@ -159,14 +162,11 @@ test("handleImageGeneration forwards inlineData parts for Antigravity Gemini ima
 
 test("handleImageGeneration forwards inlineData parts for Antigravity Gemini image edits with body.image", async () => {
   const originalFetch = globalThis.fetch;
-  let captured: CapturedGeminiImageRequest | undefined;
+  let captured: unknown;
 
-  globalThis.fetch = async (url, options = {}) => {
-    captured = {
-      url: String(url),
-      headers: options.headers,
-      body: JSON.parse(String(options.body || "{}")),
-    };
+  globalThis.fetch = async (_url: RequestInfo | URL, options: RequestInit = {}) => {
+    assert.ok(typeof options.body === "string");
+    captured = JSON.parse(options.body);
 
     return new Response(
       JSON.stringify({
@@ -191,7 +191,7 @@ test("handleImageGeneration forwards inlineData parts for Antigravity Gemini ima
 
   try {
     const dataUri = "data:image/jpeg;base64,aW1hZ2UtZmllbGQtZGF0YQ==";
-    const result = await handleImageGeneration({
+    const result: unknown = await handleImageGeneration({
       body: {
         model: "antigravity/gemini-3.1-flash-image-preview",
         prompt: "change clothing to uniform",
@@ -201,9 +201,9 @@ test("handleImageGeneration forwards inlineData parts for Antigravity Gemini ima
       log: null,
     });
 
-    assert.equal(result.success, true);
-    const parts = captured.body.request.contents[0].parts;
-    assert.equal(parts.length, 2);
+    successfulEdit.parse(result);
+    const body = editRequest.parse(captured);
+    const parts = body.request.contents[0].parts;
     assert.equal(parts[0].inlineData.mimeType, "image/jpeg");
     assert.equal(parts[0].inlineData.data, "aW1hZ2UtZmllbGQtZGF0YQ==");
     assert.equal(parts[1].text, `${SINGLE_REFERENCE_PREAMBLE}change clothing to uniform`);
