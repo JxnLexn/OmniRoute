@@ -37,6 +37,16 @@ const apiKeysDb = await import("../../src/lib/db/apiKeys.ts");
 const { GET, POST, DELETE } =
   await import("../../src/app/api/cli-tools/grok-build-settings/route.ts");
 
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+async function readResponse(response: Response) {
+  const body: unknown = await response.json();
+  assert.ok(isObject(body), "Expected a JSON object");
+  return body;
+}
+
 async function resetStorage() {
   delete process.env.INITIAL_PASSWORD;
   core.resetDbInstance();
@@ -66,7 +76,7 @@ test("grok-build-settings GET: returns 401 when auth required and no token", asy
 test("grok-build-settings GET: returns 200 with valid auth (grok not installed on CI)", async () => {
   const res = await GET(new Request("http://localhost/api/cli-tools/grok-build-settings"));
   assert.equal(res.status, 200, `Expected 200, got ${res.status}`);
-  const body = await res.json();
+  const body = await readResponse(res);
   assert.ok(
     "installed" in body || "config" in body,
     "Response should contain installed or config field"
@@ -84,7 +94,7 @@ test("grok-build-settings POST: 400 when baseUrl is missing", async () => {
     })
   );
   assert.equal(res.status, 400, `Expected 400 for missing baseUrl, got ${res.status}`);
-  const body = await res.json();
+  const body = await readResponse(res);
   assert.ok(body.error !== undefined, "Response should have error field");
 });
 
@@ -138,7 +148,7 @@ test("grok-build-settings POST: writes [model.omniroute] section and preserves e
     assert.ok([200, 403, 500].includes(res.status), `Unexpected status ${res.status}`);
 
     if (res.status === 200) {
-      const body = await res.json();
+      const body = await readResponse(res);
       assert.equal(body.success, true, "success should be true on 200");
 
       const configPath = path.join(tmpHome, ".grok", "config.toml");
@@ -203,7 +213,7 @@ test("grok-build-settings DELETE: removes our section, preserves the rest, resto
     assert.ok([200, 403, 500].includes(res.status), `Expected 200/403/500, got ${res.status}`);
 
     if (res.status === 200) {
-      const body = await res.json();
+      const body = await readResponse(res);
       assert.equal(body.success, true);
 
       const configPath = path.join(tmpHome, ".grok", "config.toml");
@@ -234,7 +244,7 @@ test("grok-build-settings DELETE: no-op success when no config file exists", asy
       new Request("http://localhost/api/cli-tools/grok-build-settings", { method: "DELETE" })
     );
     assert.equal(res.status, 200);
-    const body = await res.json();
+    const body = await readResponse(res);
     assert.equal(body.success, true);
   } finally {
     process.env.HOME = origHome;
@@ -272,8 +282,10 @@ test("grok-build-settings: honors GROK_HOME and rejects a relative value", async
 
     const getRes = await GET(new Request("http://localhost/api/cli-tools/grok-build-settings"));
     assert.equal(getRes.status, 200);
-    const body = await getRes.json();
+    const body = await readResponse(getRes);
     assert.equal(body.apiKeyConfigured, true);
+    assert.ok(isObject(body.config) && isObject(body.config.model));
+    assert.ok(isObject(body.config.subagentModels) && isObject(body.config.subagentModels.explore));
     assert.equal("api_key" in body.config.model, false);
     assert.equal("api_key" in body.config.subagentModels.explore, false);
     assert.doesNotMatch(JSON.stringify(body), /sk-private/);
