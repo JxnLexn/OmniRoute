@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
+
 import { openaiToOpenAIResponsesResponse } from "../../open-sse/translator/response/openai-responses.ts";
 
 test("Issue #12831: fixes double-escaped tabs in Codex JSON tool call arguments", () => {
-  const events = [];
-  const emit = (_name, payload) => events.push(payload);
   const state = {
     responseId: "res_123",
     funcCallIds: {},
@@ -67,21 +67,19 @@ test("Issue #12831: fixes double-escaped tabs in Codex JSON tool call arguments"
     usage: { prompt_tokens: 10, completion_tokens: 10 },
   };
 
-  function processChunk(chunk) {
-    const chunkEvents = openaiToOpenAIResponsesResponse(chunk, state);
-    for (const ev of chunkEvents) {
-      emit(ev.event, ev.data);
-    }
-  }
-
-  processChunk(chunk1);
-  processChunk(chunk2);
-  processChunk(chunk3);
-
-  const doneEvent = events.find((e) => e.type === "response.function_call_arguments.done");
-
-  // Try parsing the arguments
-  const parsed = JSON.parse(doneEvent.arguments);
+  const eventSchema = z.object({
+    data: z.looseObject({ type: z.string() }),
+  });
+  const events = [chunk1, chunk2, chunk3].flatMap((chunk) =>
+    z.array(eventSchema).parse(openaiToOpenAIResponsesResponse(chunk, state))
+  );
+  const doneEvent = events.find(
+    ({ data }) => data.type === "response.function_call_arguments.done"
+  );
+  assert.ok(doneEvent, "Expected completed tool arguments");
+  const args = doneEvent.data.arguments;
+  assert.ok(typeof args === "string", "Expected JSON-encoded tool arguments");
+  const parsed = z.object({ input: z.string() }).parse(JSON.parse(args));
   assert.strictEqual(
     parsed.input,
     "some code\twith tabs",
