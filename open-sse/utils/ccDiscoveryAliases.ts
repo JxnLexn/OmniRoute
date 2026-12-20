@@ -109,6 +109,26 @@ function listingIdentity(model: CcDiscoveryCatalogEntry, id = model.id): string 
   ]);
 }
 
+function buildDiscoveryAlias<T extends CcDiscoveryCatalogEntry>(
+  model: T,
+  id: string,
+  aliasId: string,
+  isCombo: boolean
+): T {
+  const label = typeof model.name === "string" && model.name ? model.name : id;
+
+  return {
+    ...model,
+    id: aliasId,
+    // Combo names may legally contain "/" (comboNameSchema allows it), so a combo's
+    // root must stay the full name verbatim — only real provider-qualified ids get
+    // the "/" stripped down to the bare model name.
+    root: isCombo ? id : bareModelName(id),
+    display_name: `${label} (OmniRoute)`,
+    [CC_DISCOVERY_ALIAS]: true,
+  } as T;
+}
+
 /**
  * Append `claude/<id>` (or `claude/combo/<id>` for combos) discovery-mirror
  * entries for every eligible model. Returns the original array reference
@@ -140,18 +160,7 @@ export function appendCcDiscoveryAliases<T extends CcDiscoveryCatalogEntry>(
       if (listedIdentities.has(identity)) continue;
       listedIdentities.add(identity);
     }
-    const label = typeof model.name === "string" && model.name ? model.name : id;
-
-    aliases.push({
-      ...model,
-      id: aliasId,
-      // Combo names may legally contain "/" (comboNameSchema allows it), so a combo's
-      // root must stay the full name verbatim — only real provider-qualified ids get
-      // the "/" stripped down to the bare model name.
-      root: isCombo ? id : bareModelName(id),
-      display_name: `${label} (OmniRoute)`,
-      [CC_DISCOVERY_ALIAS]: true,
-    } as T);
+    aliases.push(buildDiscoveryAlias(model, id, aliasId, isCombo));
   }
 
   return aliases.length > 0 ? [...models, ...aliases] : models;

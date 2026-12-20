@@ -345,3 +345,18 @@ test("refined: a generic source row cannot hide its typed mirror during final de
   assert.equal(mirror?.type, "audio");
   assert.equal(mirror?.subtype, "transcription");
 });
+
+test("refined: the first enabled entry supplies the mirror label and metadata", () => {
+  const models: CatalogEntry[] = [
+    { id: "org/team/model", name: "Disabled", enabled: false },
+    { id: "org/team/model", name: "", enabled: true, root: "old", revision: 2 },
+    { id: "org/team/model", name: "Later", enabled: true, revision: 3 },
+  ];
+  const out = appendCcDiscoveryAliases(models, (model) => model.enabled === true, REFINED);
+  assert.equal(out.length, 4);
+  assert.equal(out[3].display_name, "org/team/model (OmniRoute)");
+  assert.equal(out[3].root, "model");
+  assert.equal(out[3].revision, 2);
+  assert.equal(models[1].root, "old");
+  assert.equal(isCcDiscoveryAlias(models[1]), false);
+});
