@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
+
+import type { StreamCompletePayload } from "../../../open-sse/utils/streamCompletePayload.ts";
 import { createChatPipelineHarness } from "../../integration/_chatPipelineHarness.ts";
 
 const harness = await createChatPipelineHarness("buyer-cost-micro");
@@ -10,12 +13,23 @@ const { createSSEStream } = await import("../../../open-sse/utils/stream.ts");
 const { normalizeUsage } = await import("../../../open-sse/utils/usageTracking.ts");
 const originalFetch = globalThis.fetch;
 
+const callLogRow = z.object({
+  buyer_cost_micro: z.number().nullable(),
+  tokens_in: z.number().nullable(),
+  tokens_out: z.number().nullable(),
+});
+const streamEvent = z.object({
+  type: z.string().optional(),
+  usage: z.object({ output_tokens: z.number().optional() }).optional(),
+});
+
 function row() {
-  return getDbInstance()
+  const result = getDbInstance()
     .prepare(
       "SELECT buyer_cost_micro, tokens_in, tokens_out FROM call_logs ORDER BY rowid DESC LIMIT 1"
     )
-    .get() as Record<string, unknown>;
+    .get();
+  return callLogRow.parse(result);
 }
 async function save(buyerCostMicro?: unknown) {
   await saveCallLog({
@@ -74,8 +88,9 @@ for (const stream of [false, true]) {
     await harness.seedConnection("openai");
     const requestBodies: unknown[] = [];
     let cost: number | undefined;
-    globalThis.fetch = async (_url, init) => {
-      requestBodies.push(JSON.parse(String(init?.body)));
+    globalThis.fetch = async (_url: RequestInfo | URL, init?: RequestInit) => {
+      assert.ok(typeof init?.body === "string");
+      requestBodies.push(JSON.parse(init.body));
       const usage = {
         prompt_tokens: 10,
         completion_tokens: 3,
@@ -98,7 +113,7 @@ for (const stream of [false, true]) {
       );
     };
     const outputs: string[] = [];
-    const rows: Record<string, unknown>[] = [];
+    const rows: z.infer<typeof callLogRow>[] = [];
     for (cost of [undefined, 17155]) {
       const response = await harness.handleChat(
         harness.buildRequest({
@@ -127,7 +142,7 @@ for (const mode of ["translate", "passthrough"] as const) {
     test(`Claude ${mode} charge survives repaired input and tail ${JSON.stringify(tail)}`, async () => {
       const body = { model: "fixture", messages: [{ role: "user", content: "hello" }] };
       const before = JSON.stringify(body);
-      let receipt: Record<string, unknown> | undefined;
+      let receipt: StreamCompletePayload | undefined;
       const events = [
         {
           type: "message_start",
@@ -158,7 +173,7 @@ for (const mode of ["translate", "passthrough"] as const) {
         model: "fixture",
         body,
         onComplete(result) {
-          receipt = result as unknown as Record<string, unknown>;
+          receipt = result;
         },
       });
       const input = events.map((event) => `data: ${JSON.stringify(event)}`).join("\n\n") + tail;
@@ -174,17 +189,15 @@ for (const mode of ["translate", "passthrough"] as const) {
       const wire = await new Response(source.pipeThrough(transform)).text();
       assert.ok(receipt);
       assert.equal(receipt.buyerCostMicro, 17155);
-      assert.ok(Number((receipt.usage as Record<string, unknown>).prompt_tokens) < 119465);
+      const usage = z.object({ prompt_tokens: z.number() }).parse(receipt.usage);
+      assert.ok(usage.prompt_tokens < 119465);
       assert.equal((await save(receipt.buyerCostMicro)).buyer_cost_micro, 17155);
       assert.ok(!wire.includes("buyer_cost_micro"));
       if (mode === "passthrough") {
         const terminal = wire
           .split("\n")
           .filter((line) => line.startsWith("data: {"))
-          .map(
-            (line) =>
-              JSON.parse(line.slice(6)) as { type?: string; usage?: { output_tokens?: number } }
-          )
+          .map((line) => streamEvent.parse(JSON.parse(line.slice(6))))
           .find((event) => event.type === "message_delta");
         assert.equal(terminal?.usage?.output_tokens, 663);
       }
@@ -243,7 +256,7 @@ for (const status of [200, 400]) {
           ),
       })
     );
-    assert.equal((result.receipt as unknown as Record<string, unknown>).buyerCostMicro, 17155);
+    assert.equal(result.receipt.buyerCostMicro, 17155);
   });
 }
 
