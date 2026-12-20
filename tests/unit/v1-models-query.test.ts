@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "v1-models-query-"));
 process.env.DATA_DIR = dataDir;
@@ -30,7 +31,21 @@ test.after(() => {
   fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
-type Row = { id: string; owned_by?: string; max_output_tokens?: number };
+const rowSchema = z.object({
+  id: z.string(),
+  owned_by: z.string().optional(),
+  max_output_tokens: z.number().optional(),
+  capabilities: z.object({ vision: z.boolean().optional() }).optional(),
+});
+type Row = z.infer<typeof rowSchema>;
+
+const modelList = z.object({ object: z.literal("list"), data: z.array(rowSchema) });
+const queryError = z.object({ error: z.object({ message: z.string() }) });
+
+async function readModels(response: Response) {
+  assert.equal(response.status, 200);
+  return modelList.parse(await response.json());
+}
 
 function parseBody(body: unknown) {
   const parsed = filters.catalogQueryBodySchema.safeParse(body);
@@ -102,8 +117,7 @@ async function query(body: Record<string, unknown>, rows: Row[] = ROWS) {
     parsed.value.limit,
     loaderFor(rows)
   );
-  assert.equal(response.status, 200);
-  return (await response.json()) as { object: string; data: Row[] };
+  return readModels(response);
 }
 
 test("results are ordered by owned_by then id, independent of catalog order", async () => {
@@ -167,8 +181,7 @@ test("POST /v1/models/query rejects invalid bodies with a sanitized 400", async 
     const response = await post(body);
     assert.equal(response.status, 400, body);
     const text = await response.text();
-    const parsed = JSON.parse(text);
-    assert.equal(typeof parsed.error?.message, "string");
+    queryError.parse(JSON.parse(text));
     assert.ok(!text.includes("at /"), "error must not leak a stack trace");
   }
 });
@@ -182,32 +195,23 @@ test("POST /v1/models/query shortlists the real catalog deterministically", asyn
     isActive: true,
     testStatus: "active",
   });
-  const response = await post(JSON.stringify({ capabilities: ["vision"], limit: 5 }));
-  assert.equal(response.status, 200);
-  const body = (await response.json()) as {
-    data: Array<Row & { capabilities?: Record<string, unknown> }>;
-  };
+  const visionQuery = { capabilities: ["vision"], limit: 5 };
+  const body = await readModels(await post(JSON.stringify(visionQuery)));
   assert.ok(body.data.length > 0 && body.data.length <= 5);
   for (const row of body.data) assert.equal(row.capabilities?.vision, true);
   const sorted = [...body.data].sort(filters.compareCatalogQueryRows);
   assert.deepEqual(ids(body.data), ids(sorted));
 
-  const again = (await (
-    await post(JSON.stringify({ capabilities: ["vision"], limit: 5 }))
-  ).json()) as {
-    data: Row[];
-  };
+  const again = await readModels(await post(JSON.stringify(visionQuery)));
   assert.deepEqual(ids(again.data), ids(body.data));
 
-  const excluded = (await (
-    await post(JSON.stringify({ capabilities: ["vision"], limit: 5, exclude: [body.data[0].id] }))
-  ).json()) as { data: Row[] };
+  const excluded = await readModels(
+    await post(JSON.stringify({ ...visionQuery, exclude: [body.data[0].id] }))
+  );
   assert.equal(ids(excluded.data).includes(body.data[0].id), false);
 
   // Every shortlisted id is also listed by GET /v1/models for the same caller.
-  const all = (await (await modelsRoute.GET(new Request("http://localhost/v1/models"))).json()) as {
-    data: Row[];
-  };
+  const all = await readModels(await modelsRoute.GET(new Request("http://localhost/v1/models")));
   const listed = new Set(ids(all.data));
   for (const id of ids(body.data)) assert.ok(listed.has(id), id);
 });
