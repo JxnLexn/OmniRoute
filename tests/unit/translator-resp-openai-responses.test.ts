@@ -1,18 +1,102 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { z } from "zod";
+
 const { openaiToOpenAIResponsesResponse, openaiResponsesToOpenAIResponse } =
   await import("../../open-sse/translator/response/openai-responses.ts");
 const { initState } = await import("../../open-sse/translator/index.ts");
 const { FORMATS } = await import("../../open-sse/translator/formats.ts");
 
-function collectEvents(chunks) {
+interface ChatChunk {
+  id: string;
+  model?: string;
+  choices: {
+    index: number;
+    delta: {
+      reasoning?: string;
+      reasoning_content?: string;
+      content?: string | null;
+      role?: string;
+      tool_calls?: {
+        index: number;
+        id?: string;
+        type?: string;
+        function: { name?: string; arguments: string };
+      }[];
+    };
+    finish_reason: string | null;
+  }[];
+  usage?: {
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+    prompt_tokens_details?: { cached_tokens: number };
+  };
+}
+
+const outputItem = z.object({
+  type: z.string(),
+  id: z.string(),
+  name: z.string().optional(),
+  call_id: z.string().optional(),
+  arguments: z.string().optional(),
+  summary: z.array(z.object({ text: z.string() })).optional(),
+  content: z.array(z.object({ text: z.string() })).optional(),
+});
+const streamEvent = z.object({
+  event: z.string(),
+  data: z.looseObject({
+    item: outputItem.optional(),
+    output_index: z.number().optional(),
+  }),
+});
+type StreamEvent = z.infer<typeof streamEvent>;
+
+function completedResponse(events: StreamEvent[]) {
+  const completed = events.find((e) => e.event === "response.completed");
+  assert.ok(completed, "should emit response.completed");
+  return z
+    .object({
+      status: z.string(),
+      output: z.array(outputItem),
+      usage: z
+        .object({
+          input_tokens: z.number(),
+          output_tokens: z.number(),
+          total_tokens: z.number(),
+          input_tokens_details: z.object({ cached_tokens: z.number() }).optional(),
+        })
+        .nullish(),
+    })
+    .parse(completed.data.response);
+}
+
+function firstChoice(chunk: unknown) {
+  const choice = z.object({ delta: z.looseObject({}), finish_reason: z.string().nullish() });
+  return z.object({ choices: z.array(choice).min(1) }).parse(chunk).choices[0];
+}
+
+function firstToolCall(chunk: unknown) {
+  const call = z.object({
+    id: z.string().optional(),
+    function: z.object({ name: z.string().optional(), arguments: z.string() }),
+  });
+  return z.array(call).min(1).parse(firstChoice(chunk).delta.tool_calls)[0];
+}
+
+function parseWriteArgs(value: unknown) {
+  assert.ok(typeof value === "string");
+  return z.object({ content: z.string(), path: z.string().optional() }).parse(JSON.parse(value));
+}
+
+function collectEvents(chunks: readonly (ChatChunk | null)[]) {
   const state = initState(FORMATS.OPENAI_RESPONSES);
-  const events = [];
+  const events: StreamEvent[] = [];
 
   for (const chunk of chunks) {
     const result = openaiToOpenAIResponsesResponse(chunk, state);
-    if (result) events.push(...result);
+    if (result) events.push(...z.array(streamEvent).parse(result));
   }
 
   return events;
@@ -50,9 +134,9 @@ test("OpenAI -> Responses: accepts the reasoning alias without duplicating the c
       .map((event) => event.data.delta),
     ["canonical ", "continued"]
   );
-  const completed = events.find((event) => event.event === "response.completed").data.response;
-  assert.equal(completed.output[0].summary[0].text, "canonical continued");
-  assert.equal(completed.output[1].content[0].text, "answer");
+  const completed = completedResponse(events);
+  assert.equal(completed.output[0].summary?.[0].text, "canonical continued");
+  assert.equal(completed.output[1].content?.[0].text, "answer");
 });
 
 test("OpenAI -> Responses: emits lifecycle, reasoning, text, tool calls and completed usage", () => {
@@ -124,14 +208,14 @@ test("OpenAI -> Responses: emits lifecycle, reasoning, text, tool calls and comp
     )
   );
 
-  const completed = events.find((event) => event.event === "response.completed");
-  assert.ok(completed);
-  assert.equal(completed.data.response.status, "completed");
-  assert.equal(completed.data.response.output.length, 3);
-  assert.equal(completed.data.response.usage.input_tokens, 5);
-  assert.equal(completed.data.response.usage.output_tokens, 7);
-  assert.equal(completed.data.response.usage.total_tokens, 12);
-  assert.equal(completed.data.response.usage.input_tokens_details.cached_tokens, 2);
+  const completed = completedResponse(events);
+  assert.equal(completed.status, "completed");
+  assert.equal(completed.output.length, 3);
+  assert.ok(completed.usage);
+  assert.equal(completed.usage.input_tokens, 5);
+  assert.equal(completed.usage.output_tokens, 7);
+  assert.equal(completed.usage.total_tokens, 12);
+  assert.equal(completed.usage.input_tokens_details?.cached_tokens, 2);
 });
 
 // Regression guard for the OpenRouter/nemotron "reasoning_content + tool_calls in the
@@ -178,8 +262,19 @@ test("OpenAI -> Responses: closing a tool call also records it in the shared sta
     openaiToOpenAIResponsesResponse(chunk, state);
   }
 
-  assert.equal(state.toolCalls.size, 1, "state.toolCalls should carry the completed tool call");
-  const recorded = [...state.toolCalls.values()][0];
+  const { toolCalls } = z
+    .object({
+      toolCalls: z.map(
+        z.unknown(),
+        z.object({
+          id: z.string(),
+          function: z.object({ name: z.string(), arguments: z.string() }),
+        })
+      ),
+    })
+    .parse(state);
+  assert.equal(toolCalls.size, 1, "state.toolCalls should carry the completed tool call");
+  const recorded = [...toolCalls.values()][0];
   assert.equal(recorded.id, "call-abc123");
   assert.equal(recorded.function.name, "openclaw");
   assert.equal(recorded.function.arguments, '{"message":"hi"}');
@@ -310,33 +405,33 @@ test("OpenAI -> Responses: changing tool id at same index closes previous call b
   assert.ok(
     events.some(
       (event) =>
-        event.event === "response.output_item.added" && event.data.item.call_id === "call_2"
+        event.event === "response.output_item.added" && event.data.item?.call_id === "call_2"
     )
   );
 });
 
 test("Responses -> OpenAI: text delta streams as content and flush sends stop finish", () => {
   const state = {};
-  const first = openaiResponsesToOpenAIResponse(
+  const first: unknown = openaiResponsesToOpenAIResponse(
     { type: "response.output_text.delta", delta: "hi" },
     state
   );
-  const final = openaiResponsesToOpenAIResponse(null, state);
+  const final: unknown = openaiResponsesToOpenAIResponse(null, state);
 
-  assert.equal(first.choices[0].delta.content, "hi");
-  assert.equal(final.choices[0].finish_reason, "stop");
+  assert.equal(firstChoice(first).delta.content, "hi");
+  assert.equal(firstChoice(final).finish_reason, "stop");
 });
 
 test("Responses -> OpenAI: empty-name tool call is deferred until output_item.done", () => {
   const state = {};
-  const started = openaiResponsesToOpenAIResponse(
+  const started: unknown = openaiResponsesToOpenAIResponse(
     {
       type: "response.output_item.added",
       item: { type: "function_call", call_id: "call_1", name: "" },
     },
     state
   );
-  const done = openaiResponsesToOpenAIResponse(
+  const done: unknown = openaiResponsesToOpenAIResponse(
     {
       type: "response.output_item.done",
       item: {
@@ -350,12 +445,10 @@ test("Responses -> OpenAI: empty-name tool call is deferred until output_item.do
   );
 
   assert.equal(started, null);
-  assert.equal(done.choices[0].delta.tool_calls[0].id, "call_1");
-  assert.equal(done.choices[0].delta.tool_calls[0].function.name, "read_file");
-  assert.equal(
-    done.choices[0].delta.tool_calls[0].function.arguments,
-    JSON.stringify({ path: "/tmp/a" })
-  );
+  const call = firstToolCall(done);
+  assert.equal(call.id, "call_1");
+  assert.equal(call.function.name, "read_file");
+  assert.equal(call.function.arguments, JSON.stringify({ path: "/tmp/a" }));
 });
 
 test("Responses -> OpenAI: preserves non-Read JSON-string tool arguments", () => {
@@ -367,7 +460,7 @@ test("Responses -> OpenAI: preserves non-Read JSON-string tool arguments", () =>
     },
     state
   );
-  const done = openaiResponsesToOpenAIResponse(
+  const done: unknown = openaiResponsesToOpenAIResponse(
     {
       type: "response.output_item.done",
       item: {
@@ -380,7 +473,7 @@ test("Responses -> OpenAI: preserves non-Read JSON-string tool arguments", () =>
     state
   );
 
-  assert.equal(done.choices[0].delta.tool_calls[0].function.arguments, '{"text":"","tags":[]}');
+  assert.equal(firstToolCall(done).function.arguments, '{"text":"","tags":[]}');
 });
 
 test("Responses -> OpenAI: preserves falsy JSON-string tool arguments while cleaning", () => {
@@ -392,7 +485,7 @@ test("Responses -> OpenAI: preserves falsy JSON-string tool arguments while clea
     },
     state
   );
-  const done = openaiResponsesToOpenAIResponse(
+  const done: unknown = openaiResponsesToOpenAIResponse(
     {
       type: "response.output_item.done",
       item: { type: "function_call", call_id: "call_flag", name: "set_flag", arguments: "false" },
@@ -400,7 +493,7 @@ test("Responses -> OpenAI: preserves falsy JSON-string tool arguments while clea
     state
   );
 
-  assert.equal(done.choices[0].delta.tool_calls[0].function.arguments, "false");
+  assert.equal(firstToolCall(done).function.arguments, "false");
 });
 
 test("Responses -> OpenAI: preserves non-object Read JSON-string arguments", () => {
@@ -412,7 +505,7 @@ test("Responses -> OpenAI: preserves non-object Read JSON-string arguments", () 
     },
     state
   );
-  const done = openaiResponsesToOpenAIResponse(
+  const done: unknown = openaiResponsesToOpenAIResponse(
     {
       type: "response.output_item.done",
       item: { type: "function_call", call_id: "call_read", name: "Read", arguments: "null" },
@@ -420,12 +513,12 @@ test("Responses -> OpenAI: preserves non-object Read JSON-string arguments", () 
     state
   );
 
-  assert.equal(done.choices[0].delta.tool_calls[0].function.arguments, "null");
+  assert.equal(firstToolCall(done).function.arguments, "null");
 });
 
 test("Responses -> OpenAI: mixed plaintext + encrypted_content reasoning replays its plaintext (#10949)", () => {
   const state = {};
-  const done = openaiResponsesToOpenAIResponse(
+  const done: unknown = openaiResponsesToOpenAIResponse(
     {
       type: "response.output_item.done",
       item: {
@@ -446,14 +539,14 @@ test("Responses -> OpenAI: mixed plaintext + encrypted_content reasoning replays
 
   assert.ok(done, "mixed reasoning item must surface a delta");
   assert.equal(
-    done.choices[0].delta.reasoning_content,
+    firstChoice(done).delta.reasoning_content,
     "Let me start by reading the directory to understand the structure of the corpus."
   );
 });
 
 test("Responses -> OpenAI: opaque-only reasoning still emits no fabricated plaintext", () => {
   const state = {};
-  const done = openaiResponsesToOpenAIResponse(
+  const done: unknown = openaiResponsesToOpenAIResponse(
     {
       type: "response.output_item.done",
       item: {
@@ -478,7 +571,7 @@ test("Responses -> OpenAI: strips empty optional args from JSON-string output_it
     },
     state
   );
-  const done = openaiResponsesToOpenAIResponse(
+  const done: unknown = openaiResponsesToOpenAIResponse(
     {
       type: "response.output_item.done",
       item: {
@@ -492,42 +585,42 @@ test("Responses -> OpenAI: strips empty optional args from JSON-string output_it
   );
 
   assert.equal(
-    done.choices[0].delta.tool_calls[0].function.arguments,
+    firstToolCall(done).function.arguments,
     JSON.stringify({ file_path: "/etc/hosts", offset: 1, limit: 5 })
   );
 });
 
 test("Responses -> OpenAI: tool-call delta, reasoning delta and completed usage are normalized", () => {
   const state = {};
-  const added = openaiResponsesToOpenAIResponse(
+  const added: unknown = openaiResponsesToOpenAIResponse(
     {
       type: "response.output_item.added",
       item: { type: "function_call", call_id: "call_2", name: "weather" },
     },
     state
   );
-  const args = openaiResponsesToOpenAIResponse(
+  const args: unknown = openaiResponsesToOpenAIResponse(
     {
       type: "response.function_call_arguments.delta",
       delta: '{"city":"SP"}',
     },
     state
   );
-  const reasoning = openaiResponsesToOpenAIResponse(
+  const reasoning: unknown = openaiResponsesToOpenAIResponse(
     {
       type: "response.reasoning_summary_text.delta",
       delta: "Need weather info.",
     },
     state
   );
-  const done = openaiResponsesToOpenAIResponse(
+  const done: unknown = openaiResponsesToOpenAIResponse(
     {
       type: "response.output_item.done",
       item: { type: "function_call", call_id: "call_2", name: "weather" },
     },
     state
   );
-  const completed = openaiResponsesToOpenAIResponse(
+  const completed: unknown = openaiResponsesToOpenAIResponse(
     {
       type: "response.completed",
       response: {
@@ -542,21 +635,25 @@ test("Responses -> OpenAI: tool-call delta, reasoning delta and completed usage 
     state
   );
 
-  assert.equal(added.choices[0].delta.tool_calls[0].function.name, "weather");
+  assert.equal(firstToolCall(added).function.name, "weather");
   // #9168: function_call_arguments.delta is buffered and returns null;
   // arguments are emitted by output_item.done instead.
   assert.equal(args, null);
-  assert.equal(done.choices[0].delta.tool_calls[0].function.arguments, '{"city":"SP"}');
-  assert.equal(reasoning.choices[0].delta.reasoning_content, "Need weather info.");
-  assert.equal(completed.choices[0].finish_reason, "tool_calls");
-  const comp = completed as {
-    choices: Array<{ finish_reason: string }>;
-    usage: {
-      prompt_tokens: number;
-      completion_tokens: number;
-      prompt_tokens_details: { cached_tokens: number; cache_creation_tokens: number };
-    };
-  };
+  assert.equal(firstToolCall(done).function.arguments, '{"city":"SP"}');
+  assert.equal(firstChoice(reasoning).delta.reasoning_content, "Need weather info.");
+  assert.equal(firstChoice(completed).finish_reason, "tool_calls");
+  const comp = z
+    .object({
+      usage: z.object({
+        prompt_tokens: z.number(),
+        completion_tokens: z.number(),
+        prompt_tokens_details: z.object({
+          cached_tokens: z.number(),
+          cache_creation_tokens: z.number(),
+        }),
+      }),
+    })
+    .parse(completed);
   assert.equal(comp.usage.prompt_tokens, 8);
   assert.equal(comp.usage.completion_tokens, 2);
   assert.equal(comp.usage.prompt_tokens_details.cached_tokens, 1);
@@ -565,7 +662,7 @@ test("Responses -> OpenAI: tool-call delta, reasoning delta and completed usage 
 
 test("Responses -> OpenAI: preserves upstream model instead of defaulting to gpt-4", () => {
   const state = {};
-  const created = openaiResponsesToOpenAIResponse(
+  const created: unknown = openaiResponsesToOpenAIResponse(
     {
       type: "response.created",
       response: {
@@ -578,11 +675,11 @@ test("Responses -> OpenAI: preserves upstream model instead of defaulting to gpt
     },
     state
   );
-  const text = openaiResponsesToOpenAIResponse(
+  const text: unknown = openaiResponsesToOpenAIResponse(
     { type: "response.output_text.delta", delta: "hello" },
     state
   );
-  const final = openaiResponsesToOpenAIResponse(
+  const final: unknown = openaiResponsesToOpenAIResponse(
     {
       type: "response.completed",
       response: {
@@ -592,8 +689,8 @@ test("Responses -> OpenAI: preserves upstream model instead of defaulting to gpt
     state
   );
 
-  assert.equal(text.model, "gpt-5.4");
-  assert.equal(final.model, "gpt-5.4");
+  assert.equal(z.object({ model: z.string() }).parse(text).model, "gpt-5.4");
+  assert.equal(z.object({ model: z.string() }).parse(final).model, "gpt-5.4");
   assert.equal(created, null);
 });
 
@@ -643,20 +740,19 @@ test("OpenAI -> Responses: tool call arguments with newlines are preserved in fu
   );
   assert.ok(done, "should emit output_item.done for function_call");
 
-  const argsStr = done.data.item.arguments;
-  const parsed = JSON.parse(argsStr);
+  const argsStr = done.data.item?.arguments;
+  const parsed = parseWriteArgs(argsStr);
   assert.equal(typeof parsed.content, "string", "content should be a string");
   assert.ok(parsed.content.includes("\n"), "content should contain actual newlines (0x0A)");
   assert.equal(parsed.content, "line1\nline2\nline3\nmore\nlines\n");
   assert.equal(parsed.path, "/tmp/test.txt");
 
   // Verify the function_call is also present in response.completed output
-  const completed = events.find((e) => e.event === "response.completed");
-  assert.ok(completed, "should emit response.completed");
-  const outputFc = completed.data.response.output.find((item) => item.type === "function_call");
+  const completed = completedResponse(events);
+  const outputFc = completed.output.find((item) => item.type === "function_call");
   assert.ok(outputFc, "response.completed output should contain function_call");
   assert.equal(outputFc.name, "write");
-  const parsedOutputArgs = JSON.parse(outputFc.arguments);
+  const parsedOutputArgs = parseWriteArgs(outputFc.arguments);
   assert.equal(parsedOutputArgs.content, "line1\nline2\nline3\nmore\nlines\n");
 });
 
@@ -699,8 +795,8 @@ test("OpenAI -> Responses: Python multi-line content with indentation survives t
   );
   assert.ok(done, "should emit output_item.done for function_call");
 
-  const argsStr = done.data.item.arguments;
-  const parsed = JSON.parse(argsStr);
+  const argsStr = done.data.item?.arguments;
+  const parsed = parseWriteArgs(argsStr);
 
   // Verify content has proper newlines (0x0A, not literal backslash-n)
   assert.ok(parsed.content.includes("\n"), "content should contain actual newlines");
@@ -777,10 +873,10 @@ test("OpenAI -> Responses: a raw newline byte split across two tool-call argumen
   );
   assert.ok(done, "should emit output_item.done for function_call");
 
-  const argsStr = done.data.item.arguments;
+  const argsStr = done.data.item?.arguments;
   // The bug produced invalid JSON here (raw control character in a JSON
   // string) — JSON.parse must succeed and round-trip the real newlines.
-  const parsed = JSON.parse(argsStr);
+  const parsed = parseWriteArgs(argsStr);
   assert.equal(parsed.path, "/tmp/x.txt");
   assert.equal(parsed.content, "line1\nline2\nline3");
 });
@@ -842,7 +938,7 @@ test("OpenAI -> Responses: a properly-escaped \\n split exactly between its back
   );
   assert.ok(done, "should emit output_item.done for function_call");
 
-  const parsed = JSON.parse(done.data.item.arguments);
+  const parsed = parseWriteArgs(done.data.item?.arguments);
   assert.equal(parsed.path, "/tmp/y.txt");
   assert.equal(parsed.content, "before\nafter");
 });
@@ -891,18 +987,17 @@ test("OpenAI -> Responses: parallel tool calls with mixed content survive transl
   );
   assert.equal(doneEvents.length, 2, "should emit output_item.done for both tool calls");
 
-  const writeCall = doneEvents.find((e) => e.data.item.name === "write");
-  const execCall = doneEvents.find((e) => e.data.item.name === "exec");
+  const writeCall = doneEvents.find((e) => e.data.item?.name === "write");
+  const execCall = doneEvents.find((e) => e.data.item?.name === "exec");
   assert.ok(writeCall, "write function_call should be present");
   assert.ok(execCall, "exec function_call should be present");
 
-  const writeArgs = JSON.parse(writeCall.data.item.arguments);
+  const writeArgs = parseWriteArgs(writeCall.data.item?.arguments);
   assert.equal(writeArgs.content, "hello\nworld\n");
 
   // Verify completed output has both
-  const completed = events.find((e) => e.event === "response.completed");
-  assert.ok(completed, "should emit response.completed");
-  const outputFcs = completed.data.response.output.filter((item) => item.type === "function_call");
+  const completed = completedResponse(events);
+  const outputFcs = completed.output.filter((item) => item.type === "function_call");
   assert.equal(outputFcs.length, 2, "completed output should have both function_calls");
 });
 
@@ -986,8 +1081,8 @@ test("OpenAI -> Responses: a text message and a following tool call in the same 
   assert.equal(toolCallAdded.data.output_index, toolCallDone.data.output_index);
   assert.notEqual(toolCallAdded.data.output_index, messageDone.data.output_index);
 
-  const completed = events.find((e) => e.event === "response.completed");
-  const outputTypes = completed.data.response.output.map((item) => item.type);
+  const completed = completedResponse(events);
+  const outputTypes = completed.output.map((item) => item.type);
   assert.ok(outputTypes.includes("message"), "completed output must include the message");
   assert.ok(
     outputTypes.includes("function_call") || outputTypes.includes("custom_tool_call"),
@@ -1112,7 +1207,12 @@ test("OpenAI -> Responses: tool-call output_index stays gap-free when the upstre
   ]);
 
   const addedEvents = events.filter((e) => e.event === "response.output_item.added");
-  const indexes = addedEvents.map((e) => e.data.output_index).sort((a, b) => a - b);
+  const indexes = addedEvents
+    .map((e) => {
+      assert.ok(typeof e.data.output_index === "number");
+      return e.data.output_index;
+    })
+    .sort((a, b) => a - b);
   const sequential = indexes.map((_, i) => i);
   assert.deepEqual(
     indexes,
@@ -1124,8 +1224,8 @@ test("OpenAI -> Responses: tool-call output_index stays gap-free when the upstre
   // array, read by array position, must match each item's own tracked
   // output_index -- otherwise a client keying by array position resolves
   // the wrong item.
-  const completedGap = events.find((e) => e.event === "response.completed");
-  completedGap.data.response.output.forEach((item, position) => {
+  const completedGap = completedResponse(events);
+  completedGap.output.forEach((item, position) => {
     const addedEvent = addedEvents.find((e) => e.data.item?.id === item.id);
     assert.equal(
       addedEvent?.data.output_index,
