@@ -130,3 +130,51 @@ test("candidate-only projection omits score and advertised-capability work produ
     assert.equal(serialized.includes(unused), false, `${unused} must not be projected`);
   }
 });
+test("chaos counts distinct providers before applying the default and maximum panel sizes", async () => {
+  const before = process.env.OMNIROUTE_CHAOS_MAX_PANEL;
+  const pool = Array.from({ length: 11 }, (_, i) =>
+    candidate("provider-" + i, "first", ["connection-" + i])
+  );
+  const inputs = {
+    ...prepared,
+    regularCandidates: [pool[0], candidate("provider-0", "second", ["other"]), ...pool.slice(1)],
+  };
+  try {
+    for (const [limit, expected] of [
+      [undefined, 5],
+      ["invalid", 5],
+      ["0", 5],
+      ["15", 10],
+    ] as const) {
+      if (limit === undefined) delete process.env.OMNIROUTE_CHAOS_MAX_PANEL;
+      else process.env.OMNIROUTE_CHAOS_MAX_PANEL = limit;
+      const panel = await projectVirtualAutoCandidatesFromPrepared(inputs, "chaos");
+      assert.deepEqual(
+        panel.map((item) => item.model),
+        pool.slice(0, expected).map((item) => item.modelStr)
+      );
+    }
+  } finally {
+    if (before === undefined) delete process.env.OMNIROUTE_CHAOS_MAX_PANEL;
+    else process.env.OMNIROUTE_CHAOS_MAX_PANEL = before;
+  }
+});
+
+test("chaos returns an empty panel when no candidates are available", async () => {
+  assert.deepEqual(
+    await projectVirtualAutoCandidatesFromPrepared({ ...prepared, regularCandidates: [] }, "chaos"),
+    []
+  );
+});
+
+test("a single bound connection projects without an allowed connection list", async () => {
+  const target = candidate("sample", "model", [], { connectionId: "bound" });
+  delete target.allowedConnectionIds;
+  assert.deepEqual(
+    await projectVirtualAutoCandidatesFromPrepared(
+      { ...prepared, regularCandidates: [target] },
+      undefined
+    ),
+    [{ providerId: "sample", connectionId: "bound", model: "sample/model" }]
+  );
+});
