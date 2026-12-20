@@ -32,6 +32,57 @@ interface MuseCodeModel {
   };
 }
 
+type CatalogModel = (typeof muse_codeProvider.models)[number];
+
+function modelFamily(id: string): string {
+  if (id.startsWith("muse-")) return "muse";
+  for (const family of ["llama-4", "llama-3.3", "llama-3.2", "llama-3.1"]) {
+    if (id.includes(family)) return family;
+  }
+  return "llama";
+}
+
+function readCatalogCapabilities(
+  discovered: Record<string, unknown>,
+  model: CatalogModel | undefined
+) {
+  const capabilities =
+    discovered.capabilities && typeof discovered.capabilities === "object"
+      ? (discovered.capabilities as Record<string, unknown>)
+      : {};
+  const hasLiveReasoning =
+    Array.isArray(capabilities.effort_tiers) && capabilities.effort_tiers.length > 0;
+  const limit =
+    typeof discovered.context_length === "number" &&
+    Number.isFinite(discovered.context_length) &&
+    discovered.context_length > 0
+      ? discovered.context_length
+      : model?.contextLength;
+  const modalities: string[] = ["text"];
+  if (capabilities.vision === true || model?.supportsVision) modalities.push("image");
+
+  return { hasLiveReasoning, limit, modalities };
+}
+
+function catalogMetadata(
+  id: string,
+  discovered: Record<string, unknown>,
+  model: CatalogModel | undefined
+): MuseCodeModel["metadata"] {
+  const { hasLiveReasoning, limit, modalities } = readCatalogCapabilities(discovered, model);
+  return {
+    name: typeof discovered.name === "string" ? discovered.name : model?.name || id,
+    family: modelFamily(id),
+    ...(model || hasLiveReasoning
+      ? { reasoning: hasLiveReasoning || !!model?.supportsReasoning }
+      : {}),
+    ...(model ? { tool_call: !!model.toolCalling } : {}),
+    modalities,
+    ...(limit ? { limit } : {}),
+    ...(model ? { cost: id.includes("maverick") || id.includes("405b") ? 3 : 1 } : {}),
+  };
+}
+
 function buildModelCatalog(models: Array<Record<string, unknown>>): MuseCodeModel[] {
   const data: MuseCodeModel[] = [];
 
@@ -39,44 +90,12 @@ function buildModelCatalog(models: Array<Record<string, unknown>>): MuseCodeMode
     if (typeof discovered.id !== "string") continue;
     const model = muse_codeProvider.models.find((entry) => entry.id === discovered.id);
     const id = discovered.id;
-    const capabilities =
-      discovered.capabilities && typeof discovered.capabilities === "object"
-        ? (discovered.capabilities as Record<string, unknown>)
-        : {};
-    const hasLiveReasoning =
-      Array.isArray(capabilities.effort_tiers) && capabilities.effort_tiers.length > 0;
-    const limit =
-      typeof discovered.context_length === "number" &&
-      Number.isFinite(discovered.context_length) &&
-      discovered.context_length > 0
-        ? discovered.context_length
-        : model?.contextLength;
-    let family = "llama";
-    if (id.startsWith("muse-")) family = "muse";
-    else if (id.includes("llama-4")) family = "llama-4";
-    else if (id.includes("llama-3.3")) family = "llama-3.3";
-    else if (id.includes("llama-3.2")) family = "llama-3.2";
-    else if (id.includes("llama-3.1")) family = "llama-3.1";
-
-    const modalities: string[] = ["text"];
-    if (capabilities.vision === true || model?.supportsVision) modalities.push("image");
-
     data.push({
       id,
       object: "model",
       created: MUSECODE_TIMESTAMP,
       owned_by: "meta",
-      metadata: {
-        name: typeof discovered.name === "string" ? discovered.name : model?.name || id,
-        family,
-        ...(model || hasLiveReasoning
-          ? { reasoning: hasLiveReasoning || !!model?.supportsReasoning }
-          : {}),
-        ...(model ? { tool_call: !!model.toolCalling } : {}),
-        modalities,
-        ...(limit ? { limit } : {}),
-        ...(model ? { cost: id.includes("maverick") || id.includes("405b") ? 3 : 1 } : {}),
-      },
+      metadata: catalogMetadata(id, discovered, model),
     });
   }
 

@@ -144,3 +144,39 @@ test("CLI preserves discovered capabilities without inventing unknown limits", a
   assert.equal(unknown.metadata.tool_call, undefined);
   assert.equal(unknown.metadata.cost, undefined);
 });
+
+test("CLI catalog keeps family precedence and omits unsupported metadata for unknown models", async () => {
+  const ids = [
+    "muse-llama-4",
+    "other-llama-3.1-llama-4",
+    "llama-3.3",
+    "llama-3.2",
+    "llama-3.1",
+    "other",
+  ];
+  scoped.unifiedModels.load = async () =>
+    Response.json({
+      object: "list",
+      data: ids.map((root) => ({
+        id: "mc/" + root,
+        root,
+        owned_by: "muse-code",
+        context_length: -1,
+        capabilities: { vision: false, effort_tiers: [] },
+      })),
+    });
+  const response = await cli.GET(new Request("http://localhost/api/v1/muse-code/models"));
+  const body = (await response.json()) as {
+    data: { id: string; metadata: Record<string, unknown> }[];
+  };
+  const families = new Map(body.data.map((row) => [row.id, row.metadata.family]));
+  assert.deepEqual(
+    ids.map((id) => families.get(id)),
+    ["muse", "llama-4", "llama-3.3", "llama-3.2", "llama-3.1", "llama"]
+  );
+  const unknown = body.data.find((row) => row.id === "other")!;
+  assert.deepEqual(unknown.metadata.modalities, ["text"]);
+  for (const field of ["reasoning", "tool_call", "limit", "cost"]) {
+    assert.equal(field in unknown.metadata, false);
+  }
+});
