@@ -8,7 +8,7 @@ import {
 import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
 
 // GET /api/combos/metrics - Get per-combo metrics
-export async function GET(request) {
+export async function GET(request: Request) {
   const authError = await requireManagementAuth(request);
   if (authError) return authError;
 
@@ -26,14 +26,14 @@ export async function GET(request) {
 
     const allMetrics = getAllComboMetrics();
     return NextResponse.json({ metrics: allMetrics });
-  } catch (error) {
+  } catch (error: unknown) {
     console.log("Error fetching combo metrics:", error);
     return NextResponse.json({ error: "Failed to fetch combo metrics" }, { status: 500 });
   }
 }
 
 // DELETE /api/combos/metrics - Reset metrics
-export async function DELETE(request) {
+export async function DELETE(request: Request) {
   const authError = await requireManagementAuth(request);
   if (authError) return authError;
 
@@ -48,7 +48,7 @@ export async function DELETE(request) {
 
     resetAllComboMetrics();
     return NextResponse.json({ success: true, message: "All combo metrics reset" });
-  } catch (error) {
+  } catch (error: unknown) {
     console.log("Error resetting combo metrics:", error);
     return NextResponse.json({ error: "Failed to reset combo metrics" }, { status: 500 });
   }
