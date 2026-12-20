@@ -1,16 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 
 const { tinyfishFetch } = await import("../../open-sse/executors/tinyfish-fetch.ts");
 
 // ── tinyfishFetch tests ─────────────────────────────────────────────────────
 
+const tinyfishRequest = z.object({ urls: z.array(z.string()), format: z.string() });
+
+function parseRequest(init: RequestInit) {
+  assert.ok(typeof init.body === "string");
+  return tinyfishRequest.parse(JSON.parse(init.body));
+}
+
 test("tinyfishFetch posts to api.fetch.tinyfish.ai with X-API-Key auth and a urls array", async () => {
   const originalFetch = globalThis.fetch;
-  let captured: { url: string; init: RequestInit } = { url: "", init: {} };
+  let captured: { url: string; init: RequestInit } | undefined;
 
-  globalThis.fetch = async (url, init = {}) => {
-    captured = { url: String(url), init: init as RequestInit };
+  globalThis.fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+    captured = { url: String(url), init };
     return new Response(
       JSON.stringify({
         results: [{ url: "https://example.com", text: "# Hello from TinyFish" }],
@@ -29,11 +37,12 @@ test("tinyfishFetch posts to api.fetch.tinyfish.ai with X-API-Key auth and a url
     });
 
     assert.equal(result.success, true);
+    assert.ok(captured);
     assert.equal(captured.url, "https://api.fetch.tinyfish.ai");
     assert.equal(captured.init.method, "POST");
-    const headers = captured.init.headers as Record<string, string>;
-    assert.equal(headers["X-API-Key"], "tf-test-key");
-    const body = JSON.parse(String(captured.init.body));
+    const headers = new Headers(captured.init.headers);
+    assert.equal(headers.get("X-API-Key"), "tf-test-key");
+    const body = parseRequest(captured.init);
     assert.deepEqual(body.urls, ["https://example.com"]);
     assert.equal(body.format, "markdown");
   } finally {
@@ -147,10 +156,10 @@ test("tinyfishFetch omits metadata when includeMetadata is false", async () => {
 
 test("tinyfishFetch maps 'html' format to the html request format", async () => {
   const originalFetch = globalThis.fetch;
-  let capturedBody: Record<string, unknown> = {};
+  let capturedBody: z.infer<typeof tinyfishRequest> | undefined;
 
-  globalThis.fetch = async (_url, init = {}) => {
-    capturedBody = JSON.parse(String((init as RequestInit).body));
+  globalThis.fetch = async (_url: RequestInfo | URL, init: RequestInit = {}) => {
+    capturedBody = parseRequest(init);
     return new Response(
       JSON.stringify({ results: [{ url: "https://example.com", text: "<html></html>" }] }),
       { status: 200 }
@@ -165,6 +174,7 @@ test("tinyfishFetch maps 'html' format to the html request format", async () => 
       credentials: { apiKey: "tf-key" },
     });
 
+    assert.ok(capturedBody);
     assert.equal(capturedBody.format, "html");
   } finally {
     globalThis.fetch = originalFetch;
@@ -173,10 +183,10 @@ test("tinyfishFetch maps 'html' format to the html request format", async () => 
 
 test("tinyfishFetch falls back to markdown for unsupported 'links'/'screenshot' formats", async () => {
   const originalFetch = globalThis.fetch;
-  let capturedBody: Record<string, unknown> = {};
+  let capturedBody: z.infer<typeof tinyfishRequest> | undefined;
 
-  globalThis.fetch = async (_url, init = {}) => {
-    capturedBody = JSON.parse(String((init as RequestInit).body));
+  globalThis.fetch = async (_url: RequestInfo | URL, init: RequestInit = {}) => {
+    capturedBody = parseRequest(init);
     return new Response(
       JSON.stringify({ results: [{ url: "https://example.com", text: "content" }] }),
       { status: 200 }
@@ -191,6 +201,7 @@ test("tinyfishFetch falls back to markdown for unsupported 'links'/'screenshot' 
       credentials: { apiKey: "tf-key" },
     });
 
+    assert.ok(capturedBody);
     assert.equal(capturedBody.format, "markdown");
     assert.equal(result.success, true);
     assert.deepEqual(result.data?.links, []);
