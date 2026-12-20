@@ -34,6 +34,7 @@
  */
 
 import { lruMap } from "../utils/lruMap.ts";
+import { learnedCapKey } from "./learnedCapKey.ts";
 
 export const REASONING_EFFORT_ORDER: readonly string[] = [
   "none",
@@ -48,13 +49,6 @@ export const REASONING_EFFORT_ORDER: readonly string[] = [
 
 // key: `${provider}:${model}` lowercased → accepted set.
 const learnedCaps = lruMap<Set<string>>(1000);
-
-function buildKey(provider: string | null | undefined, model: string | null | undefined): string {
-  const p = typeof provider === "string" ? provider.trim().toLowerCase() : "";
-  const m = typeof model === "string" ? model.trim().toLowerCase() : "";
-  if (!p || !m) return "";
-  return `${p}:${m}`;
-}
 
 function rankOf(value: string): number {
   return REASONING_EFFORT_ORDER.indexOf(value);
@@ -73,7 +67,7 @@ export function getLearnedReasoningEffort(
   provider: string | null | undefined,
   model: string | null | undefined
 ): Set<string> | null {
-  const key = buildKey(provider, model);
+  const key = learnedCapKey(provider, model);
   if (!key) return null;
   const v = learnedCaps.get(key);
   return v ? new Set(v) : null;
@@ -117,7 +111,7 @@ export function recordLearnedReasoningEffort(
   model: string | null | undefined,
   acceptedValues: string[]
 ): Set<string> | null {
-  const key = buildKey(provider, model);
+  const key = learnedCapKey(provider, model);
   if (!key) return null;
 
   const newSet = new Set<string>();

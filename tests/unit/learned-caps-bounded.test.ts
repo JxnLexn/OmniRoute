@@ -58,3 +58,15 @@ test("learned reasoning-effort caps evict the oldest model and keep the newest",
     ["low", "medium"]
   );
 });
+
+test("normalized keys keep thinking and effort entries independent across resets", () => {
+  const cap = thinking.recordLearnedThinkingCap(" Example ", " Model/V1 ", 65536);
+  assert.notEqual(cap, null);
+  assert.equal(effort.getLearnedReasoningEffort("example", "model/v1"), null);
+  effort.recordLearnedReasoningEffort("EXAMPLE", "model/v1", ["low"]);
+  assert.equal(thinking.getLearnedThinkingCap("example", "MODEL/V1"), cap);
+  thinking.__test_resetLearnedThinkingCaps();
+  assert.equal(thinking.getLearnedThinkingCap("example", "model/v1"), null);
+  assert.deepEqual(effort.getLearnedReasoningEffort(" Example ", " Model/V1 "), new Set(["low"]));
+  assert.equal(effort.getLearnedReasoningEffort("example", "model/v2"), null);
+});

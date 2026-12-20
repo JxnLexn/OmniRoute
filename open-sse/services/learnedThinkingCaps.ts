@@ -22,6 +22,7 @@
  */
 
 import { lruMap } from "../utils/lruMap.ts";
+import { learnedCapKey } from "./learnedCapKey.ts";
 
 // Known Gemini thinking-budget ceilings, highest first. 32768 is the pro-tier
 // cap; 24576 is the flash-tier cap (gemini-2.5-flash in MODEL_SPECS); 8192 is a
@@ -41,13 +42,6 @@ export const GEMINI_FALLBACK_THINKING_CAP: number = GEMINI_STEPDOWN[0];
 // key: `${provider}:${model}` lowercased → highest budget known to be accepted.
 const learnedCaps = lruMap<number>(1000);
 
-function buildKey(provider: string | null | undefined, model: string | null | undefined): string {
-  const p = typeof provider === "string" ? provider.trim().toLowerCase() : "";
-  const m = typeof model === "string" ? model.trim().toLowerCase() : "";
-  if (!p || !m) return "";
-  return `${p}:${m}`;
-}
-
 /**
  * Return the learned cap for provider+model, or null when nothing has been
  * learned yet (no upstream 400 recorded). Keyed case-insensitively.
@@ -56,7 +50,7 @@ export function getLearnedThinkingCap(
   provider: string | null | undefined,
   model: string | null | undefined
 ): number | null {
-  const key = buildKey(provider, model);
+  const key = learnedCapKey(provider, model);
   if (!key) return null;
   return learnedCaps.get(key) ?? null;
 }
@@ -77,7 +71,7 @@ export function recordLearnedThinkingCap(
   model: string | null | undefined,
   failedBudget: number
 ): number | null {
-  const key = buildKey(provider, model);
+  const key = learnedCapKey(provider, model);
   if (!key) return null;
   if (!Number.isFinite(failedBudget)) return null;
 
