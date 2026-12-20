@@ -115,7 +115,7 @@ test("handleSearch maps Xquik tweets into the unified search response", async ()
   let capturedUrl = "";
   let capturedInit: RequestInit | undefined;
 
-  globalThis.fetch = (async (url, init) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
     capturedUrl = String(url);
     capturedInit = init;
     return new Response(
@@ -133,7 +133,7 @@ test("handleSearch maps Xquik tweets into the unified search response", async ()
       }),
       { status: 200, headers: { "content-type": "application/json" } }
     );
-  }) as typeof fetch;
+  };
 
   try {
     const result = await handleSearch({
@@ -147,7 +147,9 @@ test("handleSearch maps Xquik tweets into the unified search response", async ()
 
     assert.equal(result.success, true, JSON.stringify(result));
     assert.match(capturedUrl, /^https:\/\/xquik\.com\/api\/v1\/x\/tweets\/search\?/);
-    assert.equal((capturedInit?.headers as Record<string, string>)["x-api-key"], "xq_test_key");
+    const headers = capturedInit?.headers;
+    assert.ok(headers && !Array.isArray(headers) && !(headers instanceof Headers));
+    assert.equal(headers["x-api-key"], "xq_test_key");
     assert.equal(result.data?.provider, "xquik-search");
     assert.equal(result.data?.results[0].title, "@openai");
     assert.equal(result.data?.results[0].url, "https://x.com/openai/status/1912345678901234567");
