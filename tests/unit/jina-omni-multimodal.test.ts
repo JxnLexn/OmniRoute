@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
 
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "omniroute-jina-omni-"));
 
@@ -13,6 +14,18 @@ const PNG_B64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 const DATA_URL = `data:image/png;base64,${PNG_B64}`;
 const IMAGE_URL = "https://example.com/bike.png";
+
+const omniRequest = z.object({
+  model: z.string(),
+  input: z.array(z.unknown()),
+  task: z.string().optional(),
+  normalized: z.boolean().optional(),
+});
+
+function parseOmniRequest(init: RequestInit) {
+  assert.ok(typeof init.body === "string");
+  return omniRequest.parse(JSON.parse(init.body));
+}
 
 const vectorResponse = () =>
   new Response(
@@ -74,15 +87,15 @@ test("schema still rejects unsafe native image URLs", () => {
 
 test("handleEmbedding forwards Jina Omni native text+image URL intact and does not fetch the image", async () => {
   const originalFetch = globalThis.fetch;
-  const seen: Array<{ url: string; body: Record<string, unknown> }> = [];
-  globalThis.fetch = async (url, init = {}) => {
+  const seen: Array<{ url: string; body: z.infer<typeof omniRequest> }> = [];
+  globalThis.fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     const target = String(url);
     if (target === IMAGE_URL || target.includes("bike.png")) {
       throw new Error("OmniRoute must not fetch Jina-native image URLs");
     }
     seen.push({
       url: target,
-      body: JSON.parse(String(init.body || "{}")) as Record<string, unknown>,
+      body: parseOmniRequest(init),
     });
     return vectorResponse();
   };
@@ -95,10 +108,9 @@ test("handleEmbedding forwards Jina Omni native text+image URL intact and does n
         normalized: true,
         input: [{ text: "a red bicycle" }, { image: IMAGE_URL }],
       },
-      credentials: { apiKey: "test-jina-token", connectionId: "conn-jina-omni" },
-      log: null,
+      credentials: { apiKey: "test-jina-token" },
     });
-    assert.equal(result.success, true, result.error);
+    assert.equal(result.success, true, result.error ?? "Expected Jina embedding success");
     assert.equal(seen.length, 1);
     assert.equal(seen[0].url, "https://api.jina.ai/v1/embeddings");
     assert.deepEqual(seen[0].body.input, [{ text: "a red bicycle" }, { image: IMAGE_URL }]);
@@ -113,8 +125,8 @@ test("handleEmbedding forwards Jina Omni native text+image URL intact and does n
 test("handleEmbedding family alias jina-embeddings-v5-omni sends omni-small upstream", async () => {
   const originalFetch = globalThis.fetch;
   let upstreamModel = "";
-  globalThis.fetch = async (_url, init = {}) => {
-    upstreamModel = JSON.parse(String(init.body || "{}")).model;
+  globalThis.fetch = async (_url: RequestInfo | URL, init: RequestInit = {}) => {
+    upstreamModel = parseOmniRequest(init).model;
     return vectorResponse();
   };
   try {
@@ -124,9 +136,8 @@ test("handleEmbedding family alias jina-embeddings-v5-omni sends omni-small upst
         input: [{ text: "hello" }, { image: DATA_URL }],
       },
       credentials: { apiKey: "test-jina-token" },
-      log: null,
     });
-    assert.equal(result.success, true, result.error);
+    assert.equal(result.success, true, result.error ?? "Expected Jina embedding success");
     assert.equal(upstreamModel, "jina-embeddings-v5-omni-small");
   } finally {
     globalThis.fetch = originalFetch;
@@ -140,7 +151,6 @@ test("handleEmbedding rejects native image docs on text-only Jina SKUs", async (
       input: [{ image: IMAGE_URL }],
     },
     credentials: { apiKey: "test-jina-token" },
-    log: null,
   });
   assert.equal(result.success, false);
   assert.equal(result.status, 400);
