@@ -13,6 +13,8 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
+
 import { createChatPipelineHarness } from "./_chatPipelineHarness.ts";
 
 const harness = await createChatPipelineHarness("combo-failover-e2e");
@@ -42,6 +44,10 @@ test.after(async () => {
   await harness.cleanup();
 });
 
+const chatResponse = z.object({
+  choices: z.array(z.object({ message: z.object({ content: z.string() }) })),
+});
+
 function body(model: string, content = `Route ${model}`) {
   return { model, stream: false, messages: [{ role: "user", content }] };
 }
@@ -58,7 +64,7 @@ test("priority combo walks a 3-target chain: 500 → 503 → success", async () 
   });
 
   const attempts: string[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     const target = String(url);
     if (target.includes("/chat/completions")) {
       attempts.push("openai");
@@ -79,9 +85,7 @@ test("priority combo walks a 3-target chain: 500 → 503 → success", async () 
   };
 
   const res = await handleChat(buildRequest({ body: body("router-3way") }));
-  const json = (await res.json()) as {
-    choices: Array<{ message: { content: string } }>;
-  };
+  const json = chatResponse.parse(await res.json());
 
   assert.equal(res.status, 200, "request must succeed on the 3rd target");
   assert.deepEqual(
@@ -106,16 +110,24 @@ test("priority combo fails over when the first target exceeds its per-target tim
   // Fire the first deadline after its fetch starts, even when dispatch setup is slow.
   const realSetTimeout = globalThis.setTimeout;
   let expireFirstTarget: (() => void) | undefined;
-  t.mock.method(globalThis, "setTimeout", (...args: Parameters<typeof setTimeout>) => {
-    if (args[1] !== targetTimeoutMs || expireFirstTarget) return realSetTimeout(...args);
-    const [callback, , ...timerArgs] = args;
-    expireFirstTarget = () => callback(...timerArgs);
-    return realSetTimeout(expireFirstTarget, 30_000);
-  });
+  t.mock.method(
+    globalThis,
+    "setTimeout",
+    <Args extends unknown[]>(
+      callback: (...args: Args) => void,
+      delay?: number,
+      ...timerArgs: Args
+    ) => {
+      if (delay !== targetTimeoutMs || expireFirstTarget)
+        return realSetTimeout(callback, delay, ...timerArgs);
+      expireFirstTarget = () => callback(...timerArgs);
+      return realSetTimeout(expireFirstTarget, 30_000);
+    }
+  );
 
   const attempts: string[] = [];
   let primaryAborted = false;
-  globalThis.fetch = async (url, init: RequestInit = {}) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     const target = String(url);
     if (target.includes("/chat/completions")) {
       attempts.push("openai");
@@ -140,9 +152,7 @@ test("priority combo fails over when the first target exceeds its per-target tim
   };
 
   const res = await handleChat(buildRequest({ body: body("router-timeout") }));
-  const json = (await res.json()) as {
-    choices: Array<{ message: { content: string } }>;
-  };
+  const json = chatResponse.parse(await res.json());
 
   assert.equal(res.status, 200, "must fail over to the second target after the first times out");
   assert.deepEqual(attempts, ["openai", "claude"]);
@@ -161,7 +171,7 @@ test("auto combo selects and dispatches a scored candidate end-to-end", async ()
   });
 
   const seen: string[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     const target = String(url);
     if (target.includes("?beta=true")) {
       seen.push("claude");
@@ -172,9 +182,7 @@ test("auto combo selects and dispatches a scored candidate end-to-end", async ()
   };
 
   const res = await handleChat(buildRequest({ body: body("router-auto") }));
-  const json = (await res.json()) as {
-    choices: Array<{ message: { content: string } }>;
-  };
+  const json = chatResponse.parse(await res.json());
 
   assert.equal(res.status, 200, "auto combo must dispatch successfully");
   assert.equal(seen.length, 1, "auto selects exactly one target (no needless fan-out)");
@@ -196,10 +204,12 @@ test("protected priority falls back on structured context overflow without chang
     { role: "system", content: "Preserve this system instruction exactly." },
     { role: "user", content: "lossless-context-marker" },
   ];
-  const attempts: Array<Record<string, unknown>> = [];
+  const upstreamRequest = z.looseObject({ model: z.string(), messages: z.array(z.unknown()) });
+  const attempts: z.infer<typeof upstreamRequest>[] = [];
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (_input, init) => {
-    const requestBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+  globalThis.fetch = async (_input: RequestInfo | URL, init?: RequestInit) => {
+    assert.ok(typeof init?.body === "string");
+    const requestBody = upstreamRequest.parse(JSON.parse(init.body));
     attempts.push(requestBody);
     if (attempts.length === 1) {
       return new Response(
