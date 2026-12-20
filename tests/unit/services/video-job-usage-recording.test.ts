@@ -1,25 +1,53 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import Database from "better-sqlite3";
+import { z } from "zod";
+
 import { handleVideoJobGeneration } from "../../../open-sse/handlers/videoGeneration/job.ts";
 import {
   handleVideoGeneration,
   recordVideoJobCall,
 } from "../../../open-sse/handlers/videoGeneration.ts";
-import { SQLITE_FILE } from "../../../src/lib/db/core.ts";
+import { resetDbInstance, SQLITE_FILE } from "../../../src/lib/db/core.ts";
 import { runWithCallLogApiKeyContext } from "../../../src/lib/usage/callLogApiKeyContext.ts";
 
+test.after(() => resetDbInstance());
+
+const callRows = z.array(
+  z.object({
+    provider: z.string(),
+    path: z.string(),
+    status: z.number(),
+    duration: z.number(),
+    error_summary: z.string().nullable(),
+    api_key_id: z.string().nullable(),
+  })
+);
+const usageRows = z.array(
+  z.object({
+    provider: z.string(),
+    endpoint: z.string(),
+    success: z.number(),
+    latency_ms: z.number(),
+    api_key_id: z.string().nullable(),
+    api_key_name: z.string().nullable(),
+  })
+);
+
 /** Read the persisted rows for a model, newest first. */
-function rowsFor(table: string, model: string) {
+function rowsFor(table: "call_logs", model: string): z.infer<typeof callRows>;
+function rowsFor(table: "usage_history", model: string): z.infer<typeof usageRows>;
+function rowsFor(table: "call_logs" | "usage_history", model: string) {
   assert.ok(
     SQLITE_FILE,
     "tests must run with an isolated DATA_DIR (see tests/_setup/isolateDataDir.ts)"
   );
   const db = new Database(SQLITE_FILE, { readonly: true });
   try {
-    return db
+    const rows = db
       .prepare(`SELECT * FROM ${table} WHERE model = ? ORDER BY rowid DESC`)
-      .all(model) as Array<Record<string, unknown>>;
+      .all(model);
+    return table === "call_logs" ? callRows.parse(rows) : usageRows.parse(rows);
   } finally {
     db.close();
   }
@@ -28,7 +56,7 @@ function rowsFor(table: string, model: string) {
 /** A submit→poll provider that answers the muapi.ai contract. */
 function mockJobFetch(requestId: string, pollBody: unknown) {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (_input, init) =>
+  globalThis.fetch = async (_input: RequestInfo | URL, init?: RequestInit) =>
     String(init?.method ?? "GET") === "POST"
       ? new Response(JSON.stringify({ request_id: requestId }), {
           status: 202,
@@ -71,15 +99,15 @@ test("a completed job-preset generation is recorded in call_logs AND usage_histo
     assert.equal(calls[0].provider, "muapi");
     assert.equal(calls[0].path, "/v1/videos/generations");
     assert.equal(calls[0].status, 200);
-    assert.ok(Number(calls[0].duration) > 0, "duration must not be zero");
+    assert.ok(calls[0].duration > 0, "duration must not be zero");
 
     // usage_history — the surface the usage/cost view aggregates.
     const usage = rowsFor("usage_history", "alibaba/wan-3.0-logcheck");
     assert.equal(usage.length, 1, "expected exactly one usage_history row");
     assert.equal(usage[0].provider, "muapi");
     assert.equal(usage[0].endpoint, "video");
-    assert.equal(Number(usage[0].success), 1);
-    assert.ok(Number(usage[0].latency_ms) > 0, "latency must not be zero");
+    assert.equal(usage[0].success, 1);
+    assert.ok(usage[0].latency_ms > 0, "latency must not be zero");
   } finally {
     restore();
   }
@@ -107,7 +135,7 @@ test("a failed job is recorded too, so errors are visible", async () => {
 
     const usage = rowsFor("usage_history", "alibaba/wan-3.0-kaboom");
     assert.equal(usage.length, 1);
-    assert.equal(Number(usage[0].success), 0);
+    assert.equal(usage[0].success, 0);
   } finally {
     restore();
   }
@@ -155,7 +183,7 @@ test("the video dispatcher wires the recorder into a built-in job-preset provide
   // the injection itself is covered, not just the recorder: a dispatcher that stops
   // passing `recordCall` would silently drop both rows again.
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (_input, init) =>
+  globalThis.fetch = async (_input: RequestInfo | URL, init?: RequestInit) =>
     String(init?.method ?? "GET") === "POST"
       ? new Response(JSON.stringify({ video_id: "agnes-job-1" }), {
           status: 200,
