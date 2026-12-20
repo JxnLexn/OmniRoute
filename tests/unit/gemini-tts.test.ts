@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
+import { z } from "zod";
 
 const { AUDIO_SPEECH_PROVIDERS, parseSpeechModel } =
   await import("../../open-sse/config/audioRegistry.ts");
@@ -8,6 +9,37 @@ const { geminiGenerateSpeech } = await import("../../open-sse/executors/geminiTt
 const { handleAudioSpeech } = await import("../../open-sse/handlers/audioSpeech.ts");
 const { normalizeAudioOutput, vertexGenerateSpeech } =
   await import("../../open-sse/executors/vertexMedia.ts");
+
+const { resetDbInstance } = await import("../../src/lib/db/core.ts");
+test.after(() => resetDbInstance());
+
+const voiceRequest = z.object({
+  generationConfig: z.object({
+    speechConfig: z.object({
+      voiceConfig: z.object({
+        prebuiltVoiceConfig: z.object({ voiceName: z.string() }),
+      }),
+    }),
+  }),
+});
+
+const styledPart = z.object({ speech_metadata: z.object({ style: z.string() }) });
+const styledRequest = z.object({
+  contents: z.array(z.object({ parts: z.array(styledPart).min(1) })).min(1),
+});
+const speechError = z.object({ error: z.object({ message: z.string() }) });
+
+function assertGeminiHeaders(init: RequestInit) {
+  const headers = z.record(z.string(), z.string()).parse(init.headers);
+  assert.equal(headers["Content-Type"], "application/json");
+  assert.equal(headers["x-goog-api-key"], "gemini-key");
+  assert.equal(headers.Authorization, undefined);
+}
+
+function requestBody(init: RequestInit): Record<string, unknown> {
+  assert.ok(typeof init.body === "string");
+  return z.record(z.string(), z.unknown()).parse(JSON.parse(init.body));
+}
 
 test("Google Gemini TTS models parse publicly and remap to Gemini credentials", () => {
   assert.deepEqual(parseSpeechModel("google/gemini-2.5-flash-preview-tts"), {
@@ -53,7 +85,7 @@ test("geminiGenerateSpeech sends the exact AI Studio generateContent contract an
   const originalFetch = globalThis.fetch;
   const pcm = Buffer.from([1, 2, 3, 4]);
   let captured: { url: string; init: RequestInit } | undefined;
-  globalThis.fetch = async (input, init = {}) => {
+  globalThis.fetch = async (input: unknown, init: RequestInit = {}) => {
     captured = { url: String(input), init };
     return Response.json({
       candidates: [
@@ -78,20 +110,13 @@ test("geminiGenerateSpeech sends the exact AI Studio generateContent contract an
       { apiKey: "gemini-key" },
       { model: "gemini-2.5-flash-preview-tts", text: "Hello", voice: "Kore" }
     );
+    assert.ok(captured);
     assert.equal(
-      captured?.url,
+      captured.url,
       "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent"
     );
-    assert.equal(
-      (captured?.init.headers as Record<string, string>)["Content-Type"],
-      "application/json"
-    );
-    assert.equal(
-      (captured?.init.headers as Record<string, string>)["x-goog-api-key"],
-      "gemini-key"
-    );
-    assert.equal((captured?.init.headers as Record<string, string>).Authorization, undefined);
-    assert.deepEqual(JSON.parse(String(captured?.init.body)), {
+    assertGeminiHeaders(captured.init);
+    assert.deepEqual(requestBody(captured.init), {
       contents: [{ parts: [{ text: "Hello" }] }],
       generationConfig: {
         responseModalities: ["AUDIO"],
@@ -113,7 +138,7 @@ test("geminiGenerateSpeech sends speech_metadata.style and wraps PCM if needed",
   const originalFetch = globalThis.fetch;
   const pcm = Buffer.from([1, 2, 3, 4]);
   let captured: { url: string; init: RequestInit } | undefined;
-  globalThis.fetch = async (input, init = {}) => {
+  globalThis.fetch = async (input: unknown, init: RequestInit = {}) => {
     captured = { url: String(input), init };
     return Response.json({
       candidates: [
@@ -143,20 +168,13 @@ test("geminiGenerateSpeech sends speech_metadata.style and wraps PCM if needed",
         speed: 1.25,
       }
     );
+    assert.ok(captured);
     assert.equal(
-      captured?.url,
+      captured.url,
       "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent"
     );
-    assert.equal(
-      (captured?.init.headers as Record<string, string>)["Content-Type"],
-      "application/json"
-    );
-    assert.equal(
-      (captured?.init.headers as Record<string, string>)["x-goog-api-key"],
-      "gemini-key"
-    );
-    assert.equal((captured?.init.headers as Record<string, string>).Authorization, undefined);
-    assert.deepEqual(JSON.parse(String(captured?.init.body)), {
+    assertGeminiHeaders(captured.init);
+    assert.deepEqual(requestBody(captured.init), {
       contents: [
         {
           parts: [
@@ -242,13 +260,9 @@ test("normalizeAudioOutput keeps raw PCM whose 'C2PA' bytes are not a trailing c
 
 test("handleAudioSpeech returns WAV and defaults the AI Studio voice to Kore", async () => {
   const originalFetch = globalThis.fetch;
-  let payload: {
-    generationConfig: {
-      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: string } } };
-    };
-  };
-  globalThis.fetch = async (_input, init: RequestInit = {}) => {
-    payload = JSON.parse(String(init.body));
+  let payload: unknown;
+  globalThis.fetch = async (_input: unknown, init: RequestInit = {}) => {
+    payload = requestBody(init);
     return Response.json({
       candidates: [
         {
@@ -277,7 +291,8 @@ test("handleAudioSpeech returns WAV and defaults the AI Studio voice to Kore", a
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("content-type"), "audio/wav");
     assert.equal(
-      payload.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName,
+      voiceRequest.parse(payload).generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig
+        .voiceName,
       "Kore"
     );
   } finally {
@@ -320,11 +335,9 @@ test("normalizeAudioOutput with response_format pcm returns only the RIFF data c
 
 test("handleAudioSpeech passes instructions and style aliases to Gemini TTS", async () => {
   const originalFetch = globalThis.fetch;
-  let payload: {
-    contents: [{ parts: [{ text: string; speech_metadata?: { style?: string } }] }];
-  };
-  globalThis.fetch = async (_input, init: RequestInit = {}) => {
-    payload = JSON.parse(String(init.body));
+  let payload: unknown;
+  globalThis.fetch = async (_input: unknown, init: RequestInit = {}) => {
+    payload = requestBody(init);
     return Response.json({
       candidates: [
         {
@@ -353,7 +366,10 @@ test("handleAudioSpeech passes instructions and style aliases to Gemini TTS", as
     });
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("content-type"), "audio/wav");
-    assert.equal(payload.contents[0].parts[0].speech_metadata?.style, "Dramatic and whispering");
+    assert.equal(
+      styledRequest.parse(payload).contents[0].parts[0].speech_metadata.style,
+      "Dramatic and whispering"
+    );
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -370,7 +386,7 @@ test("handleAudioSpeech rejects an AI Studio response without audio", async () =
       },
       credentials: { apiKey: "gemini-key" },
     });
-    const payload = (await response.json()) as { error: { message: string } };
+    const payload = speechError.parse(await response.json());
     assert.equal(response.status, 500);
     assert.equal(
       payload.error.message,
@@ -393,7 +409,7 @@ test("handleAudioSpeech preserves AI Studio upstream errors", async () => {
       },
       credentials: { apiKey: "gemini-key" },
     });
-    const payload = (await response.json()) as { error: { message: string } };
+    const payload = speechError.parse(await response.json());
     assert.equal(response.status, 429);
     assert.equal(payload.error.message, "quota exhausted");
   } finally {
@@ -433,7 +449,7 @@ test("vertexGenerateSpeech sends speech_metadata.style and returns raw PCM for r
   const originalFetch = globalThis.fetch;
   const pcm = Buffer.from([7, 8, 9, 10]);
   let captured: { url: string; init: RequestInit } | undefined;
-  globalThis.fetch = async (input, init = {}) => {
+  globalThis.fetch = async (input: unknown, init: RequestInit = {}) => {
     captured = { url: String(input), init };
     return Response.json({
       candidates: [
@@ -460,11 +476,12 @@ test("vertexGenerateSpeech sends speech_metadata.style and returns raw PCM for r
       speed: 0.8,
       response_format: "pcm",
     });
+    assert.ok(captured);
     assert.equal(
-      captured?.url,
+      captured.url,
       "https://us-central1-aiplatform.googleapis.com/v1/projects/proj-test/locations/us-central1/publishers/google/models/gemini-3.8-flash-tts:generateContent"
     );
-    const body = JSON.parse(String(captured?.init.body));
+    const body = requestBody(captured.init);
     assert.deepEqual(body.contents, [
       {
         role: "user",
@@ -477,7 +494,8 @@ test("vertexGenerateSpeech sends speech_metadata.style and returns raw PCM for r
       },
     ]);
     assert.equal(
-      body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName,
+      voiceRequest.parse(body).generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig
+        .voiceName,
       "Kore"
     );
     assert.equal(contentType, "audio/pcm");
@@ -491,7 +509,7 @@ test("vertexGenerateSpeech omits speech_metadata without style and keeps a singl
   const originalFetch = globalThis.fetch;
   const pcm = Buffer.from([1, 2, 3, 4]);
   let captured: { url: string; init: RequestInit } | undefined;
-  globalThis.fetch = async (input, init = {}) => {
+  globalThis.fetch = async (input: unknown, init: RequestInit = {}) => {
     captured = { url: String(input), init };
     return Response.json({
       candidates: [
@@ -516,7 +534,8 @@ test("vertexGenerateSpeech omits speech_metadata without style and keeps a singl
       input: "Plain",
       speed: 1,
     });
-    const body = JSON.parse(String(captured?.init.body));
+    assert.ok(captured);
+    const body = requestBody(captured.init);
     assert.deepEqual(body.contents, [{ role: "user", parts: [{ text: "Plain" }] }]);
     assert.equal(contentType, "audio/wav");
     assert.equal(audio.subarray(0, 4).toString("ascii"), "RIFF");
