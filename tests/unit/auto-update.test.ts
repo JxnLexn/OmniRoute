@@ -3,6 +3,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { ExecFileOptions, SpawnOptions } from "node:child_process";
+
+import type { AutoUpdateConfig } from "../../src/lib/system/autoUpdate.ts";
+
+type CommandCall = { command: string; args: readonly string[] };
+type SpawnCall = CommandCall & { options: SpawnOptions; unrefCalled: boolean };
 
 const autoUpdate = await import("../../src/lib/system/autoUpdate.ts");
 
@@ -30,21 +36,25 @@ test("auto update config normalizes env values and local source installs to sour
 });
 
 test("detectComposeCommand prefers docker compose and falls back to docker-compose", async () => {
-  const dockerCompose = await autoUpdate.detectComposeCommand(async (command, args) => {
-    if (command === "docker" && args[0] === "compose") {
-      return { stdout: "Docker Compose version v2", stderr: "" };
+  const dockerCompose = await autoUpdate.detectComposeCommand(
+    async (command: string, args: readonly string[]) => {
+      if (command === "docker" && args[0] === "compose") {
+        return { stdout: "Docker Compose version v2", stderr: "" };
+      }
+      throw new Error("unexpected");
     }
-    throw new Error("unexpected");
-  });
+  );
   assert.equal(dockerCompose, "docker compose");
 
-  const dockerComposeLegacy = await autoUpdate.detectComposeCommand(async (command, args) => {
-    if (command === "docker") throw new Error("missing");
-    if (command === "docker-compose" && args[0] === "version") {
-      return { stdout: "docker-compose 1.29", stderr: "" };
+  const dockerComposeLegacy = await autoUpdate.detectComposeCommand(
+    async (command: string, args: readonly string[]) => {
+      if (command === "docker") throw new Error("missing");
+      if (command === "docker-compose" && args[0] === "version") {
+        return { stdout: "docker-compose 1.29", stderr: "" };
+      }
+      throw new Error("unexpected");
     }
-    throw new Error("unexpected");
-  });
+  );
   assert.equal(dockerComposeLegacy, "docker-compose");
 
   const none = await autoUpdate.detectComposeCommand(async () => {
@@ -53,19 +63,26 @@ test("detectComposeCommand prefers docker compose and falls back to docker-compo
   assert.equal(none, null);
 });
 
+function runtimeConfig(mode: "source" | "docker-compose"): AutoUpdateConfig {
+  return {
+    mode,
+    repoDir: "/repo",
+    composeFile: "/repo/docker-compose.yml",
+    composeProfile: "cli",
+    composeService: "omniroute-cli",
+    gitRemote: "origin",
+    patchCommits: [],
+    logPath: "/tmp/log",
+    dataDir: "/repo/data",
+    dockerTriggerFile: null,
+    manualUpdateCommand: null,
+  };
+}
+
 test("validateAutoUpdateRuntime covers source, docker preconditions and successful docker runtime", async () => {
   const sourceValidation = await autoUpdate.validateAutoUpdateRuntime(
-    {
-      mode: "source",
-      repoDir: "/repo",
-      composeFile: "/repo/docker-compose.yml",
-      composeProfile: "cli",
-      composeService: "omniroute-cli",
-      gitRemote: "origin",
-      patchCommits: [],
-      logPath: "/tmp/log",
-    },
-    async (command, args) => {
+    runtimeConfig("source"),
+    async (command: string, args: readonly string[]) => {
       if (command === "git" && args[0] === "--version") {
         return { stdout: "git version 2.0", stderr: "" };
       }
@@ -81,127 +98,64 @@ test("validateAutoUpdateRuntime covers source, docker preconditions and successf
   });
 
   const sourceMissingGitRepo = await autoUpdate.validateAutoUpdateRuntime(
-    {
-      mode: "source",
-      repoDir: "/repo",
-      composeFile: "/repo/docker-compose.yml",
-      composeProfile: "cli",
-      composeService: "omniroute-cli",
-      gitRemote: "origin",
-      patchCommits: [],
-      logPath: "/tmp/log",
-    },
+    runtimeConfig("source"),
     async () => ({ stdout: "git version 2.0", stderr: "" }),
     async () => false
   );
   assert.equal(sourceMissingGitRepo.supported, false);
-  assert.match(sourceMissingGitRepo.reason, /Not a git repository/);
+  assert.match(sourceMissingGitRepo.reason ?? "", /Not a git repository/);
 
   const sourceMissingGit = await autoUpdate.validateAutoUpdateRuntime(
-    {
-      mode: "source",
-      repoDir: "/repo",
-      composeFile: "/repo/docker-compose.yml",
-      composeProfile: "cli",
-      composeService: "omniroute-cli",
-      gitRemote: "origin",
-      patchCommits: [],
-      logPath: "/tmp/log",
-    },
+    runtimeConfig("source"),
     async () => {
       throw new Error("git missing");
     },
     async () => true
   );
   assert.equal(sourceMissingGit.supported, false);
-  assert.match(sourceMissingGit.reason, /git is not available/);
+  assert.match(sourceMissingGit.reason ?? "", /git is not available/);
 
   const missingRepo = await autoUpdate.validateAutoUpdateRuntime(
-    {
-      mode: "docker-compose",
-      repoDir: "/repo",
-      composeFile: "/repo/docker-compose.yml",
-      composeProfile: "cli",
-      composeService: "omniroute-cli",
-      gitRemote: "origin",
-      patchCommits: [],
-      logPath: "/tmp/log",
-    },
+    runtimeConfig("docker-compose"),
     async () => ({ stdout: "", stderr: "" }),
     async (targetPath) => targetPath !== "/repo"
   );
   assert.equal(missingRepo.supported, false);
-  assert.match(missingRepo.reason, /Repository directory not found/);
+  assert.match(missingRepo.reason ?? "", /Repository directory not found/);
 
   const missingComposeFile = await autoUpdate.validateAutoUpdateRuntime(
-    {
-      mode: "docker-compose",
-      repoDir: "/repo",
-      composeFile: "/repo/docker-compose.yml",
-      composeProfile: "cli",
-      composeService: "omniroute-cli",
-      gitRemote: "origin",
-      patchCommits: [],
-      logPath: "/tmp/log",
-    },
+    runtimeConfig("docker-compose"),
     async () => ({ stdout: "", stderr: "" }),
     async (targetPath) => targetPath === "/repo"
   );
   assert.equal(missingComposeFile.supported, false);
-  assert.match(missingComposeFile.reason, /Compose file not found/);
+  assert.match(missingComposeFile.reason ?? "", /Compose file not found/);
 
   const missingGit = await autoUpdate.validateAutoUpdateRuntime(
-    {
-      mode: "docker-compose",
-      repoDir: "/repo",
-      composeFile: "/repo/docker-compose.yml",
-      composeProfile: "cli",
-      composeService: "omniroute-cli",
-      gitRemote: "origin",
-      patchCommits: [],
-      logPath: "/tmp/log",
-    },
-    async (command) => {
+    runtimeConfig("docker-compose"),
+    async (command: string) => {
       if (command === "git") throw new Error("git missing");
       return { stdout: "", stderr: "" };
     },
     async () => true
   );
   assert.equal(missingGit.supported, false);
-  assert.match(missingGit.reason, /git is not available/);
+  assert.match(missingGit.reason ?? "", /git is not available/);
 
   const missingComposeCommand = await autoUpdate.validateAutoUpdateRuntime(
-    {
-      mode: "docker-compose",
-      repoDir: "/repo",
-      composeFile: "/repo/docker-compose.yml",
-      composeProfile: "cli",
-      composeService: "omniroute-cli",
-      gitRemote: "origin",
-      patchCommits: [],
-      logPath: "/tmp/log",
-    },
-    async (command) => {
+    runtimeConfig("docker-compose"),
+    async (command: string) => {
       if (command === "git") return { stdout: "git version 2", stderr: "" };
       throw new Error("compose missing");
     },
     async () => true
   );
   assert.equal(missingComposeCommand.supported, false);
-  assert.match(missingComposeCommand.reason, /Neither docker compose nor docker-compose/);
+  assert.match(missingComposeCommand.reason ?? "", /Neither docker compose nor docker-compose/);
 
   const supported = await autoUpdate.validateAutoUpdateRuntime(
-    {
-      mode: "docker-compose",
-      repoDir: "/repo",
-      composeFile: "/repo/docker-compose.yml",
-      composeProfile: "cli",
-      composeService: "omniroute-cli",
-      gitRemote: "origin",
-      patchCommits: [],
-      logPath: "/tmp/log",
-    },
-    async (command, args) => {
+    runtimeConfig("docker-compose"),
+    async (command: string, args: readonly string[]) => {
       if (command === "git" && args[0] === "--version") {
         return { stdout: "git version 2.0", stderr: "" };
       }
@@ -220,11 +174,14 @@ test("validateAutoUpdateRuntime covers source, docker preconditions and successf
 });
 
 test("ensureGitTagExists verifies refs/tags paths and throws a clear error when missing", async () => {
-  const calls = [];
-  await autoUpdate.ensureGitTagExists("v3.6.0", async (command, args, options) => {
-    calls.push({ command, args, options });
-    return { stdout: "deadbeef", stderr: "" };
-  });
+  const calls: (CommandCall & { options: ExecFileOptions })[] = [];
+  await autoUpdate.ensureGitTagExists(
+    "v3.6.0",
+    async (command: string, args: readonly string[], options: ExecFileOptions) => {
+      calls.push({ command, args, options });
+      return { stdout: "deadbeef", stderr: "" };
+    }
+  );
 
   assert.deepEqual(calls, [
     {
@@ -267,6 +224,9 @@ test("auto update script builders generate npm, source, and docker-compose scrip
     composeCommand: "docker-compose",
     config: {
       mode: "docker-compose",
+      dataDir: "/workspace/data",
+      dockerTriggerFile: null,
+      manualUpdateCommand: null,
       repoDir: "/workspace/with spaces",
       composeFile: "/workspace/with spaces/docker-compose.yml",
       composeProfile: "cli",
@@ -303,9 +263,9 @@ test("launchAutoUpdate returns validation failures and starts detached update sc
 
     assert.equal(unsupported.started, false);
     assert.equal(unsupported.channel, "source");
-    assert.match(unsupported.error, /Not a git repository/);
+    assert.match(unsupported.error ?? "", /Not a git repository/);
 
-    const sourceSpawnCalls = [];
+    const sourceSpawnCalls: SpawnCall[] = [];
     const sourceStarted = await autoUpdate.launchAutoUpdate({
       latest: "3.6.0",
       env: {
@@ -313,14 +273,14 @@ test("launchAutoUpdate returns validation failures and starts detached update sc
         AUTO_UPDATE_GIT_REMOTE: "upstream",
         AUTO_UPDATE_LOG_PATH: sourceLogPath,
       },
-      execFileImpl: async (command, args) => {
+      execFileImpl: async (command: string, args: readonly string[]) => {
         if (command === "git" && args[0] === "--version") {
           return { stdout: "git version 2.0", stderr: "" };
         }
         throw new Error(`unexpected exec: ${command}`);
       },
       existsImpl: async () => true,
-      spawnImpl: (command, args, options) => {
+      spawnImpl: (command: string, args: readonly string[], options: SpawnOptions) => {
         sourceSpawnCalls.push({ command, args, options, unrefCalled: false });
         return {
           unref() {
@@ -344,8 +304,8 @@ test("launchAutoUpdate returns validation failures and starts detached update sc
     fs.mkdirSync(repoDir, { recursive: true });
     fs.writeFileSync(composeFile, "services: {}\n");
 
-    const execCalls = [];
-    const spawnCalls = [];
+    const execCalls: [string, readonly string[]][] = [];
+    const spawnCalls: SpawnCall[] = [];
     const started = await autoUpdate.launchAutoUpdate({
       latest: "3.6.0",
       env: {
@@ -358,7 +318,7 @@ test("launchAutoUpdate returns validation failures and starts detached update sc
         AUTO_UPDATE_PATCH_COMMITS: "abc123",
         AUTO_UPDATE_LOG_PATH: logPath,
       },
-      execFileImpl: async (command, args) => {
+      execFileImpl: async (command: string, args: readonly string[]) => {
         execCalls.push([command, args]);
         if (command === "git" && args[0] === "--version") {
           return { stdout: "git version 2.0", stderr: "" };
@@ -368,7 +328,7 @@ test("launchAutoUpdate returns validation failures and starts detached update sc
         }
         throw new Error(`unexpected exec: ${command}`);
       },
-      spawnImpl: (command, args, options) => {
+      spawnImpl: (command: string, args: readonly string[], options: SpawnOptions) => {
         spawnCalls.push({ command, args, options, unrefCalled: false });
         return {
           unref() {
@@ -398,6 +358,7 @@ test("launchAutoUpdate returns validation failures and starts detached update sc
     assert.equal(spawnCalls[0].command, "sh");
     assert.deepEqual(spawnCalls[0].args.slice(0, 2), ["-lc", spawnCalls[0].args[1]]);
     assert.equal(spawnCalls[0].options.detached, true);
+    assert.ok(Array.isArray(spawnCalls[0].options.stdio));
     assert.equal(spawnCalls[0].options.stdio[0], "ignore");
     assert.equal(typeof spawnCalls[0].options.stdio[1], "number");
     assert.equal(typeof spawnCalls[0].options.stdio[2], "number");
