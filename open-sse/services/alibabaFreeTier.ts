@@ -8,6 +8,7 @@
  */
 
 import { isModelLocked, lockModel } from "./accountFallback.ts";
+import { asRecord, normalizeModelIdList } from "./alibabaFreeTierQuotaTypes.ts";
 
 export type AlibabaBillingMode = "free" | "paid";
 
@@ -41,12 +42,6 @@ export {
   isAlibabaFreeTierAudioCapableModel,
 } from "./alibabaFreeTierQuotaFetcher.ts";
 
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
 export function isAlibabaModelStudioProvider(provider: string | null | undefined): boolean {
   if (!provider) return false;
   const normalized = provider.toLowerCase();
@@ -69,9 +64,7 @@ export function getAlibabaBillingMode(
 export function getAlibabaFreeDrainedModels(
   providerSpecificData: Record<string, unknown> | null | undefined
 ): string[] {
-  const raw = asRecord(providerSpecificData).alibabaFreeDrainedModels;
-  if (!Array.isArray(raw)) return [];
-  return raw.filter((entry): entry is string => typeof entry === "string" && entry.length > 0);
+  return normalizeModelIdList(asRecord(providerSpecificData).alibabaFreeDrainedModels);
 }
 
 export function isAlibabaModelFreeDrained(
