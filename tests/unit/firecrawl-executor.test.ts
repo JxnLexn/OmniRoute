@@ -1,23 +1,32 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 
 const { firecrawlFetch } = await import("../../open-sse/executors/firecrawl-fetch.ts");
+
+const scrapeBody = z.looseObject({
+  url: z.string(),
+  formats: z.array(z.string()),
+  waitFor: z.number().optional(),
+  actions: z.array(z.unknown()).optional(),
+});
+
+function parseScrapeBody(init: RequestInit) {
+  assert.ok(typeof init.body === "string");
+  return scrapeBody.parse(JSON.parse(init.body));
+}
 
 // ── firecrawlFetch tests ──────────────────────────────────────────────────────
 
 test("firecrawlFetch calls api.firecrawl.dev/v2/scrape with Bearer auth", async () => {
   const originalFetch = globalThis.fetch;
-  let captured: { url: string; headers: Record<string, string>; body: Record<string, unknown> } = {
-    url: "",
-    headers: {},
-    body: {},
-  };
+  let captured: { url: string; headers: Headers; body: z.infer<typeof scrapeBody> } | undefined;
 
-  globalThis.fetch = async (url, init = {}) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     captured = {
       url: String(url),
-      headers: (init as RequestInit).headers as Record<string, string>,
-      body: JSON.parse(String((init as RequestInit).body ?? "{}")),
+      headers: new Headers(init.headers),
+      body: parseScrapeBody(init),
     };
     return new Response(
       JSON.stringify({ data: { markdown: "# Result", links: [], metadata: { title: "Test" } } }),
@@ -35,8 +44,9 @@ test("firecrawlFetch calls api.firecrawl.dev/v2/scrape with Bearer auth", async 
     });
 
     assert.equal(result.success, true);
+    assert.ok(captured);
     assert.equal(captured.url, "https://api.firecrawl.dev/v2/scrape");
-    assert.equal(captured.headers["Authorization"], "Bearer fc-test-key");
+    assert.equal(captured.headers.get("Authorization"), "Bearer fc-test-key");
     assert.deepEqual(captured.body.formats, ["markdown"]);
     assert.equal(captured.body.url, "https://example.com");
   } finally {
@@ -88,10 +98,10 @@ test("firecrawlFetch returns 401 error when no API key", async () => {
 
 test("firecrawlFetch maps 'html' format correctly", async () => {
   const originalFetch = globalThis.fetch;
-  let capturedFormats: unknown;
+  let capturedFormats: string[] | undefined;
 
-  globalThis.fetch = async (_url, init = {}) => {
-    const body = JSON.parse(String((init as RequestInit).body ?? "{}"));
+  globalThis.fetch = async (_url: RequestInfo | URL, init: RequestInit = {}) => {
+    const body = parseScrapeBody(init);
     capturedFormats = body.formats;
     return new Response(JSON.stringify({ data: { html: "<html>test</html>", links: [] } }), {
       status: 200,
@@ -157,10 +167,10 @@ test("firecrawlFetch returns correct response shape", async () => {
 
 test("firecrawlFetch keeps depth and selector off the v2 cloud scrape body", async () => {
   const originalFetch = globalThis.fetch;
-  let capturedBody: Record<string, unknown> = {};
+  let capturedBody: z.infer<typeof scrapeBody> | undefined;
 
-  globalThis.fetch = async (_url, init = {}) => {
-    capturedBody = JSON.parse(String((init as RequestInit).body ?? "{}"));
+  globalThis.fetch = async (_url: RequestInfo | URL, init: RequestInit = {}) => {
+    capturedBody = parseScrapeBody(init);
     return new Response(JSON.stringify({ data: { markdown: "" } }), {
       status: 200,
       headers: { "content-type": "application/json" },
@@ -177,6 +187,7 @@ test("firecrawlFetch keeps depth and selector off the v2 cloud scrape body", asy
       credentials: { apiKey: "fc-key" },
     });
 
+    assert.ok(capturedBody);
     assert.equal(capturedBody.maxDepth, undefined, "v2 scrape has no maxDepth");
     assert.equal(capturedBody.waitFor, undefined, "v2 waitFor is a delay, not a selector");
   } finally {
@@ -186,10 +197,10 @@ test("firecrawlFetch keeps depth and selector off the v2 cloud scrape body", asy
 
 async function captureCloudScrapeBody(waitForSelector: string) {
   const originalFetch = globalThis.fetch;
-  let capturedBody: Record<string, unknown> = {};
+  let capturedBody: z.infer<typeof scrapeBody> | undefined;
 
-  globalThis.fetch = async (_url, init = {}) => {
-    capturedBody = JSON.parse(String((init as RequestInit).body ?? "{}"));
+  globalThis.fetch = async (_url: RequestInfo | URL, init: RequestInit = {}) => {
+    capturedBody = parseScrapeBody(init);
     return new Response(JSON.stringify({ data: { markdown: "" } }), {
       status: 200,
       headers: { "content-type": "application/json" },
@@ -208,6 +219,7 @@ async function captureCloudScrapeBody(waitForSelector: string) {
   } finally {
     globalThis.fetch = originalFetch;
   }
+  assert.ok(capturedBody);
   return capturedBody;
 }
 
@@ -239,10 +251,10 @@ test("firecrawlFetch keeps a non-integer wait_for_selector off the v2 waitFor fi
 // whether we surface metadata, never inject includeTags into the request.
 test("firecrawlFetch with includeMetadata=true does not send includeTags (4692)", async () => {
   const originalFetch = globalThis.fetch;
-  let capturedBody: Record<string, unknown> = {};
+  let capturedBody: z.infer<typeof scrapeBody> | undefined;
 
-  globalThis.fetch = async (_url, init = {}) => {
-    capturedBody = JSON.parse(String((init as RequestInit).body ?? "{}"));
+  globalThis.fetch = async (_url: RequestInfo | URL, init: RequestInit = {}) => {
+    capturedBody = parseScrapeBody(init);
     return new Response(
       JSON.stringify({
         data: { markdown: "# Result", metadata: { title: "Test", description: "Desc" } },
@@ -261,6 +273,7 @@ test("firecrawlFetch with includeMetadata=true does not send includeTags (4692)"
     });
 
     assert.equal(result.success, true);
+    assert.ok(capturedBody);
     assert.ok(
       !("includeTags" in capturedBody),
       "includeMetadata must not inject includeTags (Firecrawl 500)"
