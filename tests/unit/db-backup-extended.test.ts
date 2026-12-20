@@ -3,13 +3,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { NextRequest } from "next/server";
+import { NextRequest } from "next/server";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-backup-"));
 const isWindows = process.platform === "win32";
 process.env.DATA_DIR = TEST_DATA_DIR;
 
 const core = await import("../../src/lib/db/core.ts");
+const backupDir = core.DB_BACKUPS_DIR;
+assert.ok(backupDir, "expected a local backup directory");
 const backupDb = await import("../../src/lib/db/backup.ts");
 const dbBackupsRoute = await import("../../src/app/api/db-backups/route.ts");
 
@@ -17,7 +20,10 @@ async function resetStorage() {
   core.resetDbInstance();
   await new Promise((resolve) => setTimeout(resolve, 50));
   if (fs.existsSync(TEST_DATA_DIR)) {
-    for (const entry of fs.readdirSync(TEST_DATA_DIR, { recursive: true }).sort().reverse()) {
+    for (const entry of fs
+      .readdirSync(TEST_DATA_DIR, { recursive: true, encoding: "utf8" })
+      .sort()
+      .reverse()) {
       const targetPath = path.join(TEST_DATA_DIR, entry);
       const stat = fs.lstatSync(targetPath);
       if (stat.isDirectory()) {
@@ -52,7 +58,11 @@ function seedConnections(count = 8) {
 // backup actually contains the seeded connections. The 30s ceiling only bounds
 // the failure case; the green path returns as soon as the data lands (sub-second
 // in practice — the wide ceiling absorbs heavy CI page-copy contention).
-async function waitForBackupEntry(filename, expectedConnectionCount, timeoutMs = 30000) {
+async function waitForBackupEntry(
+  filename: string,
+  expectedConnectionCount: number,
+  timeoutMs = 30000
+) {
   const startedAt = Date.now();
   while (Date.now() - startedAt < timeoutMs) {
     const entry = (await backupDb.listDbBackups()).find((backup) => backup.id === filename);
@@ -64,12 +74,20 @@ async function waitForBackupEntry(filename, expectedConnectionCount, timeoutMs =
   );
 }
 
-function makeDbBackupsJsonRequest(method: string, body: unknown): NextRequest {
-  return new Request("http://localhost/api/db-backups", {
+const retentionControls = z.object({
+  keepLatest: z.number().int(),
+  retentionDays: z.number().int(),
+});
+
+function makeDbBackupsJsonRequest(
+  method: "PATCH" | "DELETE",
+  body: z.infer<typeof retentionControls>
+): NextRequest {
+  return new NextRequest("http://localhost/api/db-backups", {
     method,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
-  }) as unknown as NextRequest;
+  });
 }
 
 test.beforeEach(async () => {
@@ -87,7 +105,7 @@ test("backupDbFile creates manual backups and listDbBackups returns metadata", a
   const result = backupDb.backupDbFile("manual");
   assert.ok(result);
 
-  const backupPath = path.join(core.DB_BACKUPS_DIR, result.filename);
+  const backupPath = path.join(backupDir, result.filename);
   // Wait for the async backup to finish copying the 12 seeded connections, not
   // merely for the destination file to appear (see waitForBackupEntry).
   const entry = await waitForBackupEntry(result.filename, 12);
@@ -99,19 +117,19 @@ test("backupDbFile creates manual backups and listDbBackups returns metadata", a
 
 test("listDbBackups orders mixed timestamp and content-addressed names by mtime", async () => {
   seedConnections(2);
-  fs.mkdirSync(core.DB_BACKUPS_DIR, { recursive: true });
+  fs.mkdirSync(backupDir, { recursive: true });
 
   const lexicallyFutureButOld = "db_2099-01-01T00-00-00-000Z_manual.sqlite";
   const timestampMiddle = "db_2026-09-02T00-00-00-000Z_manual.sqlite";
   const contentAddressedNewest = `db_state-${"a".repeat(64)}_pre-migration.sqlite`;
   for (const filename of [lexicallyFutureButOld, timestampMiddle, contentAddressedNewest]) {
-    await core.getDbInstance().backup(path.join(core.DB_BACKUPS_DIR, filename));
+    await core.getDbInstance().backup(path.join(backupDir, filename));
   }
 
   const now = Date.now() / 1000;
-  fs.utimesSync(path.join(core.DB_BACKUPS_DIR, lexicallyFutureButOld), now - 120, now - 120);
-  fs.utimesSync(path.join(core.DB_BACKUPS_DIR, timestampMiddle), now - 60, now - 60);
-  fs.utimesSync(path.join(core.DB_BACKUPS_DIR, contentAddressedNewest), now, now);
+  fs.utimesSync(path.join(backupDir, lexicallyFutureButOld), now - 120, now - 120);
+  fs.utimesSync(path.join(backupDir, timestampMiddle), now - 60, now - 60);
+  fs.utimesSync(path.join(backupDir, contentAddressedNewest), now, now);
 
   const backups = await backupDb.listDbBackups();
   assert.deepEqual(
@@ -124,7 +142,7 @@ test("listDbBackups orders mixed timestamp and content-addressed names by mtime"
 });
 
 test("listDbBackups returns an empty list when the backup directory is missing", async () => {
-  fs.rmSync(core.DB_BACKUPS_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  fs.rmSync(backupDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   const backups = await backupDb.listDbBackups();
   assert.deepEqual(backups, []);
 });
@@ -138,12 +156,12 @@ test(
     const missingId = "db_2000-01-01T00-00-00-000Z_manual.sqlite";
     await assert.rejects(() => backupDb.restoreDbBackup(missingId), /Backup not found/);
 
-    fs.mkdirSync(core.DB_BACKUPS_DIR, { recursive: true });
+    fs.mkdirSync(backupDir, { recursive: true });
     const corruptId = "db_2001-01-01T00-00-00-000Z_manual.sqlite";
-    fs.writeFileSync(path.join(core.DB_BACKUPS_DIR, corruptId), "not a sqlite database");
+    fs.writeFileSync(path.join(backupDir, corruptId), "not a sqlite database");
 
     await assert.rejects(() => backupDb.restoreDbBackup(corruptId), /Backup file is corrupt/);
-    await backupDb.unlinkFileWithRetry(path.join(core.DB_BACKUPS_DIR, corruptId), {
+    await backupDb.unlinkFileWithRetry(path.join(backupDir, corruptId), {
       maxAttempts: 20,
       baseDelayMs: 25,
     });
@@ -154,8 +172,8 @@ test("restoreDbBackup restores SQLite contents and returns entity counts", async
   seedConnections(1);
 
   const backupId = "db_2002-01-01T00-00-00-000Z_manual.sqlite";
-  fs.mkdirSync(core.DB_BACKUPS_DIR, { recursive: true });
-  await core.getDbInstance().backup(path.join(core.DB_BACKUPS_DIR, backupId));
+  fs.mkdirSync(backupDir, { recursive: true });
+  await core.getDbInstance().backup(path.join(backupDir, backupId));
 
   core
     .getDbInstance()
@@ -166,7 +184,7 @@ test("restoreDbBackup restores SQLite contents and returns entity counts", async
   const row = core
     .getDbInstance()
     .prepare("SELECT COUNT(*) AS cnt FROM provider_connections WHERE id = ?")
-    .get("backup-conn-0") as { cnt: number };
+    .get("backup-conn-0");
 
   assert.equal(restored.restored, true);
   assert.equal(restored.backupId, backupId);
@@ -174,14 +192,14 @@ test("restoreDbBackup restores SQLite contents and returns entity counts", async
   assert.equal(restored.nodeCount, 0);
   assert.equal(restored.comboCount, 0);
   assert.equal(restored.apiKeyCount, 0);
-  assert.equal(row.cnt, 1);
+  assert.deepEqual(row, { cnt: 1 });
 });
 
 test("cleanupDbBackups removes overflow families and orphaned sidecars", async () => {
-  fs.mkdirSync(core.DB_BACKUPS_DIR, { recursive: true });
+  fs.mkdirSync(backupDir, { recursive: true });
 
-  const makeFamily = (baseName, minutesAgo) => {
-    const familyPath = path.join(core.DB_BACKUPS_DIR, baseName);
+  const makeFamily = (baseName: string, minutesAgo: number) => {
+    const familyPath = path.join(backupDir, baseName);
     fs.writeFileSync(familyPath, baseName);
     fs.writeFileSync(`${familyPath}-wal`, `${baseName}-wal`);
     fs.writeFileSync(`${familyPath}-shm`, `${baseName}-shm`);
@@ -196,12 +214,12 @@ test("cleanupDbBackups removes overflow families and orphaned sidecars", async (
   makeFamily("db_2026-04-10T02-00-00-000Z_manual.sqlite", 20);
 
   fs.writeFileSync(
-    path.join(core.DB_BACKUPS_DIR, "db_2026-04-09T00-00-00-000Z_manual.sqlite-wal"),
+    path.join(backupDir, "db_2026-04-09T00-00-00-000Z_manual.sqlite-wal"),
     "orphan-wal"
   );
 
   const result = backupDb.cleanupDbBackups({ maxFiles: 2, retentionDays: 0 });
-  const remaining = fs.readdirSync(core.DB_BACKUPS_DIR).sort();
+  const remaining = fs.readdirSync(backupDir).sort();
 
   assert.equal(result.deletedBackupFamilies, 2);
   assert.equal(
@@ -222,10 +240,10 @@ test("cleanupDbBackups removes overflow families and orphaned sidecars", async (
 });
 
 test("cleanupDbBackups honors retentionDays for older backups", async () => {
-  fs.mkdirSync(core.DB_BACKUPS_DIR, { recursive: true });
+  fs.mkdirSync(backupDir, { recursive: true });
 
-  const oldBackup = path.join(core.DB_BACKUPS_DIR, "db_2026-04-01T00-00-00-000Z_manual.sqlite");
-  const freshBackup = path.join(core.DB_BACKUPS_DIR, "db_2026-04-15T00-00-00-000Z_manual.sqlite");
+  const oldBackup = path.join(backupDir, "db_2026-04-01T00-00-00-000Z_manual.sqlite");
+  const freshBackup = path.join(backupDir, "db_2026-04-15T00-00-00-000Z_manual.sqlite");
   fs.writeFileSync(oldBackup, "old");
   fs.writeFileSync(freshBackup, "fresh");
 
@@ -311,9 +329,9 @@ test("DB_BACKUP_RETENTION_DAYS env override wins over the persisted value", () =
 test("PATCH /api/db-backups persists retention controls without cleanup", async () => {
   delete process.env.DB_BACKUP_MAX_FILES;
   delete process.env.DB_BACKUP_RETENTION_DAYS;
-  fs.mkdirSync(core.DB_BACKUPS_DIR, { recursive: true });
+  fs.mkdirSync(backupDir, { recursive: true });
 
-  const oldBackup = path.join(core.DB_BACKUPS_DIR, "db_2026-04-01T00-00-00-000Z_manual.sqlite");
+  const oldBackup = path.join(backupDir, "db_2026-04-01T00-00-00-000Z_manual.sqlite");
   fs.writeFileSync(oldBackup, "old");
   const oldTime = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
   fs.utimesSync(oldBackup, oldTime, oldTime);
@@ -321,7 +339,7 @@ test("PATCH /api/db-backups persists retention controls without cleanup", async 
   const response = await dbBackupsRoute.PATCH(
     makeDbBackupsJsonRequest("PATCH", { keepLatest: 9, retentionDays: 5 })
   );
-  const body = await response.json();
+  const body = retentionControls.extend({ saved: z.boolean() }).parse(await response.json());
 
   assert.equal(response.status, 200);
   assert.equal(body.saved, true);
@@ -339,7 +357,7 @@ test("DELETE /api/db-backups persists both retention controls", async () => {
   const response = await dbBackupsRoute.DELETE(
     makeDbBackupsJsonRequest("DELETE", { keepLatest: 11, retentionDays: 17 })
   );
-  const body = await response.json();
+  const body = retentionControls.parse(await response.json());
 
   assert.equal(response.status, 200);
   assert.equal(body.keepLatest, 11);
