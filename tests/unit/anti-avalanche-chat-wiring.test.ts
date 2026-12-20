@@ -32,8 +32,9 @@ function chatBody(text: string) {
 }
 
 // Same-key transport retries are not the avalanche: count distinct upstream credentials instead.
-function bearerOf(init?: RequestInit) {
-  return new Headers(init?.headers).get("authorization") ?? "";
+function mockUpstream(respond: (bearer: string) => Response) {
+  globalThis.fetch = async (_url: RequestInfo | URL, init?: RequestInit) =>
+    respond(new Headers(init?.headers).get("authorization") ?? "");
 }
 
 function upstreamError(status: number, message: string) {
@@ -74,10 +75,10 @@ test.after(async () => {
 test("an explicit TPM 429 stops at the first key and tags the response as suppressed", async () => {
   await seedThreeOpenAIKeys();
   const keysUsed = new Set<string>();
-  globalThis.fetch = async (_url, init) => {
-    keysUsed.add(bearerOf(init));
+  mockUpstream((bearer) => {
+    keysUsed.add(bearer);
     return upstreamError(429, TPM_BODY);
-  };
+  });
 
   const response = await handleChat(buildRequest({ body: chatBody("a very large agent history") }));
 
@@ -90,14 +91,14 @@ test("an explicit TPM 429 stops at the first key and tags the response as suppre
 test("a suppressed TPM 429 keeps the key out for the whole upstream Retry-After", async () => {
   await seedThreeOpenAIKeys();
   const keysUsed: string[] = [];
-  globalThis.fetch = async (_url, init) => {
-    keysUsed.push(bearerOf(init));
+  mockUpstream((bearer) => {
+    keysUsed.push(bearer);
     if (keysUsed.length > 1) return buildOpenAIResponse("served by a sibling key");
     return new Response(JSON.stringify({ error: { message: TPM_BODY } }), {
       status: 429,
       headers: { "Content-Type": "application/json", "Retry-After": "3600" },
     });
-  };
+  });
 
   const first = await handleChat(buildRequest({ body: chatBody("a very large agent history") }));
   assert.equal(first.status, 429);
@@ -111,11 +112,11 @@ test("a suppressed TPM 429 keeps the key out for the whole upstream Retry-After"
 test("an ordinary small 429 still fails over to the next key", async () => {
   await seedThreeOpenAIKeys();
   const keysUsed = new Set<string>();
-  globalThis.fetch = async (_url, init) => {
-    keysUsed.add(bearerOf(init));
+  mockUpstream((bearer) => {
+    keysUsed.add(bearer);
     if (keysUsed.size === 1) return upstreamError(429, "Too many requests, slow down");
     return buildOpenAIResponse("served by a sibling key");
-  };
+  });
 
   const response = await handleChat(buildRequest({ body: chatBody("hello") }));
 
@@ -127,11 +128,11 @@ test("an ordinary small 429 still fails over to the next key", async () => {
 test("a quota-exhausted 429 on a massive prompt still fails over to a sibling key", async () => {
   await seedThreeOpenAIKeys();
   const keysUsed = new Set<string>();
-  globalThis.fetch = async (_url, init) => {
-    keysUsed.add(bearerOf(init));
+  mockUpstream((bearer) => {
+    keysUsed.add(bearer);
     if (keysUsed.size === 1) return upstreamError(429, "You exceeded your current quota");
     return buildOpenAIResponse("served by a sibling key");
-  };
+  });
 
   const response = await handleChat(buildRequest({ body: chatBody("large ".repeat(73_500)) }));
 
@@ -143,11 +144,11 @@ test("a quota-exhausted 429 on a massive prompt still fails over to a sibling ke
 test("HTTP 413 keeps the #13350 fallback to another key", async () => {
   await seedThreeOpenAIKeys();
   const keysUsed = new Set<string>();
-  globalThis.fetch = async (_url, init) => {
-    keysUsed.add(bearerOf(init));
+  mockUpstream((bearer) => {
+    keysUsed.add(bearer);
     if (keysUsed.size === 1) return upstreamError(413, "Request entity too large");
     return buildOpenAIResponse("served by a sibling key");
-  };
+  });
 
   const response = await handleChat(buildRequest({ body: chatBody("hello") }));
 
@@ -160,11 +161,11 @@ test("the guard is off by default: an unset env keeps the normal failover over a
   delete process.env.OMNIROUTE_AVALANCHE_PROTECTION_ENABLED;
   await seedThreeOpenAIKeys();
   const keysUsed = new Set<string>();
-  globalThis.fetch = async (_url, init) => {
-    keysUsed.add(bearerOf(init));
+  mockUpstream((bearer) => {
+    keysUsed.add(bearer);
     if (keysUsed.size < 3) return upstreamError(429, TPM_BODY);
     return buildOpenAIResponse("served by the third key");
-  };
+  });
 
   const response = await handleChat(buildRequest({ body: chatBody("a very large agent history") }));
 
@@ -177,11 +178,11 @@ test("OMNIROUTE_AVALANCHE_PROTECTION_ENABLED=false restores the cascading failov
   process.env.OMNIROUTE_AVALANCHE_PROTECTION_ENABLED = "false";
   await seedThreeOpenAIKeys();
   const keysUsed = new Set<string>();
-  globalThis.fetch = async (_url, init) => {
-    keysUsed.add(bearerOf(init));
+  mockUpstream((bearer) => {
+    keysUsed.add(bearer);
     if (keysUsed.size < 3) return upstreamError(429, TPM_BODY);
     return buildOpenAIResponse("served by the third key");
-  };
+  });
 
   const response = await handleChat(buildRequest({ body: chatBody("a very large agent history") }));
 
