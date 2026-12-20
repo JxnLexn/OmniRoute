@@ -98,3 +98,26 @@ test("quotaResetTimers: tracks active reset items and purges expired windows", (
   const expiredCount = resetExpiredQuotaWindows();
   assert.ok(expiredCount >= 1);
 });
+
+test("partial token headers take precedence over generic limits and preserve zero", () => {
+  const headers = {
+    "X-RATELIMIT-REMAINING-TOKENS": ["0", "7"],
+    "x-ratelimit-reset-tokens": "0.5s",
+    "x-ratelimit-limit": "100",
+    "x-ratelimit-remaining": "40",
+  };
+  assert.deepEqual(parseProviderQuotaHeaders(headers, "anthropic"), {
+    tokenLimit: undefined,
+    tokensRemaining: 0,
+    tokensUsed: undefined,
+    windowResetMs: 500,
+  });
+  assert.deepEqual(
+    parseProviderQuotaHeaders({
+      ...headers,
+      "anthropic-ratelimit-input-tokens-limit": "10",
+      "anthropic-ratelimit-input-tokens-remaining": "20",
+    }),
+    { tokenLimit: 10, tokensRemaining: 20, tokensUsed: 0, windowResetMs: undefined }
+  );
+});
