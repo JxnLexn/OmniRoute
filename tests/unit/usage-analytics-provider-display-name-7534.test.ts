@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(
   path.join(os.tmpdir(), "omniroute-usage-analytics-provider-name-")
@@ -18,8 +19,16 @@ const analyticsRoute = await import("../../src/app/api/usage/analytics/route.ts"
 const analyticsCache = await import("../../src/lib/usage/analyticsResponseCache.ts");
 const providers = await import("../../src/shared/constants/providers.ts");
 
-function makeRequest(url: string) {
-  return new Request(url, { method: "GET" });
+const providerName = z.string().min(1);
+const analyticsReport = z.object({
+  byProvider: z.array(z.object({ provider: providerName })).min(1),
+});
+
+async function firstProviderName() {
+  const response = await analyticsRoute.GET(new Request("http://localhost/api/usage/analytics"));
+  assert.equal(response.status, 200);
+  const report = analyticsReport.parse(await response.json());
+  return report.byProvider[0].provider;
 }
 
 test.beforeEach(() => {
@@ -52,16 +61,15 @@ test("#7534: byProvider exposes the configured display name, not the raw interna
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run("codex", "gpt-5.5", "test-conn", "test-key", "Primary Key", 100, 50, 1, 200, now);
 
-  const response = await analyticsRoute.GET(makeRequest("http://localhost/api/usage/analytics"));
-  const body = await response.json();
-
-  const expectedDisplayName = providers.getProviderById("codex")?.name;
-  assert.equal(response.status, 200);
+  const actual = await firstProviderName();
+  const expectedDisplayName = z
+    .object({ name: providerName })
+    .parse(providers.getProviderById("codex")).name;
   assert.equal(
-    body.byProvider[0].provider,
+    actual,
     expectedDisplayName,
     `expected byProvider[0].provider to be the display name "${expectedDisplayName}", ` +
-      `but got "${body.byProvider[0].provider}" (#7534)`
+      `but got "${actual}" (#7534)`
   );
 });
 
@@ -84,9 +92,5 @@ test("#7534: byProvider falls back to the raw id for providers not in the static
     now
   );
 
-  const response = await analyticsRoute.GET(makeRequest("http://localhost/api/usage/analytics"));
-  const body = await response.json();
-
-  assert.equal(response.status, 200);
-  assert.equal(body.byProvider[0].provider, "openai-compatible-custom");
+  assert.equal(await firstProviderName(), "openai-compatible-custom");
 });
