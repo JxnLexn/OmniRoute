@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -10,17 +10,27 @@ import { localeParityOptions } from "../_helpers/localeParityMode.ts";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..", "..");
 const require = createRequire(import.meta.url);
-const en = require("../../bin/cli/locales/en.json");
-const ptBR = require("../../bin/cli/locales/pt-BR.json");
-const zhCN = require("../../bin/cli/locales/zh-CN.json");
-const zhTW = require("../../bin/cli/locales/zh-TW.json");
+const en = loadCatalog("../../bin/cli/locales/en.json");
+const ptBR = loadCatalog("../../bin/cli/locales/pt-BR.json");
+const zhCN = loadCatalog("../../bin/cli/locales/zh-CN.json");
+const zhTW = loadCatalog("../../bin/cli/locales/zh-TW.json");
+
+function isCatalog(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function loadCatalog(file: string) {
+  const catalog: unknown = require(file);
+  assert.ok(isCatalog(catalog), file);
+  return catalog;
+}
 
 function flattenKeys(obj: Record<string, unknown>, prefix = ""): Set<string> {
   const keys = new Set<string>();
   for (const [k, v] of Object.entries(obj)) {
     const full = prefix ? `${prefix}.${k}` : k;
-    if (v !== null && typeof v === "object" && !Array.isArray(v)) {
-      for (const sub of flattenKeys(v as Record<string, unknown>, full)) keys.add(sub);
+    if (isCatalog(v)) {
+      for (const sub of flattenKeys(v, full)) keys.add(sub);
     } else {
       keys.add(full);
     }
@@ -49,10 +59,7 @@ function collectTKeys(files: string[]): Set<string> {
   const re = /\bt\(\s*["']([^"']+)["']/g;
   for (const file of files) {
     const src = readFileSync(file, "utf8");
-    re.lastIndex = 0;
-    let m;
-    while ((m = re.exec(src)) !== null) {
-      const key = m[1];
+    for (const [, key] of src.matchAll(re)) {
       if (IGNORE_AS_KEY.has(key) || IMPORT_PATH_RE.test(key)) continue;
       used.add(key);
     }
@@ -62,7 +69,7 @@ function collectTKeys(files: string[]): Set<string> {
 
 const commandFiles = walkMjs(join(ROOT, "bin", "cli", "commands"));
 const usedKeys = collectTKeys(commandFiles);
-const enKeys = flattenKeys(en as Record<string, unknown>);
+const enKeys = flattenKeys(en);
 
 test("en.json contém todas as chaves usadas via t() nos comandos", () => {
   const missing = [...usedKeys].filter((k) => !enKeys.has(k));
@@ -72,8 +79,8 @@ test("en.json contém todas as chaves usadas via t() nos comandos", () => {
 // Locale parity is a release-mode assertion: a feature PR adds CLI keys to en.json only and the
 // release refresh (syncUiKeys catalog "cli") completes the locales — tests/_helpers/localeParityMode.ts.
 test("pt-BR.json tem todas as seções top-level de en.json", localeParityOptions(), () => {
-  const enTop = Object.keys(en as object);
-  const ptTop = new Set(Object.keys(ptBR as object));
+  const enTop = Object.keys(en);
+  const ptTop = new Set(Object.keys(ptBR));
   const missing = enTop.filter((k) => !ptTop.has(k));
   assert.deepEqual(missing, [], `Seções top-level faltando em pt-BR.json: ${missing.join(", ")}`);
 });
@@ -83,7 +90,7 @@ for (const [name, cat] of [
   ["zh-TW", zhTW],
 ] as const) {
   test(name + ".json tem paridade total de chaves com en.json", localeParityOptions(), () => {
-    const catKeys = flattenKeys(cat as Record<string, unknown>);
+    const catKeys = flattenKeys(cat);
     const missing = [...enKeys].filter((k) => !catKeys.has(k));
     assert.deepEqual(missing, [], name + ".json chaves faltando: " + missing.join(", "));
   });
@@ -94,7 +101,7 @@ test("i18n.mjs detecta locale por OMNIROUTE_LANG", async () => {
   const orig = process.env.OMNIROUTE_LANG;
   process.env.OMNIROUTE_LANG = "pt-BR";
   resetForTests();
-  const locale = detectLocale();
+  const locale: unknown = detectLocale();
   assert.equal(locale, "pt-BR");
   if (orig === undefined) delete process.env.OMNIROUTE_LANG;
   else process.env.OMNIROUTE_LANG = orig;
@@ -106,7 +113,7 @@ test("i18n.mjs usa fallback en quando locale não existe", async () => {
   const orig = process.env.OMNIROUTE_LANG;
   process.env.OMNIROUTE_LANG = "xx-FAKE";
   resetForTests();
-  const locale = detectLocale();
+  const locale: unknown = detectLocale();
   assert.equal(locale, "en");
   if (orig === undefined) delete process.env.OMNIROUTE_LANG;
   else process.env.OMNIROUTE_LANG = orig;
@@ -158,7 +165,7 @@ test("t() interpola variáveis {var}", async () => {
   const { resetForTests, t, setLocale } = await import("../../bin/cli/i18n.mjs");
   resetForTests();
   setLocale("en");
-  const result = t("health.status", { status: "OK" });
+  const result: unknown = t("health.status", { status: "OK" });
   assert.equal(result, "Status: OK");
   resetForTests();
 });
@@ -167,7 +174,7 @@ test("t() retorna a chave quando não existe no catálogo", async () => {
   const { resetForTests, t, setLocale } = await import("../../bin/cli/i18n.mjs");
   resetForTests();
   setLocale("en");
-  const result = t("does.not.exist.at.all");
+  const result: unknown = t("does.not.exist.at.all");
   assert.equal(result, "does.not.exist.at.all");
   resetForTests();
 });
@@ -176,12 +183,13 @@ test("t() usa pt-BR quando disponível", async () => {
   const { resetForTests, t, setLocale } = await import("../../bin/cli/i18n.mjs");
   resetForTests();
   setLocale("pt-BR");
-  const result = t("health.noServer");
+  const result: unknown = t("health.noServer");
+  assert.ok(typeof result === "string");
   assert.ok(result.includes("omniroute serve"), `Esperava mensagem pt-BR, obteve: ${result}`);
   resetForTests();
 });
 
-test("invalid CLI limits use the configured locale's positive integer message", async (context) => {
+test("invalid CLI limits use the configured locale's positive integer message", async (context: TestContext) => {
   const { parsePositiveInt } = await import("../../bin/cli/utils/positiveInteger.mjs");
   const { resetForTests, setLocale } = await import("../../bin/cli/i18n.mjs");
   context.after(resetForTests);
@@ -189,6 +197,7 @@ test("invalid CLI limits use the configured locale's positive integer message", 
     locales: Array<{ code: string }>;
   };
 
+  assert.ok(isCatalog(en.common));
   for (const { code } of locales) {
     const catalog = JSON.parse(
       readFileSync(join(ROOT, "bin", "cli", "locales", `${code}.json`), "utf8")
