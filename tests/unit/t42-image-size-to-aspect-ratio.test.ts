@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 
 const { mapImageSize } = await import("../../open-sse/translator/image/sizeMapper.ts");
 const { handleImageGeneration } = await import("../../open-sse/handlers/imageGeneration.ts");
@@ -17,7 +18,9 @@ test("T42: Imagen3 requests send mapped aspect_ratio and normalize to OpenAI res
   const testProviderId = "t42-imagen3";
   const originalProvider = IMAGE_PROVIDERS[testProviderId];
   const originalFetch = globalThis.fetch;
-  let capturedRequestBody = null;
+  let aspectRatio: string | undefined;
+  const requestSchema = z.object({ aspect_ratio: z.string() });
+  const successSchema = z.object({ success: z.literal(true) });
 
   IMAGE_PROVIDERS[testProviderId] = {
     id: testProviderId,
@@ -29,8 +32,9 @@ test("T42: Imagen3 requests send mapped aspect_ratio and normalize to OpenAI res
     supportedSizes: ["1024x1024", "1792x1024", "16:9"],
   };
 
-  globalThis.fetch = async (_url, options = {}) => {
-    capturedRequestBody = JSON.parse(String(options.body || "{}"));
+  globalThis.fetch = async (_url: RequestInfo | URL, options: RequestInit = {}) => {
+    assert.ok(typeof options.body === "string");
+    aspectRatio = requestSchema.parse(JSON.parse(options.body)).aspect_ratio;
     return new Response(
       JSON.stringify({
         images: [{ image: "ZmFrZS1pbWFnZS1iYXNlNjQ=" }],
@@ -43,7 +47,7 @@ test("T42: Imagen3 requests send mapped aspect_ratio and normalize to OpenAI res
   };
 
   try {
-    const resultLandscape = await handleImageGeneration({
+    const resultLandscape: unknown = await handleImageGeneration({
       body: {
         model: `${testProviderId}/test-model`,
         prompt: "a mountain at sunrise",
@@ -54,13 +58,19 @@ test("T42: Imagen3 requests send mapped aspect_ratio and normalize to OpenAI res
       log: { info: () => {}, error: () => {} },
     });
 
-    assert.equal(capturedRequestBody.aspect_ratio, "16:9");
-    assert.equal(resultLandscape.success, true);
-    assert.ok(Number.isFinite(resultLandscape.data.created));
-    assert.ok(Array.isArray(resultLandscape.data.data));
-    assert.equal(resultLandscape.data.data[0].b64_json, "ZmFrZS1pbWFnZS1iYXNlNjQ=");
+    assert.equal(aspectRatio, "16:9");
+    const landscape = successSchema
+      .extend({
+        data: z.object({
+          created: z.number().finite(),
+          data: z.array(z.object({ b64_json: z.string() })).min(1),
+        }),
+      })
+      .parse(resultLandscape);
+    assert.equal(landscape.data.data[0].b64_json, "ZmFrZS1pbWFnZS1iYXNlNjQ=");
 
-    const resultDirectRatio = await handleImageGeneration({
+    aspectRatio = undefined;
+    const resultDirectRatio: unknown = await handleImageGeneration({
       body: {
         model: `${testProviderId}/test-model`,
         prompt: "portrait photo",
@@ -70,10 +80,11 @@ test("T42: Imagen3 requests send mapped aspect_ratio and normalize to OpenAI res
       credentials: { apiKey: "test-key" },
       log: { info: () => {}, error: () => {} },
     });
-    assert.equal(capturedRequestBody.aspect_ratio, "16:9");
-    assert.equal(resultDirectRatio.success, true);
+    assert.equal(aspectRatio, "16:9");
+    successSchema.parse(resultDirectRatio);
 
-    const resultFallback = await handleImageGeneration({
+    aspectRatio = undefined;
+    const resultFallback: unknown = await handleImageGeneration({
       body: {
         model: `${testProviderId}/test-model`,
         prompt: "abstract art",
@@ -83,8 +94,8 @@ test("T42: Imagen3 requests send mapped aspect_ratio and normalize to OpenAI res
       credentials: { apiKey: "test-key" },
       log: { info: () => {}, error: () => {} },
     });
-    assert.equal(capturedRequestBody.aspect_ratio, "1:1");
-    assert.equal(resultFallback.success, true);
+    assert.equal(aspectRatio, "1:1");
+    successSchema.parse(resultFallback);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalProvider) {
