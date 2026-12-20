@@ -52,18 +52,16 @@ test("kimi-search is registered with the /v1/search endpoint and bearer auth", (
 
 test("handleSearch builds a Kimi request with text_query/limit/include_content", async () => {
   const originalFetch = globalThis.fetch;
-  let captured: { url: string; headers: Record<string, string>; body: Record<string, unknown> } = {
-    url: "",
-    headers: {},
-    body: {},
-  };
+  let captured: { url: string; authorization: string; body: unknown } | undefined;
 
-  globalThis.fetch = async (url, init = {}) => {
-    const request = init as RequestInit;
+  globalThis.fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
+    assert.ok(typeof init?.body === "string");
+    const headers = init.headers;
+    assert.ok(headers && !(headers instanceof Headers) && !Array.isArray(headers));
     captured = {
       url: String(url),
-      headers: request.headers as Record<string, string>,
-      body: JSON.parse(String(request.body || "{}")),
+      authorization: headers.Authorization,
+      body: JSON.parse(init.body),
     };
     return new Response(JSON.stringify(kimiSearchPayload()), {
       status: 200,
@@ -82,8 +80,9 @@ test("handleSearch builds a Kimi request with text_query/limit/include_content",
     });
 
     assert.equal(result.success, true);
+    assert.ok(captured);
     assert.equal(captured.url, "https://api.moonshot.ai/v1/tools/search");
-    assert.equal(captured.headers.Authorization, "Bearer kimi-key");
+    assert.equal(captured.authorization, "Bearer kimi-key");
     assert.deepEqual(captured.body, {
       text_query: "kimi k2 release",
       limit: 5,
@@ -114,7 +113,8 @@ test("handleSearch normalizes Kimi results into the shared SearchResult shape", 
     });
 
     assert.equal(result.success, true);
-    const data = result.data!;
+    const data = result.data;
+    assert.ok(data);
     assert.equal(data.provider, "kimi-search");
     assert.equal(data.metrics.total_results_available, 2);
 
@@ -209,8 +209,8 @@ test("handleSearch surfaces an invalid Kimi key without leaking a stack trace", 
     assert.equal(result.success, false);
     assert.equal(result.status, 401);
     assert.ok(result.error, "should carry an error message");
-    assert.ok(!result.error!.includes("at /"), "error must not contain a stack trace");
-    assert.ok(!result.error!.includes("bad-key"), "error must not echo the API key");
+    assert.ok(!result.error.includes("at /"), "error must not contain a stack trace");
+    assert.ok(!result.error.includes("bad-key"), "error must not echo the API key");
   } finally {
     globalThis.fetch = originalFetch;
   }
