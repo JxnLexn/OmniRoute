@@ -46,3 +46,25 @@ test("5. stored_429 survives regardless of status (flag alone decides)", () => {
     stored_429: true,
   });
 });
+
+test("valid JSON must contain a record of actions at the top level", () => {
+  for (const raw of ["null", "false", "42", '"retry"', '[{"rotations":2}]']) {
+    assert.equal(parseResilienceActions(raw), null, raw);
+  }
+});
+
+test("valid flags survive alongside malformed counters and nested values", () => {
+  assert.deepEqual(
+    parseResilienceActions(
+      JSON.stringify({
+        buffered: "pass",
+        parked: false,
+        rotations: "2",
+        resumed: { count: 3 },
+        empty_retries: [1],
+        park_ms: 125.75,
+      })
+    ),
+    { buffered: "pass", parked: false, park_ms: 125 }
+  );
+});
