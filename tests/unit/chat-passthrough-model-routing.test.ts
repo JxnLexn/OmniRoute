@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
+
 import { getPassthroughProviders } from "../../open-sse/config/providerRegistry.ts";
 import { comboTargetCredentialProviderId } from "../../src/sse/handlers/chatHelpers.ts";
 import { createChatPipelineHarness } from "../integration/_chatPipelineHarness.ts";
@@ -84,6 +86,7 @@ test("mapped bare combo target keeps its model-resolved provider", async () => {
     isActive: true,
     testStatus: "active",
   });
+  assert.ok(connection);
   await persistDiscoveredModels("openai", connection.id, [
     { id: TARGET_MODEL, name: "Custom combo model" },
   ]);
@@ -92,14 +95,16 @@ test("mapped bare combo target keeps its model-resolved provider", async () => {
     strategy: "priority",
     models: [{ kind: "model", model: TARGET_MODEL }],
   });
+  assert.ok(typeof combo.id === "string");
   await modelComboMappingsDb.createModelComboMapping({
     pattern: "claude-opus-5-5",
     comboId: combo.id,
   });
 
-  const upstreamBodies: Array<Record<string, unknown>> = [];
-  globalThis.fetch = async (_input, init) => {
-    upstreamBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+  const upstreamModels: string[] = [];
+  globalThis.fetch = async (_input: RequestInfo | URL, init?: RequestInit) => {
+    assert.ok(typeof init?.body === "string");
+    upstreamModels.push(z.object({ model: z.string() }).parse(JSON.parse(init.body)).model);
     return buildOpenAIResponse("OK", TARGET_MODEL);
   };
   const response = await handleChat(
@@ -111,15 +116,14 @@ test("mapped bare combo target keeps its model-resolved provider", async () => {
       },
     })
   );
-  const body = await response.json();
+  const body: unknown = await response.json();
 
   assert.equal(response.status, 200, JSON.stringify(body));
-  assert.equal(upstreamBodies.length, 1);
-  assert.equal(upstreamBodies[0].model, TARGET_MODEL);
-  assert.equal(
-    (body as { choices: Array<{ message: { content: string } }> }).choices[0].message.content,
-    "OK"
-  );
+  assert.deepEqual(upstreamModels, [TARGET_MODEL]);
+  const chat = z
+    .object({ choices: z.array(z.object({ message: z.object({ content: z.string() }) })) })
+    .parse(body);
+  assert.equal(chat.choices[0].message.content, "OK");
 });
 
 test("a bare combo target fails over to a sibling connection of its inferred provider (#14743)", async () => {
@@ -148,6 +152,7 @@ test("a bare combo target fails over to a sibling connection of its inferred pro
     testStatus: "active",
     priority: 2,
   });
+  assert.ok(first);
   await persistDiscoveredModels("openai", first.id, [{ id: model, name: "Failover model" }]);
   const combo = await combosDb.createCombo({
     name: `combo-provider-failover-14743-${Date.now()}`,
@@ -156,8 +161,10 @@ test("a bare combo target fails over to a sibling connection of its inferred pro
   });
 
   const keysSeen: string[] = [];
-  globalThis.fetch = async (_input, init) => {
-    const auth = String((init?.headers as Record<string, string>)?.Authorization ?? "");
+  globalThis.fetch = async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = init?.headers;
+    assert.ok(headers && !(headers instanceof Headers) && !Array.isArray(headers));
+    const auth = headers.Authorization ?? "";
     keysSeen.push(auth.replace(/^Bearer /, ""));
     if (auth.endsWith("-a")) {
       return new Response(
@@ -175,7 +182,7 @@ test("a bare combo target fails over to a sibling connection of its inferred pro
       body: { model: combo.name, stream: false, messages: [{ role: "user", content: "Hi" }] },
     })
   );
-  const body = await response.json();
+  const body: unknown = await response.json();
 
   assert.equal(response.status, 200, JSON.stringify(body));
   assert.deepEqual(keysSeen, ["sk-combo-14743-a", "sk-combo-14743-b"]);
