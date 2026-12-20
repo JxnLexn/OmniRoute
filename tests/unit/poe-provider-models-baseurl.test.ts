@@ -51,9 +51,10 @@ test("provider models route resolves the built-in Poe registry base URL instead 
     providerSpecificData: {},
   });
 
+  assert.ok(connection);
   const seenRequests: Array<{ url: string; authorization: string | null }> = [];
-  globalThis.fetch = async (url, init) => {
-    const headers = new Headers(init?.headers as HeadersInit | undefined);
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
     seenRequests.push({ url: String(url), authorization: headers.get("authorization") });
     return Response.json({ data: [{ id: "gpt-5.2", name: "GPT-5.2" }] });
   };
@@ -62,9 +63,12 @@ test("provider models route resolves the built-in Poe registry base URL instead 
     new Request(`http://localhost/api/providers/${connection.id}/models?refresh=true`),
     { params: { id: connection.id } }
   );
-  const body = (await response.json()) as { error?: string };
+  const body: unknown = await response.json();
 
-  assert.notEqual(body.error, "No base URL configured for provider");
+  assert.ok(body && typeof body === "object");
+  if ("error" in body) {
+    assert.notEqual(body.error, "No base URL configured for provider");
+  }
   assert.equal(response.status, 200);
   assert.ok(
     seenRequests.some((req) => req.url.startsWith("https://api.poe.com/v1")),
