@@ -11,6 +11,64 @@ type Hunk = {
 };
 type FilePatch = { from: string; to: string; added: number; removed: number; hunks: Hunk[] };
 
+function parseFileHeader(line: string): FilePatch {
+  const boundary = line.indexOf(" b/", "diff --git a/".length);
+  if (boundary < 0) throw new Error("Unrecognized git diff file header");
+  return {
+    from: line.slice("diff --git a/".length, boundary),
+    to: line.slice(boundary + " b/".length),
+    added: 0,
+    removed: 0,
+    hunks: [],
+  };
+}
+
+function parseHunkHeader(line: string): Hunk {
+  const header = /^@@ -(\d{1,9})(?:,(\d{1,9}))? \+(\d{1,9})(?:,(\d{1,9}))? @@/.exec(line);
+  if (!header) throw new Error("Unrecognized git diff hunk header");
+  return {
+    content: line,
+    lines: [],
+    oldStart: Number(header[1]),
+    oldLines: header[2] === undefined ? 1 : Number(header[2]),
+    newStart: Number(header[3]),
+    newLines: header[4] === undefined ? 1 : Number(header[4]),
+  };
+}
+
+function patchPath(line: string, prefix: string): string {
+  const name = line.slice(4);
+  if (name === "/dev/null") return "";
+  return name.startsWith(prefix) ? name.slice(prefix.length) : name;
+}
+
+function applyPatchLine(file: FilePatch, hunk: Hunk | null, line: string): Hunk | null {
+  if (
+    line.startsWith("Binary files ") ||
+    line === "GIT binary patch" ||
+    /^(?:old mode|new mode|new file mode|deleted file mode|rename from|rename to|copy from|copy to) /.test(
+      line
+    )
+  ) {
+    throw new Error("Git diff contains unsupported non-textual changes");
+  }
+  if (line.startsWith("--- ")) {
+    file.from = patchPath(line, "a/");
+  } else if (line.startsWith("+++ ")) {
+    file.to = patchPath(line, "b/");
+  } else if (line.startsWith("@@ ")) {
+    const next = parseHunkHeader(line);
+    file.hunks.push(next);
+    return next;
+  } else if (hunk && (line.startsWith("+") || line.startsWith("-") || line.startsWith(" "))) {
+    hunk.lines.push(line);
+    hunk.content += `\n${line}`;
+    if (line.startsWith("+")) file.added++;
+    if (line.startsWith("-")) file.removed++;
+  }
+  return hunk;
+}
+
 function parseGitDiff(output: string): FilePatch[] {
   if (!output.trim() || output.trim() === "(no output)") return [];
   const files: FilePatch[] = [];
@@ -18,15 +76,7 @@ function parseGitDiff(output: string): FilePatch[] {
   let hunk: Hunk | null = null;
   for (const line of output.split("\n")) {
     if (line.startsWith("diff --git a/")) {
-      const boundary = line.indexOf(" b/", "diff --git a/".length);
-      if (boundary < 0) throw new Error("Unrecognized git diff file header");
-      file = {
-        from: line.slice("diff --git a/".length, boundary),
-        to: line.slice(boundary + " b/".length),
-        added: 0,
-        removed: 0,
-        hunks: [],
-      };
+      file = parseFileHeader(line);
       files.push(file);
       hunk = null;
       continue;
@@ -35,39 +85,7 @@ function parseGitDiff(output: string): FilePatch[] {
       if (line) throw new Error("Git diff has content without a file header");
       continue;
     }
-    if (
-      line.startsWith("Binary files ") ||
-      line === "GIT binary patch" ||
-      /^(?:old mode|new mode|new file mode|deleted file mode|rename from|rename to|copy from|copy to) /.test(
-        line
-      )
-    ) {
-      throw new Error("Git diff contains unsupported non-textual changes");
-    }
-    if (line.startsWith("--- ")) {
-      const from = line.slice(4);
-      file.from = from === "/dev/null" ? "" : from.startsWith("a/") ? from.slice(2) : from;
-    } else if (line.startsWith("+++ ")) {
-      const to = line.slice(4);
-      file.to = to === "/dev/null" ? "" : to.startsWith("b/") ? to.slice(2) : to;
-    } else if (line.startsWith("@@ ")) {
-      const header = /^@@ -(\d{1,9})(?:,(\d{1,9}))? \+(\d{1,9})(?:,(\d{1,9}))? @@/.exec(line);
-      if (!header) throw new Error("Unrecognized git diff hunk header");
-      hunk = {
-        content: line,
-        lines: [],
-        oldStart: Number(header[1]),
-        oldLines: header[2] === undefined ? 1 : Number(header[2]),
-        newStart: Number(header[3]),
-        newLines: header[4] === undefined ? 1 : Number(header[4]),
-      };
-      file.hunks.push(hunk);
-    } else if (hunk && (line.startsWith("+") || line.startsWith("-") || line.startsWith(" "))) {
-      hunk.lines.push(line);
-      hunk.content += `\n${line}`;
-      if (line.startsWith("+")) file.added++;
-      if (line.startsWith("-")) file.removed++;
-    }
+    hunk = applyPatchLine(file, hunk, line);
   }
   if (!files.length || files.some((entry) => !entry.hunks.length)) {
     throw new Error("Git diff did not contain a supported textual patch for every file");

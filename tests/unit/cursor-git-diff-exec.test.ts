@@ -146,3 +146,45 @@ test("binary and mode-only changes cannot be encoded as empty textual patches", 
     );
   }
 });
+
+test("diff hunks default omitted counts to one and require a hunk for every file", () => {
+  const encode = (patch: string) => encodeGitDiffResult(15, "text-diff", patch);
+  const patch = [
+    "diff --git a/old name b/new name",
+    "--- a/old name",
+    "+++ b/new name",
+    "@@ -2 +3 @@ context",
+    "-old",
+    "+new",
+    "@@ -7,0 +9 @@",
+    "+added",
+  ].join("\n");
+  const encoded = encode(patch);
+  function child(bytes: Buffer, number: number) {
+    const field = decodeFields(bytes).find((entry) => entry.fieldNumber === number);
+    assert.ok(field && field.wireType === 2);
+    return field.bytes;
+  }
+  const reply = child(child(encoded.subarray(5), 2), 44);
+  const file = child(child(reply, 1), 1);
+  const hunks = decodeFields(file).filter((entry) => entry.fieldNumber === 3);
+  assert.deepEqual(
+    hunks.map((hunk) => {
+      assert.equal(hunk.wireType, 2);
+      return decodeFields(hunk.bytes)
+        .filter((field) => field.fieldNumber >= 3)
+        .map((field) => {
+          assert.equal(field.wireType, 0);
+          return field.varint;
+        });
+    }),
+    [
+      [2n, 1n, 3n, 1n],
+      [7n, 0n, 9n, 1n],
+    ]
+  );
+  assert.deepEqual(encode(patch.replace("--- a/old name", "--- old name")), encoded);
+  for (const invalid of [patch.replace("-2 +3", "bad"), patch + "\ndiff --git a/x b/x\n+orphan"]) {
+    assert.ok(decodeFields(encode(invalid).subarray(5)).some((field) => field.fieldNumber === 5));
+  }
+});
