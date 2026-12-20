@@ -13,7 +13,7 @@ import {
 import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
 
 // GET /api/models/alias - Get all aliases
-export async function GET(request) {
+export async function GET(request: Request) {
   const alias = new URL(request.url).searchParams.get("alias");
   try {
     const authError = await requireManagementAuth(request);
@@ -76,7 +76,7 @@ export async function GET(request) {
         headers: getCatalogDiagnosticsHeaders({ request }),
       }
     );
-  } catch (error) {
+  } catch (error: unknown) {
     console.log("Error fetching aliases:", error);
     return NextResponse.json(
       {
@@ -94,9 +94,9 @@ export async function GET(request) {
 }
 
 // PUT /api/models/alias - Set model alias
-export async function PUT(request) {
+export async function PUT(request: Request) {
   const diagnosticHeaders = getCatalogDiagnosticsHeaders({ request });
-  let rawBody;
+  let rawBody: unknown;
   try {
     rawBody = await request.json();
   } catch {
@@ -138,7 +138,7 @@ export async function PUT(request) {
         headers: getCatalogDiagnosticsHeaders({ request, resolvedAlias: alias }),
       }
     );
-  } catch (error) {
+  } catch (error: unknown) {
     console.log("Error updating alias:", error);
     return NextResponse.json(
       {
@@ -153,7 +153,7 @@ export async function PUT(request) {
 }
 
 // DELETE /api/models/alias?alias=xxx - Delete alias
-export async function DELETE(request) {
+export async function DELETE(request: Request) {
   const diagnosticHeaders = getCatalogDiagnosticsHeaders({ request });
   try {
     const authError = await requireManagementAuth(request);
@@ -183,7 +183,7 @@ export async function DELETE(request) {
         headers: getCatalogDiagnosticsHeaders({ request, resolvedAlias: alias }),
       }
     );
-  } catch (error) {
+  } catch (error: unknown) {
     console.log("Error deleting alias:", error);
     return NextResponse.json(
       {
@@ -204,7 +204,7 @@ async function syncToCloudIfEnabled() {
 
     const machineId = await getConsistentMachineId();
     await syncToCloud(machineId);
-  } catch (error) {
+  } catch (error: unknown) {
     console.log("Error syncing aliases to cloud:", error);
   }
 }
