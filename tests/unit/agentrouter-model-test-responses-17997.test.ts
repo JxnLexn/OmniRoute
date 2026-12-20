@@ -48,7 +48,7 @@ function installAgentRouterFetch(
   mode: "completed" | FailureMode,
   capturedRequests: CapturedRequest[]
 ): void {
-  globalThis.fetch = async (input, init = {}) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = String(input);
     if (!url.startsWith("https://agentrouter.org/v1/")) {
       throw new Error(`Unexpected external request: ${new URL(url).origin}`);
@@ -67,7 +67,8 @@ function installAgentRouterFetch(
     }
 
     assert.equal(url, "https://agentrouter.org/v1/responses");
-    const rawBody: unknown = JSON.parse(String(init.body || "{}"));
+    assert.ok(typeof init.body === "string");
+    const rawBody: unknown = JSON.parse(init.body);
     const body = responsesRequestSchema.parse(rawBody);
     capturedRequests.push({ url, headers: new Headers(init.headers), body });
     if (mode === "error") {
@@ -96,10 +97,11 @@ function installAgentRouterFetch(
 }
 
 async function runDashboardProbe() {
+  assert.ok(connection && typeof connection.id === "string");
   return runner.runSingleModelTest({
     providerId: "agentrouter",
     modelId: "gpt-6-astra",
-    connectionId: String(connection.id),
+    connectionId: connection.id,
     timeoutMs: 15_000,
     streamChat: true,
     prompt: "Reply with exactly OK.",
