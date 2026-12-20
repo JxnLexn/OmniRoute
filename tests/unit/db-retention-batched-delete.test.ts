@@ -11,7 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { SqliteAdapter } from "../../src/lib/db/adapters/types.ts";
+import type { PreparedStatement, SqliteAdapter } from "../../src/lib/db/adapters/types.ts";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-retention-batches-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -110,8 +110,8 @@ async function observeDeletes(
   const adapter = db();
   const original = adapter.prepare;
   const perStatement: number[] = [];
-  adapter.prepare = function (sql: string) {
-    const stmt = original.call(this, sql);
+  adapter.prepare = function <Row>(this: SqliteAdapter, sql: string): PreparedStatement<Row> {
+    const stmt: PreparedStatement<Row> = (original<Row>).call(this, sql);
     if (!/^\s*DELETE FROM/i.test(sql) || !sql.includes(table)) return stmt;
     return {
       ...stmt,
@@ -123,11 +123,11 @@ async function observeDeletes(
         if (perStatement.length >= maxStatements) {
           throw new Error(`more than ${maxStatements} DELETE statements on ${table}`);
         }
-        const result = (stmt.run as (...args: unknown[]) => { changes: number })(...params);
+        const result = stmt.run(...params);
         perStatement.push(Number(result.changes));
         return result;
       },
-    } as typeof stmt;
+    };
   };
   let ticks = 0;
   let done = false;
@@ -259,7 +259,7 @@ test("a usage_history cleanup that fails part way leaves no half-deleted day", a
   seedUsageHistory(1, daysAgo(days + 4), "fail-here");
 
   const restore = failDeleteOf("usage_history", "old.model = 'fail-here'");
-  let first;
+  let first: Awaited<ReturnType<typeof cleanup.cleanupUsageHistory>>;
   try {
     first = await cleanup.cleanupUsageHistory();
   } finally {
@@ -281,7 +281,7 @@ test("a call_logs cleanup that fails part way reports the rows it already delete
   seedCallLogs(1, daysAgo(days + 5), "fail-here");
 
   const restore = failDeleteOf("call_logs", "old.id = 'fail-here-0'");
-  let result;
+  let result: Awaited<ReturnType<typeof cleanup.cleanupCallLogs>>;
   try {
     result = await cleanup.cleanupCallLogs();
   } finally {
@@ -299,7 +299,7 @@ test("a failed usage_history rollup aborts the delete", async () => {
     `CREATE TEMP TRIGGER fail_rollup BEFORE INSERT ON daily_usage_summary
      BEGIN SELECT RAISE(ABORT, 'injected rollup failure'); END`
   );
-  let result;
+  let result: Awaited<ReturnType<typeof cleanup.cleanupUsageHistory>>;
   try {
     result = await cleanup.cleanupUsageHistory();
   } finally {
