@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { MemorySkillsInjectionResult } from "../../open-sse/handlers/chatCore/memorySkillsInjection.ts";
 
 // DATA_DIR must be set before the first import that reaches the DB module.
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-memory-settings-log-"));
@@ -25,11 +26,11 @@ test.after(() => {
 
 test("a failed memory-settings read is logged and the request still goes through", async () => {
   invalidateMemorySettingsCache();
-  const db = core.getDbInstance() as unknown as { exec: (sql: string) => void };
+  const db = core.getDbInstance();
   db.exec("ALTER TABLE key_value RENAME TO key_value_hidden");
   const lines: string[] = [];
   const body = { model: "gpt-4o", messages: [{ role: "user", content: "hi" }] };
-  let result;
+  let result: MemorySkillsInjectionResult;
   try {
     result = await injectMemoryAndSkills({
       body,
@@ -39,7 +40,7 @@ test("a failed memory-settings read is logged and the request still goes through
       sourceFormat: FORMATS.OPENAI,
       targetFormat: FORMATS.OPENAI,
       backgroundReason: null,
-      log: { debug: (tag: string, msg: string) => lines.push(`${tag} ${msg}`) },
+      log: { debug: (tag, msg) => lines.push(`${tag} ${msg}`) },
     });
   } finally {
     db.exec("ALTER TABLE key_value_hidden RENAME TO key_value");
