@@ -1,26 +1,31 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { z } from "zod";
 
 import { getUsageForProvider } from "../../open-sse/services/usage.ts";
 import { invalidateOpencodeQuotaCache } from "../../open-sse/services/opencodeQuotaFetcher.ts";
 import { USAGE_SUPPORTED_PROVIDERS } from "../../src/shared/constants/providers.ts";
 
-type ProviderQuota = {
-  used: number;
-  total: number;
-  remaining: number;
-  remainingPercentage: number;
-  resetAt: string | null;
-  unlimited: boolean;
-  displayName?: string;
-  currency?: string;
-};
-type ProviderUsage = {
-  plan?: string | null;
-  quotas?: Record<string, ProviderQuota>;
-  limitReached?: boolean;
-  message?: string;
-};
+const providerQuota = z.looseObject({
+  used: z.number(),
+  total: z.number(),
+  remaining: z.number(),
+  remainingPercentage: z.number(),
+  resetAt: z.string().nullable(),
+  unlimited: z.boolean(),
+  displayName: z.string().optional(),
+  currency: z.string().optional(),
+});
+const providerUsage = z.object({
+  plan: z.string().nullish(),
+  quotas: z.record(z.string(), providerQuota).optional(),
+  limitReached: z.boolean().optional(),
+  message: z.string().optional(),
+});
+
+async function getGoUsage(id: string, apiKey: string) {
+  return providerUsage.parse(await getUsageForProvider({ id, provider: "opencode-go", apiKey }));
+}
 
 const originalFetch = globalThis.fetch;
 
@@ -29,7 +34,7 @@ test.afterEach(() => {
 });
 
 test("USAGE_SUPPORTED_PROVIDERS includes opencode-go", () => {
-  assert.ok((USAGE_SUPPORTED_PROVIDERS as readonly string[]).includes("opencode-go"));
+  assert.ok(USAGE_SUPPORTED_PROVIDERS.includes("opencode-go"));
 });
 
 test("getUsageForProvider does not fetch OpenCode Go quota without an API key", async () => {
@@ -39,11 +44,7 @@ test("getUsageForProvider does not fetch OpenCode Go quota without an API key", 
     return new Response("unexpected", { status: 500 });
   };
 
-  const result = (await getUsageForProvider({
-    id: `opencode-go-no-key-${Date.now()}`,
-    provider: "opencode-go",
-    apiKey: "",
-  })) as ProviderUsage;
+  const result = await getGoUsage(`opencode-go-no-key-${Date.now()}`, "");
 
   assert.equal(called, false);
   assert.match(result.message ?? "", /OpenCode.*API key/i);
@@ -57,7 +58,7 @@ test("getUsageForProvider shapes official OpenCode Go usage into Provider Limits
   let requestUrl = "";
   let authorization: string | null = null;
 
-  globalThis.fetch = async (input, init) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
     requestUrl = request.url;
     authorization = request.headers.get("Authorization");
@@ -74,11 +75,7 @@ test("getUsageForProvider shapes official OpenCode Go usage into Provider Limits
   };
 
   try {
-    const result = (await getUsageForProvider({
-      id: connectionId,
-      provider: "opencode-go",
-      apiKey: "opencode-go-key",
-    })) as ProviderUsage;
+    const result = await getGoUsage(connectionId, "opencode-go-key");
 
     assert.equal(requestUrl, "https://opencode.ai/zen/go/v1/usage");
     assert.equal(authorization, "Bearer opencode-go-key");
@@ -145,11 +142,7 @@ test("getUsageForProvider shows zero remaining for a rate-limited OpenCode Go wi
     );
 
   try {
-    const result = (await getUsageForProvider({
-      id: connectionId,
-      provider: "opencode-go",
-      apiKey: "opencode-go-key",
-    })) as ProviderUsage;
+    const result = await getGoUsage(connectionId, "opencode-go-key");
 
     assert.equal(result.limitReached, true);
     assert.equal(result.quotas?.session.used, 12);
@@ -167,11 +160,7 @@ test("getUsageForProvider reports unavailable quota when the official request fa
   globalThis.fetch = async () => new Response("unavailable", { status: 503 });
 
   try {
-    const result = (await getUsageForProvider({
-      id: connectionId,
-      provider: "opencode-go",
-      apiKey: "opencode-go-key",
-    })) as ProviderUsage;
+    const result = await getGoUsage(connectionId, "opencode-go-key");
 
     assert.equal(result.plan, undefined);
     assert.match(result.message ?? "", /Unable to fetch quota data/i);
