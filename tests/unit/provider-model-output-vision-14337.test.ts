@@ -3,6 +3,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { z } from "zod";
+
+const overrideResult = z.object({ maxOutputTokenOverride: z.number().nullable() });
+const providerCatalog = z.object({
+  modelOutputOverrides: z.array(
+    z.object({ modelId: z.string(), maxOutputTokenOverride: z.number() })
+  ),
+  models: z.array(z.object({ id: z.string(), maxOutputTokenOverride: z.number().nullish() })),
+});
+const discoveryCatalog = z.object({
+  models: z.array(z.object({ id: z.string(), supportsVision: z.boolean().optional() })),
+});
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-output-14337-"));
 process.env.DATA_DIR = dataDir;
@@ -44,7 +56,7 @@ const put = (value: unknown, provider = "openai", modelId = "gpt-4o") =>
 test("synced models save an output override consumed by runtime without creating a custom row", async () => {
   const response = await put(4096);
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).maxOutputTokenOverride, 4096);
+  assert.equal(overrideResult.parse(await response.json()).maxOutputTokenOverride, 4096);
   assert.equal(overrides.getModelCapabilityOverride("openai", "gpt-4o", "max_output_tokens"), 4096);
   assert.equal(overrides.getModelCapabilityOverride("openai", "gpt-4o", "max_token"), null);
   assert.equal(getExplicitModelOutputCap({ provider: "openai", model: "gpt-4o" }), 4096);
@@ -76,23 +88,15 @@ test("GET returns provider-scoped output overrides for synced and custom rows", 
   const response = await route.GET(
     new Request("http://localhost/api/provider-models?provider=openai")
   );
-  const body = await response.json();
+  const body = providerCatalog.parse(await response.json());
   assert.deepEqual(
-    body.modelOutputOverrides
-      ?.map((row: { modelId: string; maxOutputTokenOverride: number }) => [
-        row.modelId,
-        row.maxOutputTokenOverride,
-      ])
-      .sort(),
+    body.modelOutputOverrides.map((row) => [row.modelId, row.maxOutputTokenOverride]).sort(),
     [
       ["custom-14337", 2048],
       ["gpt-4o", 4096],
     ]
   );
-  assert.equal(
-    body.models.find((row: { id: string }) => row.id === "custom-14337")?.maxOutputTokenOverride,
-    2048
-  );
+  assert.equal(body.models.find((row) => row.id === "custom-14337")?.maxOutputTokenOverride, 2048);
 });
 
 test("clearing the override restores the runtime catalog default", async () => {
@@ -100,7 +104,7 @@ test("clearing the override restores the runtime catalog default", async () => {
   overrides.setModelCapabilityOverride("openai/gpt-4o", "max_output_tokens", 1234);
   const response = await put(null);
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).maxOutputTokenOverride, null);
+  assert.equal(overrideResult.parse(await response.json()).maxOutputTokenOverride, null);
   assert.equal(overrides.getModelCapabilityOverride("openai", "gpt-4o", "max_output_tokens"), null);
   assert.equal(getExplicitModelOutputCap({ provider: "openai", model: "gpt-4o" }), original);
 });
@@ -140,10 +144,9 @@ test("custom creation still accepts max_output_tokens independently of the overr
     )
   );
   assert.equal(response.status, 200);
-  assert.equal(
-    (await models.getCustomModels("openai-compatible-output-test"))[0]?.outputTokenLimit,
-    8192
-  );
+  const [created]: unknown[] = await models.getCustomModels("openai-compatible-output-test");
+  const model = z.object({ outputTokenLimit: z.number() }).parse(created);
+  assert.equal(model.outputTokenLimit, 8192);
 });
 
 test("provider union catalog exposes both synced vision verdicts and omits unknown vision", async () => {
@@ -155,6 +158,7 @@ test("provider union catalog exposes both synced vision verdicts and omits unkno
     isActive: true,
     providerSpecificData: { autoFetchModels: false },
   });
+  assert.ok(connection);
   assert.ok(typeof connection.id === "string");
   await models.replaceSyncedAvailableModelsForConnection("openai", "other-synthetic-connection", [
     { id: "vision-14337", name: "Vision", supportsVision: true },
@@ -166,20 +170,10 @@ test("provider union catalog exposes both synced vision verdicts and omits unkno
     { params: { id: connection.id } }
   );
   assert.equal(response.status, 200);
-  const body = await response.json();
-  assert.equal(
-    body.models.find((row: { id: string }) => row.id === "vision-14337")?.supportsVision,
-    true
-  );
-  assert.equal(
-    body.models.find((row: { id: string }) => row.id === "text-14337")?.supportsVision,
-    false
-  );
-  assert.equal(
-    Object.hasOwn(
-      body.models.find((row: { id: string }) => row.id === "unknown-14337"),
-      "supportsVision"
-    ),
-    false
-  );
+  const body = discoveryCatalog.parse(await response.json());
+  assert.equal(body.models.find((row) => row.id === "vision-14337")?.supportsVision, true);
+  assert.equal(body.models.find((row) => row.id === "text-14337")?.supportsVision, false);
+  const unknownModel = body.models.find((row) => row.id === "unknown-14337");
+  assert.ok(unknownModel);
+  assert.equal(Object.hasOwn(unknownModel, "supportsVision"), false);
 });
