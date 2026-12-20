@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
 
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "omniroute-codex-bg-"));
 
@@ -14,16 +15,30 @@ test.after(() => {
   core.resetDbInstance();
 });
 
-function buildCodexSSE(items) {
+interface CompletedImageCall {
+  type: "image_generation_call";
+  id: string;
+  status: "completed";
+  result: string;
+}
+
+const hostedImageRequest = z.object({
+  tools: z
+    .array(z.object({ type: z.literal("image_generation"), background: z.string().optional() }))
+    .min(1),
+});
+
+function buildCodexSSE(items: readonly CompletedImageCall[]) {
   const frames = items.map((item) => JSON.stringify({ type: "response.output_item.done", item }));
   return frames.map((frame) => `event: response.output_item.done\ndata: ${frame}\n`).join("\n");
 }
 
 test("handleImageGeneration (codex) forwards background to the hosted image tool", async () => {
   const originalFetch = globalThis.fetch;
-  let captured;
-  globalThis.fetch = async (_url, options = {}) => {
-    captured = JSON.parse(String(options.body || "{}"));
+  const captured: unknown[] = [];
+  globalThis.fetch = async (_url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
+    assert.ok(typeof options.body === "string");
+    captured.push(JSON.parse(options.body));
     const sse = buildCodexSSE([
       { type: "image_generation_call", id: "ig_1", status: "completed", result: "YWJj" },
     ]);
@@ -36,14 +51,16 @@ test("handleImageGeneration (codex) forwards background to the hosted image tool
       credentials: { accessToken: "codex-token" },
       log: null,
     });
-    assert.equal(captured.tools[0].background, "transparent");
+    assert.equal(captured.length, 1);
+    assert.equal(hostedImageRequest.parse(captured[0]).tools[0].background, "transparent");
 
     await handleImageGeneration({
       body: { model: "codex/gpt-5.6-terra-image", prompt: "logo", background: "  " },
       credentials: { accessToken: "codex-token" },
       log: null,
     });
-    assert.equal("background" in captured.tools[0], false);
+    assert.equal(captured.length, 2);
+    assert.equal("background" in hostedImageRequest.parse(captured[1]).tools[0], false);
   } finally {
     globalThis.fetch = originalFetch;
   }
