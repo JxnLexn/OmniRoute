@@ -64,3 +64,29 @@ test("refresh interval persistence degrades gracefully when storage is unavailab
   assert.equal(writeSavedRefreshIntervalSec(17, null), false);
   assert.equal(writeSavedRefreshIntervalSec(17, throwingStorage), false);
 });
+
+test("omitting storage on the server reads the default and declines writes", () => {
+  assert.equal(readSavedRefreshIntervalSec(), DEFAULT_REFRESH_INTERVAL_SEC);
+  assert.equal(writeSavedRefreshIntervalSec(25), false);
+});
+
+test("browser defaults round-trip the refresh interval through localStorage", () => {
+  const storage = createStorage();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { localStorage: storage },
+  });
+  try {
+    assert.equal(readSavedRefreshIntervalSec(), DEFAULT_REFRESH_INTERVAL_SEC);
+    assert.equal(storage.values.size, 0);
+    assert.equal(writeSavedRefreshIntervalSec(12.5), true);
+    assert.equal(storage.values.get(REFRESH_INTERVAL_STORAGE_KEY), "13");
+    assert.equal(readSavedRefreshIntervalSec(), 13);
+    storage.values.set(REFRESH_INTERVAL_STORAGE_KEY, "");
+    assert.equal(readSavedRefreshIntervalSec(), DEFAULT_REFRESH_INTERVAL_SEC);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});
