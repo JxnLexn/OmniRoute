@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { NextRequest } from "next/server";
+import { z } from "zod";
 import { makeManagementSessionRequest } from "../../helpers/managementSession.ts";
 
 // DATA_DIR must be set before the DB core module evaluates its singleton.
@@ -21,11 +22,29 @@ const ORIGINAL_INITIAL_PASSWORD = process.env.INITIAL_PASSWORD;
 const ORIGINAL_FETCH = globalThis.fetch;
 const URL_BASE = "http://localhost/api/intelligence/sync";
 
+const arenaResult = z.object({ success: z.boolean(), source: z.string() });
+const arenaPreview = arenaResult.extend({ modelCount: z.number() });
+const arenaFailure = arenaResult.extend({ error: z.string() });
+const tierResult = z.object({
+  success: z.boolean(),
+  tier: z.object({ upserted: z.number(), pruned: z.number() }),
+});
+const sourceHealth = z.object({ count: z.number() });
+const syncStatus = z.object({
+  enabled: z.boolean(),
+  intervalMs: z.number(),
+  sourcesDetail: z.object({
+    models_dev_tier: sourceHealth,
+    user_override: sourceHealth,
+    arena_elo: sourceHealth,
+  }),
+});
+
 let fetchCalls = 0;
 
 function installArenaFetch(mode: "ok" | "fail") {
   fetchCalls = 0;
-  globalThis.fetch = (async (input: unknown) => {
+  globalThis.fetch = async (input: RequestInfo | URL) => {
     fetchCalls++;
     if (mode === "fail") return new Response("upstream down", { status: 503 });
     const url = String(input);
@@ -40,7 +59,7 @@ function installArenaFetch(mode: "ok" | "fail") {
       }),
       { status: 200, headers: { "Content-Type": "application/json" } }
     );
-  }) as typeof fetch;
+  };
 }
 
 async function resetStorage() {
@@ -53,11 +72,9 @@ function asNextRequest(request: Request): NextRequest {
   return new NextRequest(request);
 }
 
-async function post(body: unknown) {
+async function post(body: Record<string, unknown>) {
   return syncRoute.POST(
-    asNextRequest(
-      await makeManagementSessionRequest(URL_BASE, { method: "POST", body: body as never })
-    )
+    asNextRequest(await makeManagementSessionRequest(URL_BASE, { method: "POST", body }))
   );
 }
 
@@ -130,7 +147,7 @@ test("POST {dryRun:true} still previews the Arena sync and writes nothing", asyn
   installArenaFetch("ok");
   const res = await post({ dryRun: true });
   assert.equal(res.status, 200);
-  const body = await res.json();
+  const body = arenaPreview.parse(await res.json());
   assert.equal(body.success, true);
   assert.equal(body.source, "arena_elo");
   assert.ok(body.modelCount > 0, "dry run reports the entries it would sync");
@@ -143,7 +160,7 @@ test("POST with an Arena failure keeps returning 502 with the error", async () =
   for (const payload of [{ dryRun: true }, { syncArenaElo: true, dryRun: true }]) {
     const res = await post(payload);
     assert.equal(res.status, 502, JSON.stringify(payload));
-    const body = await res.json();
+    const body = arenaFailure.parse(await res.json());
     assert.equal(body.success, false);
     assert.equal(body.source, "arena_elo");
     assert.ok(body.error);
@@ -156,7 +173,7 @@ test("POST {rebuildTier:true} rebuilds only models_dev_tier and never contacts A
 
   const res = await post({ rebuildTier: true });
   assert.equal(res.status, 200);
-  const body = await res.json();
+  const body = tierResult.parse(await res.json());
   assert.equal(body.success, true);
   assert.equal(fetchCalls, 0);
   assert.equal(body.tier.upserted, 14, "2 models x 7 categories");
@@ -168,7 +185,7 @@ test("POST {rebuildTier:true, dryRun:true} previews the tier rebuild without wri
   seedCapabilities();
   const res = await post({ rebuildTier: true, dryRun: true });
   assert.equal(res.status, 200);
-  const body = await res.json();
+  const body = tierResult.parse(await res.json());
   assert.equal(body.tier.upserted, 14);
   assert.equal(modelIntelligenceDb.listModelIntelligence({ source: "models_dev_tier" }).length, 0);
 });
@@ -178,7 +195,7 @@ test("POST {syncArenaElo:true, rebuildTier:true} reports 502 on Arena failure bu
   seedCapabilities();
   const res = await post({ syncArenaElo: true, rebuildTier: true, dryRun: false });
   assert.equal(res.status, 502);
-  const body = await res.json();
+  const body = tierResult.parse(await res.json());
   assert.equal(body.success, false);
   assert.equal(body.tier.upserted, 14);
   assert.equal(modelIntelligenceDb.listModelIntelligence({ source: "models_dev_tier" }).length, 14);
@@ -189,7 +206,7 @@ test("GET returns the Arena status plus per-source health in sourcesDetail", asy
   modelIntelligenceDb.rebuildModelsDevTierIntelligence();
   const res = await syncRoute.GET(asNextRequest(await makeManagementSessionRequest(URL_BASE)));
   assert.equal(res.status, 200);
-  const body = await res.json();
+  const body = syncStatus.parse(await res.json());
   assert.ok("enabled" in body && "intervalMs" in body, "legacy status fields are preserved");
   assert.equal(body.sourcesDetail.models_dev_tier.count, 14);
   assert.equal(body.sourcesDetail.user_override.count, 0);
