@@ -8,13 +8,10 @@
  * The catalog promise is memoized per request-scope object so combo candidates
  * share one getActiveSyncedCatalog fetch instead of re-hitting the DB.
  */
-import {
-  catalogContainsModel,
-  getActiveSyncedCatalog,
-  type ActiveSyncedCatalog,
-} from "@/lib/db/models/activeSyncedCatalog";
+import { catalogContainsModel } from "@/lib/db/models/activeSyncedCatalog";
+import { createScopedCatalogLoader, type CatalogLoader } from "../scopedCatalogLoader";
 
-const catalogByScope = new WeakMap<object, Map<string, Promise<ActiveSyncedCatalog>>>();
+const loadGithubLiveCatalog = createScopedCatalogLoader();
 
 /** Prefix-override guard used by combo pre-check (same as handleSingleModelChat). */
 export function comboCheckProvider(
@@ -26,24 +23,6 @@ export function comboCheckProvider(
   if (providerId === modelInfo.provider) return modelInfo.provider;
   if (modelString.startsWith(providerId + "/")) return modelInfo.provider;
   return providerId;
-}
-
-function loadGithubLiveCatalog(
-  scope: object,
-  providerId: string,
-  loadCatalog: (id: string) => Promise<ActiveSyncedCatalog> = getActiveSyncedCatalog
-): Promise<ActiveSyncedCatalog> {
-  let byProvider = catalogByScope.get(scope);
-  if (!byProvider) {
-    byProvider = new Map();
-    catalogByScope.set(scope, byProvider);
-  }
-  let pending = byProvider.get(providerId);
-  if (!pending) {
-    pending = loadCatalog(providerId);
-    byProvider.set(providerId, pending);
-  }
-  return pending;
 }
 
 /**
@@ -58,7 +37,7 @@ export async function ghComboGate(
   scope: object,
   provider: string | null | undefined,
   resolvedModel: string,
-  loadCatalog?: (id: string) => Promise<ActiveSyncedCatalog>
+  loadCatalog?: CatalogLoader
 ): Promise<boolean | null> {
   if (!provider) return true;
   if (provider !== "github" && provider !== "gh") return null;

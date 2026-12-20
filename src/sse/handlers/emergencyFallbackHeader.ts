@@ -7,13 +7,10 @@ import {
   type EmergencyFallbackConfig,
   type FallbackResult,
 } from "@omniroute/open-sse/services/emergencyFallback.ts";
-import {
-  catalogContainsModel,
-  getActiveSyncedCatalog,
-  type ActiveSyncedCatalog,
-} from "@/lib/db/models/activeSyncedCatalog";
+import { catalogContainsModel, getActiveSyncedCatalog } from "@/lib/db/models/activeSyncedCatalog";
 import { OMNIROUTE_RESPONSE_HEADERS } from "@/shared/constants/headers";
 import * as log from "../utils/logger";
+import { createScopedCatalogLoader, type CatalogLoader } from "./scopedCatalogLoader";
 
 /**
  * Mark a response that was served by the budget-exhaustion emergency fallback
@@ -64,29 +61,9 @@ export function markEmergencyFallback(
   return withEmergencyFallbackHeader(response, fromModel, toModel);
 }
 
-type CatalogLoader = (providerId: string) => Promise<ActiveSyncedCatalog>;
-
-const catalogByScope = new WeakMap<object, Map<string, Promise<ActiveSyncedCatalog>>>();
+const loadScopedCatalog = createScopedCatalogLoader();
 const warnedAbsentTargets = new Set<string>();
 const warnedUnknownTargets = new Set<string>();
-
-function loadScopedCatalog(
-  scope: object,
-  providerId: string,
-  loadCatalog: CatalogLoader
-): Promise<ActiveSyncedCatalog> {
-  let byProvider = catalogByScope.get(scope);
-  if (!byProvider) {
-    byProvider = new Map();
-    catalogByScope.set(scope, byProvider);
-  }
-  let pending = byProvider.get(providerId);
-  if (!pending) {
-    pending = loadCatalog(providerId);
-    byProvider.set(providerId, pending);
-  }
-  return pending;
-}
 
 /** Test-only reset for the process-once warning sets. */
 export function resetEmergencyFallbackWarnForTest(): void {
