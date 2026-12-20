@@ -1,15 +1,41 @@
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
 
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "omniroute-music-"));
 
 const { handleMusicGeneration } = await import("../../open-sse/handlers/musicGeneration.ts");
 const { MUSIC_PROVIDERS } = await import("../../open-sse/config/musicRegistry.ts");
 
-function immediateTimeout(callback, _ms, ...args) {
+const fields = z.record(z.string(), z.unknown());
+const workflow = z.object({ prompt: z.record(z.string(), z.object({ inputs: fields })) });
+const geminiRequest = z.looseObject({
+  contents: z.array(z.object({ parts: z.array(z.object({ text: z.string() })) })),
+});
+const musicResponse = z.object({
+  success: z.literal(true),
+  data: z.object({ data: z.array(fields) }),
+});
+
+function assertFailure(result: unknown, status: number, pattern?: RegExp) {
+  const failure = z
+    .object({ success: z.literal(false), status: z.number(), error: z.unknown() })
+    .parse(result);
+  assert.equal(failure.status, status);
+  if (pattern) {
+    assert.ok(typeof failure.error === "string");
+    assert.match(failure.error, pattern);
+  }
+}
+
+function immediateTimeout<T extends unknown[]>(
+  callback: (...args: T) => void,
+  _ms: number,
+  ...args: T
+) {
   if (typeof callback === "function") callback(...args);
   return 0;
 }
@@ -21,9 +47,7 @@ test("handleMusicGeneration rejects invalid model strings", async () => {
     log: null,
   });
 
-  assert.equal(result.success, false);
-  assert.equal(result.status, 400);
-  assert.match(result.error, /Invalid music model/);
+  assertFailure(result, 400, /Invalid music model/);
 });
 
 test("handleMusicGeneration treats unknown provider prefixes as invalid music models", async () => {
@@ -33,18 +57,15 @@ test("handleMusicGeneration treats unknown provider prefixes as invalid music mo
     log: null,
   });
 
-  assert.equal(result.success, false);
-  assert.equal(result.status, 400);
-  assert.match(result.error, /Invalid music model: mystery\/model-1/);
+  assertFailure(result, 400, /Invalid music model: mystery\/model-1/);
 });
 
 test("handleMusicGeneration executes ComfyUI audio workflow and normalizes wav output", async () => {
   const originalFetch = globalThis.fetch;
-  const originalSetTimeout = globalThis.setTimeout;
-  let promptBody;
+  let promptBody: unknown;
 
-  globalThis.setTimeout = immediateTimeout;
-  globalThis.fetch = async (url, options = {}) => {
+  const timer = mock.method(globalThis, "setTimeout", immediateTimeout);
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
     const stringUrl = String(url);
 
     if (stringUrl === "http://localhost:8188/prompt") {
@@ -91,25 +112,26 @@ test("handleMusicGeneration executes ComfyUI audio workflow and normalizes wav o
       log: null,
     });
 
-    assert.equal(promptBody.prompt["4"].inputs.seconds, 18);
-    assert.equal(promptBody.prompt["5"].inputs.steps, 55);
-    assert.equal(promptBody.prompt["5"].inputs.cfg, 9);
-    assert.equal(promptBody.prompt["2"].inputs.text, "ambient synth");
-    assert.equal(promptBody.prompt["3"].inputs.text, "distortion");
-    assert.equal(result.success, true);
-    assert.deepEqual(result.data.data, [{ b64_json: "BQYH", format: "wav" }]);
+    const parsedBody = workflow.parse(promptBody);
+    assert.equal(parsedBody.prompt["4"].inputs.seconds, 18);
+    assert.equal(parsedBody.prompt["5"].inputs.steps, 55);
+    assert.equal(parsedBody.prompt["5"].inputs.cfg, 9);
+    assert.equal(parsedBody.prompt["2"].inputs.text, "ambient synth");
+    assert.equal(parsedBody.prompt["3"].inputs.text, "distortion");
+    const tracks = musicResponse.parse(result).data.data;
+    assert.deepEqual(tracks, [{ b64_json: "BQYH", format: "wav" }]);
   } finally {
     globalThis.fetch = originalFetch;
-    globalThis.setTimeout = originalSetTimeout;
+    timer.mock.restore();
   }
 });
 
 test("handleMusicGeneration polls KIE music tasks and returns audio URLs", async () => {
   const originalFetch = globalThis.fetch;
-  let createBody;
+  let createBody: unknown;
   let pollUrl = "";
 
-  globalThis.fetch = async (url, options = {}) => {
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
     const stringUrl = String(url);
 
     if (stringUrl === "https://api.kie.ai/api/v1/generate") {
@@ -149,14 +171,15 @@ test("handleMusicGeneration polls KIE music tasks and returns audio URLs", async
       log: null,
     });
 
-    assert.equal(createBody.model, "V4");
-    assert.equal(createBody.customMode, false);
-    assert.equal(createBody.instrumental, true);
-    assert.equal(createBody.prompt, "relaxing piano ambience");
+    const parsedBody = fields.parse(createBody);
+    assert.equal(parsedBody.model, "V4");
+    assert.equal(parsedBody.customMode, false);
+    assert.equal(parsedBody.instrumental, true);
+    assert.equal(parsedBody.prompt, "relaxing piano ambience");
     assert.match(pollUrl, /taskId=kie-music-task/);
-    assert.equal(result.success, true);
-    assert.equal(result.data.data[0].url, "https://example.com/kie-music.mp3");
-    assert.equal(result.data.data[0].format, "mp3");
+    const tracks = musicResponse.parse(result).data.data;
+    assert.equal(tracks[0].url, "https://example.com/kie-music.mp3");
+    assert.equal(tracks[0].format, "mp3");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -181,9 +204,7 @@ test("handleMusicGeneration rejects unsupported provider formats", async () => {
       log: null,
     });
 
-    assert.equal(result.success, false);
-    assert.equal(result.status, 400);
-    assert.match(result.error, /Unsupported music format: custom/);
+    assertFailure(result, 400, /Unsupported music format: custom/);
   } finally {
     if (originalProvider) {
       MUSIC_PROVIDERS.fakeprovider = originalProvider;
@@ -216,19 +237,16 @@ test("handleMusicGeneration returns unknown provider when registry lookup disapp
     log: null,
   });
 
-  assert.equal(result.success, false);
-  assert.equal(result.status, 400);
-  assert.match(result.error, /Unknown music provider: flakyprovider/);
+  assertFailure(result, 400, /Unknown music provider: flakyprovider/);
 });
 
 test("handleMusicGeneration returns provider errors for ComfyUI failures and logs defaults", async () => {
   const originalFetch = globalThis.fetch;
-  const originalSetTimeout = globalThis.setTimeout;
-  const logEntries = [];
-  let promptBody;
+  const logEntries: unknown[][] = [];
+  let promptBody: unknown;
 
-  globalThis.setTimeout = immediateTimeout;
-  globalThis.fetch = async (url, options = {}) => {
+  const timer = mock.method(globalThis, "setTimeout", immediateTimeout);
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
     const stringUrl = String(url);
 
     if (stringUrl === "http://localhost:8188/prompt") {
@@ -269,37 +287,37 @@ test("handleMusicGeneration returns provider errors for ComfyUI failures and log
       },
       credentials: null,
       log: {
-        info: (...args) => logEntries.push(["info", ...args]),
-        error: (...args) => logEntries.push(["error", ...args]),
+        info: (...args: unknown[]) => logEntries.push(["info", ...args]),
+        error: (...args: unknown[]) => logEntries.push(["error", ...args]),
       },
     });
 
-    assert.equal(promptBody.prompt["4"].inputs.seconds, 10);
-    assert.equal(promptBody.prompt["5"].inputs.steps, 100);
-    assert.equal(promptBody.prompt["5"].inputs.cfg, 7);
-    assert.equal(result.success, false);
-    assert.equal(result.status, 502);
-    assert.match(result.error, /ComfyUI fetch output failed \(500\)/);
+    const parsedBody = workflow.parse(promptBody);
+    assert.equal(parsedBody.prompt["4"].inputs.seconds, 10);
+    assert.equal(parsedBody.prompt["5"].inputs.steps, 100);
+    assert.equal(parsedBody.prompt["5"].inputs.cfg, 7);
+    assertFailure(result, 502, /ComfyUI fetch output failed \(500\)/);
     assert.deepEqual(
       logEntries.map((entry) => entry[0]),
       ["info", "error"]
     );
+    assert.ok(typeof logEntries[1][2] === "string");
     assert.match(logEntries[1][2], /comfyui error/i);
   } finally {
     globalThis.fetch = originalFetch;
-    globalThis.setTimeout = originalSetTimeout;
+    timer.mock.restore();
   }
 });
 
 test("handleMusicGeneration calls Gemini Lyria through :generateContent and normalizes inline audio", async () => {
   const originalFetch = globalThis.fetch;
-  let requestedUrl;
-  let requestedHeaders;
-  let requestedBody;
+  let requestedUrl: string | undefined;
+  let requestedHeaders: Headers | undefined;
+  let requestedBody: unknown;
 
-  globalThis.fetch = async (url, options = {}) => {
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
     requestedUrl = String(url);
-    requestedHeaders = options.headers;
+    requestedHeaders = new Headers(options.headers);
     requestedBody = JSON.parse(String(options.body || "{}"));
     return new Response(
       JSON.stringify({
@@ -331,11 +349,12 @@ test("handleMusicGeneration calls Gemini Lyria through :generateContent and norm
       requestedUrl,
       "https://generativelanguage.googleapis.com/v1beta/models/lyria-3-clip-preview:generateContent"
     );
-    assert.equal(requestedHeaders["x-goog-api-key"], "gemini-key");
-    assert.equal(requestedBody.contents[0].parts[0].text, "short calm piano loop");
-    assert.equal(requestedBody.generationConfig, undefined);
-    assert.equal(result.success, true);
-    assert.deepEqual(result.data.data, [{ b64_json: "SUQzAAA", format: "mp3" }]);
+    assert.equal(requestedHeaders?.get("x-goog-api-key"), "gemini-key");
+    const parsedBody = geminiRequest.parse(requestedBody);
+    assert.equal(parsedBody.contents[0].parts[0].text, "short calm piano loop");
+    assert.equal(parsedBody.generationConfig, undefined);
+    const tracks = musicResponse.parse(result).data.data;
+    assert.deepEqual(tracks, [{ b64_json: "SUQzAAA", format: "mp3" }]);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -357,9 +376,7 @@ test("handleMusicGeneration surfaces Gemini Lyria upstream errors without swallo
       log: null,
     });
 
-    assert.equal(result.success, false);
-    assert.equal(result.status, 404);
-    assert.match(result.error, /model not found/);
+    assertFailure(result, 404, /model not found/);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -368,9 +385,9 @@ test("handleMusicGeneration surfaces Gemini Lyria upstream errors without swallo
 test("handleMusicGeneration aborts the Gemini Lyria call with the client's request", async () => {
   const originalFetch = globalThis.fetch;
   const controller = new AbortController();
-  let upstreamSignal;
+  let upstreamSignal: RequestInit["signal"];
 
-  globalThis.fetch = async (_url, options = {}) => {
+  globalThis.fetch = async (_url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
     upstreamSignal = options.signal;
     controller.abort();
     throw Object.assign(new Error("This operation was aborted"), { name: "AbortError" });
@@ -385,8 +402,7 @@ test("handleMusicGeneration aborts the Gemini Lyria call with the client's reque
     });
 
     assert.equal(upstreamSignal, controller.signal);
-    assert.equal(result.success, false);
-    assert.equal(result.status, 499);
+    assertFailure(result, 499);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -408,8 +424,7 @@ test("handleMusicGeneration rejects a Gemini Lyria call without a key before rea
       log: null,
     });
 
-    assert.equal(result.success, false);
-    assert.equal(result.status, 401);
+    assertFailure(result, 401);
     assert.equal(upstreamCalls, 0);
   } finally {
     globalThis.fetch = originalFetch;
@@ -432,9 +447,7 @@ test("handleMusicGeneration reports a Gemini Lyria answer without audio as a 502
       log: null,
     });
 
-    assert.equal(result.success, false);
-    assert.equal(result.status, 502);
-    assert.match(result.error, /no audio content/);
+    assertFailure(result, 502, /no audio content/);
   } finally {
     globalThis.fetch = originalFetch;
   }
