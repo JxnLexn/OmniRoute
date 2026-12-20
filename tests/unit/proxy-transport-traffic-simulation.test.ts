@@ -18,9 +18,7 @@ const KEY_B = memory.proxyEgressKey(EGRESS_B);
 assert.ok(KEY_A && KEY_B && KEY_A !== KEY_B);
 
 function transportError() {
-  const err = new Error("fetch failed") as Error & { code?: string };
-  err.code = "UND_ERR_SOCKET";
-  return err;
+  return Object.assign(new Error("fetch failed"), { code: "UND_ERR_SOCKET" });
 }
 
 function failingUndici() {
@@ -33,8 +31,8 @@ function okUndici(body: string) {
   return async () => new Response(body, { status: 200 });
 }
 
-function withEnv(overrides, fn) {
-  const previous = new Map();
+function withEnv<T>(overrides: Record<string, string | undefined>, fn: () => Promise<T>) {
+  const previous = new Map<string, string | undefined>();
   for (const [key, value] of Object.entries(overrides)) {
     previous.set(key, process.env[key]);
     if (value === undefined) delete process.env[key];
@@ -88,6 +86,7 @@ async function failingAttempt() {
       )
     )
   );
+  assert.ok(KEY_A);
   const port = Number(KEY_A.split(":").pop());
   gateLog.push({ port, coincided: memory.__transportEvidenceSizeForTesting().successes > 0 });
   health.invalidateProxyHealth(`http://${EGRESS_A.host}:${EGRESS_A.port}`);
@@ -152,20 +151,21 @@ test("simulated traffic: a retried-then-recovered attempt records one success, n
 });
 
 test("simulated traffic: non-replayable body failure counts as one final failure", async () => {
-  const stream = new ReadableStream({
+  const stream = new ReadableStream<Uint8Array>({
     start(c) {
       c.enqueue(new Uint8Array([1]));
       c.close();
     },
   });
+  const options: RequestInit & { duplex: "half" } = {
+    method: "POST",
+    body: stream,
+    duplex: "half",
+  };
   await withEnv({ PROXY_SKIP_RECENTLY_FAILED: "true", OMNIROUTE_RETRY_BACKOFF_MS: "0" }, () =>
     runWithProxyContext(EGRESS_A, () =>
       assert.rejects(
-        proxyFetch(
-          "http://api.example.com/v1/chat",
-          { method: "POST", body: stream, duplex: "half" },
-          { undiciFetch: failingUndici() }
-        )
+        proxyFetch("http://api.example.com/v1/chat", options, { undiciFetch: failingUndici() })
       )
     )
   );
