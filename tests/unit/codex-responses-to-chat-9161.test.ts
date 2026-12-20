@@ -65,3 +65,14 @@ test("#9161 Responses target keeps the Responses token field", () => {
   assert.equal(body.max_output_tokens, 128);
   assert.equal(body.max_tokens, undefined);
 });
+
+test("Responses target preserves an explicit output limit over either Chat token field", () => {
+  for (const field of ["max_tokens", "max_completion_tokens"]) {
+    const body = sanitizeChatRequestBody(
+      { max_output_tokens: 128, [field]: 512 },
+      FORMATS.OPENAI,
+      FORMATS.OPENAI_RESPONSES
+    );
+    assert.equal(body.max_output_tokens, 128, field);
+  }
+});
