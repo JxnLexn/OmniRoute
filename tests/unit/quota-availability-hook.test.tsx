@@ -25,6 +25,7 @@ function fixture(cooling = false, durationMs = 2000, failQuota = false) {
   vi.setSystemTime(fetchedAt);
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   let fail = false;
+  let cooldownTimestamp: unknown;
   const requests: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -49,7 +50,7 @@ function fixture(cooling = false, durationMs = 2000, failQuota = false) {
       expect(input).toBe("/api/resilience/cooldowns");
       if (fail) return Response.json({ error: "synthetic failure" }, { status: 503 });
       return Response.json({
-        generatedAt: new Date().toISOString(),
+        generatedAt: cooldownTimestamp ?? new Date().toISOString(),
         connections: [
           {
             id: connection.id,
@@ -65,6 +66,9 @@ function fixture(cooling = false, durationMs = 2000, failQuota = false) {
   );
   return {
     requests,
+    setCooldownTimestamp(value: unknown) {
+      cooldownTimestamp = value;
+    },
     fail: () => {
       fail = true;
     },
@@ -96,6 +100,20 @@ it("ticks locally and polls both read-only summaries every 30 seconds", async ()
   await advance(300_000);
   expect(result.current.accounts[connection.id].status).toBe("ok");
   expect(f.requests.filter((x) => x === "/api/usage/availability")).toHaveLength(12);
+});
+it("keeps the previous cooldown on malformed timestamps and accepts a newer numeric timestamp", async () => {
+  const f = fixture(true, 120_000);
+  const { result } = renderHook(() => useAvailability(connections, quotaData, errors));
+  await advance(1);
+  const observedAt = () =>
+    displayAccount(result.current.accounts[connection.id], Date.now()).runtimeObservedAt;
+  expect(observedAt()).toBe("2099-01-01T00:00:00.000Z");
+  f.setCooldownTimestamp({ invalid: true });
+  await advance(30_000);
+  expect(observedAt()).toBe("2099-01-01T00:00:00.000Z");
+  f.setCooldownTimestamp(Date.parse(fetchedAt) + 60_000);
+  await advance(30_000);
+  expect(observedAt()).toBe("2099-01-01T00:01:00.000Z");
 });
 it("keeps successful cooldown summaries for 90s, then uses connection runtime evidence", async () => {
   const f = fixture();

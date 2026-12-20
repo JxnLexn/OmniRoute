@@ -20,6 +20,25 @@ import {
   type CooldownObservation,
 } from "./runtimeCooldown";
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isList(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
+function isSummary(
+  value: unknown
+): value is { generatedAt: string | number; connections: unknown[] } {
+  return (
+    isRecord(value) &&
+    isList(value.connections) &&
+    (typeof value.generatedAt === "string" || typeof value.generatedAt === "number") &&
+    Number.isFinite(parseRuntimeTimestamp(value.generatedAt))
+  );
+}
+
 async function readSummary(path: string) {
   const response = await fetchWithTimeout(path, {
     timeoutMs: 20_000,
@@ -27,19 +46,25 @@ async function readSummary(path: string) {
     cache: "no-store",
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response.json();
+  const data: unknown = await response.json();
+  if (!isSummary(data)) throw new Error("Invalid availability summary");
+  return data;
 }
-function validCooldown(row: HealthCooldown): boolean {
+
+function validCooldown(row: unknown): boolean {
   return (
-    !!row &&
+    isRecord(row) &&
     typeof row.id === "string" &&
+    typeof row.status === "string" &&
     ["terminal", "cooling_down", "model_locked", "unavailable", "healthy"].includes(row.status) &&
-    Array.isArray(row.lockouts) &&
+    isList(row.lockouts) &&
     row.lockouts.every(
-      (lock) => typeof lock.model === "string" && Number.isFinite(lock.remainingMs)
+      (lock) =>
+        isRecord(lock) && typeof lock.model === "string" && Number.isFinite(lock.remainingMs)
     )
   );
 }
+
 type CooldownSnapshot = {
   rows: Record<string, { cooldown: HealthCooldown; observedAt: string | number }>;
   observedAt?: string | number;
@@ -50,12 +75,7 @@ function useCooldownSummary(setNow: (value: number) => void) {
   const readCooldowns = useCallback(async () => {
     try {
       const data = await readSummary("/api/resilience/cooldowns");
-      if (
-        !Array.isArray(data.connections) ||
-        !data.connections.every(validCooldown) ||
-        !Number.isFinite(parseRuntimeTimestamp(data.generatedAt))
-      )
-        throw new Error("Invalid cooldown summary");
+      if (!data.connections.every(validCooldown)) throw new Error("Invalid cooldown summary");
       const receivedAt = Date.now();
       setSnapshot((previous) => {
         if (parseRuntimeTimestamp(data.generatedAt) <= parseRuntimeTimestamp(previous.observedAt))
@@ -68,7 +88,7 @@ function useCooldownSummary(setNow: (value: number) => void) {
                 ...cooldown,
                 isActive: typeof cooldown.isActive === "boolean" ? cooldown.isActive : undefined,
               },
-              observedAt: data.generatedAt as string | number,
+              observedAt: data.generatedAt,
             },
           ])
         );
@@ -93,8 +113,6 @@ function useQuotaSummary(setNow: (value: number) => void) {
     try {
       const data = (await readSummary("/api/usage/availability")) as QuotaAvailabilitySummary;
       if (
-        !Number.isFinite(parseRuntimeTimestamp(data.generatedAt)) ||
-        !Array.isArray(data.connections) ||
         !data.connections.every(
           (row) =>
             typeof row.id === "string" &&
@@ -155,7 +173,7 @@ function useCooldownObservations(
             observedAt
           );
           const old = previous.get(connection.id);
-          if (sameCooldown(old, cooldown)) next.set(connection.id, old!);
+          if (old && sameCooldown(old, cooldown)) next.set(connection.id, old);
           else if (cooldown.until > observedAt)
             next.set(connection.id, {
               until: cooldown.until,
@@ -231,10 +249,13 @@ export function useAvailability(
             error: errors[connection.id],
           };
           const observation = cooldownObservations.get(connection.id);
-          if (sameCooldown(observation, runtimeCooldownEvidence(connection, evidence, now))) {
-            evidence.cooldownObservedAt = observation!.observedAt;
-            evidence.cooldownDeadline = observation!.until;
-            evidence.cooldownStartedAt = observation!.startedAt;
+          if (
+            observation &&
+            sameCooldown(observation, runtimeCooldownEvidence(connection, evidence, now))
+          ) {
+            evidence.cooldownObservedAt = observation.observedAt;
+            evidence.cooldownDeadline = observation.until;
+            evidence.cooldownStartedAt = observation.startedAt;
           }
           return [
             connection.id,
