@@ -18,6 +18,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
+
+const healthResult = z.object({ results: z.array(z.object({ alive: z.boolean() })) });
+const batchResult = z.object({ updated: z.number(), status: z.enum(["active", "inactive"]) });
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-proxy-6246-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -81,9 +85,9 @@ test("auto-test does NOT deactivate a failing proxy by default", async () => {
   });
   const res = await autoTestPost(req);
   assert.equal(res.status, 200);
-  const body = await res.json();
+  const body = healthResult.parse(await res.json());
   // The probe reports it dead...
-  assert.equal(body.results?.[0]?.alive, false);
+  assert.equal(body.results[0].alive, false);
   // ...but the stored status is untouched (the regression flipped it to inactive).
   const after = await proxiesDb.getProxyById(p.id, { includeSecrets: false });
   assert.equal(after?.status, "active", "auto-test must not mutate proxy status by default");
@@ -115,38 +119,41 @@ test("auto-test still deactivates when PROXY_HEALTH_AUTO_DEACTIVATE=true (opt-in
 test("batch-activate bulk-enables multiple proxies (default status=active)", async () => {
   resetStorage();
   const a = await proxiesDb.createProxy({ name: "a", type: "http", host: "127.0.0.1", port: 8080 });
+  assert.ok(a?.id);
   const b = await proxiesDb.createProxy({ name: "b", type: "http", host: "127.0.0.1", port: 8081 });
-  await proxiesDb.updateProxy(a!.id, { status: "inactive" });
-  await proxiesDb.updateProxy(b!.id, { status: "inactive" });
+  assert.ok(b?.id);
+  await proxiesDb.updateProxy(a.id, { status: "inactive" });
+  await proxiesDb.updateProxy(b.id, { status: "inactive" });
 
   const req = new Request("http://localhost/api/settings/proxies/batch-activate", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ids: [a!.id, b!.id] }),
+    body: JSON.stringify({ ids: [a.id, b.id] }),
   });
   const res = await batchActivatePost(req);
   assert.equal(res.status, 200);
-  const body = await res.json();
+  const body = batchResult.parse(await res.json());
   assert.equal(body.updated, 2);
   assert.equal(body.status, "active");
-  assert.equal((await proxiesDb.getProxyById(a!.id, { includeSecrets: false }))?.status, "active");
-  assert.equal((await proxiesDb.getProxyById(b!.id, { includeSecrets: false }))?.status, "active");
+  assert.equal((await proxiesDb.getProxyById(a.id, { includeSecrets: false }))?.status, "active");
+  assert.equal((await proxiesDb.getProxyById(b.id, { includeSecrets: false }))?.status, "active");
 });
 
 test("batch-activate can bulk-disable with status=inactive", async () => {
   resetStorage();
   const a = await proxiesDb.createProxy({ name: "a", type: "http", host: "127.0.0.1", port: 8080 });
+  assert.ok(a?.id);
   const req = new Request("http://localhost/api/settings/proxies/batch-activate", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ids: [a!.id], status: "inactive" }),
+    body: JSON.stringify({ ids: [a.id], status: "inactive" }),
   });
   const res = await batchActivatePost(req);
   assert.equal(res.status, 200);
-  assert.equal(
-    (await proxiesDb.getProxyById(a!.id, { includeSecrets: false }))?.status,
-    "inactive"
-  );
+  const body = batchResult.parse(await res.json());
+  assert.equal(body.updated, 1);
+  assert.equal(body.status, "inactive");
+  assert.equal((await proxiesDb.getProxyById(a.id, { includeSecrets: false }))?.status, "inactive");
 });
 
 test("batch-activate rejects an empty ids array with 400", async () => {
