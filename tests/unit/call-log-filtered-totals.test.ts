@@ -3,6 +3,18 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { z } from "zod";
+
+const callRows = z.array(z.object({ id: z.string() }));
+const callPage = z.looseObject({
+  rows: callRows,
+  totals: z.record(z.string(), z.number().nullable()),
+});
+const filterOptions = z.object({
+  accountConnections: z.array(
+    z.strictObject({ id: z.string(), provider: z.string(), name: z.string() })
+  ),
+});
 
 const testDataDir = mkdtempSync(join(tmpdir(), "omniroute-log-totals-"));
 process.env.DATA_DIR = testDataDir;
@@ -48,20 +60,26 @@ function list(query: string) {
   return GET(new Request(`http://localhost/api/usage/call-logs?${query}`));
 }
 
+async function readPage(query: string) {
+  const response = await list(query);
+  assert.equal(response.status, 200);
+  return callPage.parse(await response.json());
+}
+
 test("connectionId selects exactly one connection without changing the array response", async () => {
   const response = await list("connectionId=conn-a&status=ok");
   assert.equal(response.status, 200);
-  const rows = await response.json();
+  const rows = callRows.parse(await response.json());
   assert.deepEqual(
-    rows.map((row: { id: string }) => row.id),
+    rows.map((row) => row.id),
     ["first", "second", "unpriced"]
   );
 });
 
 test("filtered totals cover every matching row on every page", async () => {
   const query = "connectionId=conn-a&provider=codex&status=ok&search=model-a&includeTotals=1";
-  const pageOne = await (await list(`${query}&limit=1`)).json();
-  const pageTwo = await (await list(`${query}&limit=1&offset=1`)).json();
+  const pageOne = await readPage(`${query}&limit=1`);
+  const pageTwo = await readPage(`${query}&limit=1&offset=1`);
   const expected = {
     count: 3,
     inputTokens: 100,
@@ -81,7 +99,7 @@ test("filtered totals cover every matching row on every page", async () => {
 });
 
 test("an empty filter result has zero totals and no latency averages", async () => {
-  const result = await (await list("connectionId=conn-unused&includeTotals=1")).json();
+  const result = await readPage("connectionId=conn-unused&includeTotals=1");
   assert.deepEqual(result, {
     rows: [],
     totals: {
@@ -102,7 +120,7 @@ test("an empty filter result has zero totals and no latency averages", async () 
 test("the filters endpoint exposes separate metadata-only options for homonyms", async () => {
   const response = await getOptions(new Request("http://localhost/api/usage/call-logs/filters"));
   assert.equal(response.status, 200);
-  const options = await response.json();
+  const options = filterOptions.parse(await response.json());
   assert.deepEqual(options.accountConnections, [
     { id: "conn-a", provider: "codex", name: "Same account" },
     { id: "conn-a-longer", provider: "codex", name: "Same account" },
