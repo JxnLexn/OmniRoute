@@ -108,3 +108,33 @@ test("translateRequest claude->openai for poe: image-only tool_result gets a tex
     ["image_url"]
   );
 });
+
+test("Poe leaves empty histories and turns without usable image parts untouched", () => {
+  const empty: Array<{ role: string; content: unknown }> = [];
+  assert.equal(ensurePoeUserTurnHasText(empty, "poe"), empty);
+  const messages = [
+    { role: "user", content: [] },
+    { role: "user", content: [null, "image", { type: "input_audio" }] },
+    { role: "assistant", content: [{ type: "image", source: IMG }] },
+  ];
+  assert.equal(ensurePoeUserTurnHasText(messages, "poe"), messages);
+});
+
+test("Poe adds one placeholder per image turn and preserves the original message history", () => {
+  const inputImage = { type: "input_image", image_url: IMG };
+  const image = { type: "image", source: { type: "url", url: IMG } };
+  const captioned = { role: "user", content: [image, { type: "text", text: "caption" }] };
+  const messages = [
+    { role: "user", content: [inputImage, image] },
+    captioned,
+    { role: "user", content: [image] },
+  ];
+  const original = structuredClone(messages);
+  const result = ensurePoeUserTurnHasText(messages, "poe");
+  const placeholder = { type: "text", text: POE_IMAGE_ONLY_TEXT_PLACEHOLDER };
+  assert.deepEqual(result[0].content, [placeholder, inputImage, image]);
+  assert.equal(result[1], captioned);
+  assert.deepEqual(result[2].content, [placeholder, image]);
+  assert.deepEqual(messages, original);
+  assert.equal(ensurePoeUserTurnHasText(result, "poe"), result);
+});
