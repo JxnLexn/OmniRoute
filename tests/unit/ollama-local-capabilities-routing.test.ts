@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-ollama-capabilities-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -28,7 +29,7 @@ function resetStorage() {
 }
 
 async function seedOllamaConnection(baseUrl = "http://127.0.0.1:11434/v1", priority = 1) {
-  return providersDb.createProviderConnection({
+  const connection = await providersDb.createProviderConnection({
     provider: "ollama-local",
     authType: "apikey",
     name: "Ollama test host",
@@ -38,6 +39,8 @@ async function seedOllamaConnection(baseUrl = "http://127.0.0.1:11434/v1", prior
     priority,
     providerSpecificData: { baseUrl },
   });
+  assert.ok(connection);
+  return connection;
 }
 
 test.beforeEach(resetStorage);
@@ -57,7 +60,7 @@ test("Ollama discovery maps /api/show capabilities into connection-scoped model 
   };
   const calledUrls: string[] = [];
 
-  globalThis.fetch = async (input, init = {}) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = String(input);
     calledUrls.push(url);
     if (url.endsWith("/v1/models")) {
@@ -66,8 +69,9 @@ test("Ollama discovery maps /api/show capabilities into connection-scoped model 
       });
     }
     if (url.endsWith("/api/show")) {
-      const body = JSON.parse(String(init.body || "{}")) as { model?: string };
-      return Response.json({ capabilities: showCapabilities[body.model || ""] || [] });
+      assert.ok(typeof init.body === "string");
+      const body = z.object({ model: z.string() }).parse(JSON.parse(init.body));
+      return Response.json({ capabilities: showCapabilities[body.model] || [] });
     }
     return new Response("not found", { status: 404 });
   };
@@ -76,16 +80,20 @@ test("Ollama discovery maps /api/show capabilities into connection-scoped model 
     new Request(`http://localhost/api/providers/${connection.id}/models?refresh=true`),
     { params: { id: connection.id } }
   );
-  const body = (await response.json()) as {
-    models: Array<{
-      id: string;
-      apiFormat?: string;
-      supportedEndpoints?: string[];
-      supportsVision?: boolean;
-      supportsTools?: boolean;
-      supportsThinking?: boolean;
-    }>;
-  };
+  const body = z
+    .object({
+      models: z.array(
+        z.object({
+          id: z.string(),
+          apiFormat: z.string().optional(),
+          supportedEndpoints: z.array(z.string()).optional(),
+          supportsVision: z.boolean().optional(),
+          supportsTools: z.boolean().optional(),
+          supportsThinking: z.boolean().optional(),
+        })
+      ),
+    })
+    .parse(await response.json());
 
   assert.equal(response.status, 200);
   assert.ok(calledUrls.some((url) => url.endsWith("/api/show")));
@@ -124,14 +132,24 @@ test("Ollama discovery maps /api/show capabilities into connection-scoped model 
   const catalogResponse = await v1ModelsCatalog.getUnifiedModelsResponse(
     new Request("http://localhost/v1/models")
   );
-  const catalog = (await catalogResponse.json()) as {
-    data: Array<{
-      id: string;
-      type?: string;
-      supported_endpoints?: string[];
-      capabilities?: Record<string, boolean>;
-    }>;
-  };
+  const catalog = z
+    .object({
+      data: z.array(
+        z.object({
+          id: z.string(),
+          type: z.string().optional(),
+          supported_endpoints: z.array(z.string()).optional(),
+          capabilities: z
+            .object({
+              vision: z.boolean().optional(),
+              tool_calling: z.boolean().optional(),
+              reasoning: z.boolean().optional(),
+            })
+            .optional(),
+        })
+      ),
+    })
+    .parse(await catalogResponse.json());
   const imageCatalogModel = catalog.data.find((model) => model.id.endsWith("/image-model"));
   assert.equal(imageCatalogModel?.type, "image");
   assert.deepEqual(imageCatalogModel?.supported_endpoints, ["images"]);
@@ -157,12 +175,12 @@ test("Ollama image model routes through its advertising connection", async () =>
   ]);
 
   let capturedUrl = "";
-  globalThis.fetch = async (input) => {
+  globalThis.fetch = async (input: RequestInfo | URL) => {
     capturedUrl = String(input);
     return Response.json({ data: [{ b64_json: "aW1hZ2U=" }] });
   };
 
-  const response = await imageRoute.POST(
+  const response: unknown = await imageRoute.POST(
     new Request("http://localhost/v1/images/generations", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -170,6 +188,7 @@ test("Ollama image model routes through its advertising connection", async () =>
     })
   );
 
+  assert.ok(response instanceof Response);
   assert.equal(response.status, 200, await response.text());
   assert.equal(capturedUrl, "http://127.0.0.1:11435/v1/images/generations");
 });
@@ -187,7 +206,7 @@ test("Ollama embedding model routes through its advertising connection", async (
   ]);
 
   let capturedUrl = "";
-  globalThis.fetch = async (input) => {
+  globalThis.fetch = async (input: RequestInfo | URL) => {
     capturedUrl = String(input);
     return Response.json({
       data: [{ object: "embedding", embedding: [0.1, 0.2], index: 0 }],
