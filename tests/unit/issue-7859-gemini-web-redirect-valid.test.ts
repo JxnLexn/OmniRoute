@@ -15,10 +15,26 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { z } from "zod";
+
 const { validateGeminiWebProvider } =
   await import("../../src/lib/providers/validation/webProvidersB.ts");
 
 const originalFetch = globalThis.fetch;
+
+const validationResult = z.object({
+  valid: z.boolean(),
+  error: z.string().nullable().optional(),
+  securityBlocked: z.boolean().optional(),
+});
+
+function redirectTo(location: string): typeof fetch {
+  return async (url: RequestInfo | URL) => {
+    const target = String(url);
+    if (!target.includes("gemini.google.com/app")) throw new Error(`unexpected fetch: ${target}`);
+    return new Response(null, { status: 302, headers: { location } });
+  };
+}
 
 test.afterEach(() => {
   globalThis.fetch = originalFetch;
@@ -30,61 +46,40 @@ test.afterEach(() => {
 // regression (public redirect must not fall through to the generic catch → invalid)
 // is still covered — by the non-ServiceLogin variant below.
 test("gemini-web validator: 302 redirect to ServiceLogin → expired session (#9407)", async () => {
-  globalThis.fetch = async (url) => {
-    const target = String(url);
-    if (target.includes("gemini.google.com/app")) {
-      return new Response(null, {
-        status: 302,
-        headers: { location: "https://accounts.google.com/ServiceLogin" },
-      });
-    }
-    throw new Error(`unexpected fetch: ${target}`);
-  };
+  globalThis.fetch = redirectTo("https://accounts.google.com/ServiceLogin");
 
-  const result = await validateGeminiWebProvider({
-    apiKey: "__Secure-1PSID=eyJvalidsession",
-  });
+  const result = validationResult.parse(
+    await validateGeminiWebProvider({
+      apiKey: "__Secure-1PSID=eyJvalidsession",
+    })
+  );
 
   assert.equal(result.valid, false);
   assert.match(result.error || "", /Session expired/i);
 });
 
 test("gemini-web validator: 302 redirect to a PUBLIC host → valid (regression #7859)", async () => {
-  globalThis.fetch = async (url) => {
-    const target = String(url);
-    if (target.includes("gemini.google.com/app")) {
-      return new Response(null, {
-        status: 302,
-        headers: { location: "https://accounts.google.com/signin/continue" },
-      });
-    }
-    throw new Error(`unexpected fetch: ${target}`);
-  };
+  globalThis.fetch = redirectTo("https://accounts.google.com/signin/continue");
 
-  const result = await validateGeminiWebProvider({
-    apiKey: "__Secure-1PSID=eyJvalidsession",
-  });
+  const result = validationResult.parse(
+    await validateGeminiWebProvider({
+      apiKey: "__Secure-1PSID=eyJvalidsession",
+    })
+  );
 
   assert.equal(result.valid, true);
   assert.equal(result.error, null);
 });
 
 test("gemini-web validator: 302 redirect to a PRIVATE host stays invalid (no SSRF)", async () => {
-  globalThis.fetch = async (url) => {
-    const target = String(url);
-    if (target.includes("gemini.google.com/app")) {
-      return new Response(null, {
-        status: 302,
-        headers: { location: "http://169.254.169.254/latest/meta-data/" },
-      });
-    }
-    throw new Error(`unexpected fetch: ${target}`);
-  };
+  globalThis.fetch = redirectTo("http://169.254.169.254/latest/meta-data/");
 
-  const result = await validateGeminiWebProvider({
-    apiKey: "__Secure-1PSID=eyJvalidsession",
-  });
+  const result = validationResult.parse(
+    await validateGeminiWebProvider({
+      apiKey: "__Secure-1PSID=eyJvalidsession",
+    })
+  );
 
   assert.equal(result.valid, false);
-  assert.equal((result as { securityBlocked?: boolean }).securityBlocked, true);
+  assert.equal(result.securityBlocked, true);
 });
