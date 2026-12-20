@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { z } from "zod";
 
 import { createChatPipelineHarness } from "../integration/_chatPipelineHarness.ts";
 
@@ -48,7 +49,7 @@ test("Antigravity missing-project 422 stays fail-closed without account cooldown
   assert(connection && typeof connection.id === "string");
 
   let bootstrapCalls = 0;
-  globalThis.fetch = async (input, init) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init);
     if (request.url !== BOOTSTRAP_URL) {
       throw new Error(`Unexpected external fetch: ${request.url}`);
@@ -69,14 +70,14 @@ test("Antigravity missing-project 422 stays fail-closed without account cooldown
       },
     })
   );
-  const payload = (await response.json()) as {
-    error?: { code?: string; type?: string; message?: string };
-  };
+  const payload = z
+    .object({ error: z.object({ code: z.string(), type: z.string() }) })
+    .parse(await response.json());
   const persisted = await providersDb.getProviderConnectionById(connection.id);
 
   assert.equal(response.status, 422);
-  assert.equal(payload.error?.code, "missing_project_id");
-  assert.equal(payload.error?.type, "oauth_missing_project_id");
+  assert.equal(payload.error.code, "missing_project_id");
+  assert.equal(payload.error.type, "oauth_missing_project_id");
   assert.equal(bootstrapCalls, 1);
   // #11284: a CONFIRMED missing project disables the account (recoverable,
   // not terminal) so selection rotates to healthy siblings — and
@@ -105,7 +106,7 @@ test("Antigravity BYOP account (onboardUser done, no project) returns fast 422 G
   assert(connection && typeof connection.id === "string");
 
   let onboardCalls = 0;
-  globalThis.fetch = async (input, init) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init);
     if (request.url.startsWith("https://oauth2.googleapis.com/token")) {
       // Token refresh during the attempt — answer it so the test focuses on BYOP.
@@ -145,14 +146,14 @@ test("Antigravity BYOP account (onboardUser done, no project) returns fast 422 G
       },
     })
   );
-  const payload = (await response.json()) as {
-    error?: { code?: string; type?: string; message?: string };
-  };
+  const payload = z
+    .object({ error: z.object({ message: z.string() }) })
+    .parse(await response.json());
 
   assert.equal(response.status, 422);
   // 422 is outside chatCore's 401/403 refresh-retry set, so the executor's
   // error body passes through untouched — the actionable message must survive.
-  assert.match(String(payload.error?.message), /GCP_PROJECT_REQUIRED/);
-  assert.match(String(payload.error?.message), /console\.cloud\.google\.com/);
+  assert.match(payload.error.message, /GCP_PROJECT_REQUIRED/);
+  assert.match(payload.error.message, /console\.cloud\.google\.com/);
   assert.equal(onboardCalls, 1, "onboardUser must be attempted exactly once (BYOP is cached)");
 });
