@@ -205,6 +205,7 @@ for (const format of [FORMATS.ANTIGRAVITY, FORMATS.GEMINI]) {
 test("buffered format fallback selects Gemini and retains cache-read usage", () => {
   const parsed = bufferedResponse({ cachedContentTokenCount: 17000 }, FORMATS.OPENAI);
   assert.equal(parsed.format, FORMATS.GEMINI);
+  assert.equal(parsed.body.model, "gemini-2.5-flash");
   const client = translateNonStreamingResponse(parsed.body, parsed.format, FORMATS.OPENAI);
   assert.equal(extractUsageFromResponse(client, "antigravity").cached_tokens, 17000);
 });
