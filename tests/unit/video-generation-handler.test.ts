@@ -1,9 +1,10 @@
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import dns from "node:dns";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
 
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "omniroute-video-"));
 
@@ -11,7 +12,27 @@ const { handleVideoGeneration } = await import("../../open-sse/handlers/videoGen
 const { VIDEO_PROVIDERS } = await import("../../open-sse/config/videoRegistry.ts");
 const { setPinnedFetchTestOverride } = await import("../../src/shared/network/remoteImageFetch.ts");
 
-function immediateTimeout(callback, _ms, ...args) {
+const fields = z.record(z.string(), z.unknown());
+const workflow = z.object({ prompt: z.record(z.string(), z.object({ inputs: fields })) });
+const videoResponse = z.object({
+  success: z.literal(true),
+  data: z.object({ data: z.array(fields) }),
+});
+const videoFailure = z.object({ success: z.literal(false), status: z.number(), error: z.string() });
+
+function captureRequest(url: Parameters<typeof fetch>[0], options: RequestInit = {}) {
+  return {
+    url: String(url),
+    headers: new Headers(options.headers),
+    body: fields.parse(JSON.parse(String(options.body))),
+  };
+}
+
+function immediateTimeout<T extends unknown[]>(
+  callback: (...args: T) => void,
+  _ms: number,
+  ...args: T
+) {
   if (typeof callback === "function") callback(...args);
   return 0;
 }
@@ -23,9 +44,9 @@ test("handleVideoGeneration rejects invalid model strings", async () => {
     log: null,
   });
 
-  assert.equal(result.success, false);
-  assert.equal(result.status, 400);
-  assert.match(result.error, /Invalid video model/);
+  const failure = videoFailure.parse(result);
+  assert.equal(failure.status, 400);
+  assert.match(failure.error, /Invalid video model/);
 });
 
 test("handleVideoGeneration treats unknown provider prefixes as invalid video models", async () => {
@@ -35,20 +56,17 @@ test("handleVideoGeneration treats unknown provider prefixes as invalid video mo
     log: null,
   });
 
-  assert.equal(result.success, false);
-  assert.equal(result.status, 400);
-  assert.match(result.error, /Invalid video model: mystery\/model-1/);
+  const failure = videoFailure.parse(result);
+  assert.equal(failure.status, 400);
+  assert.match(failure.error, /Invalid video model: mystery\/model-1/);
 });
 
 test("handleVideoGeneration routes SD WebUI payloads and normalizes mp4 output", async () => {
   const originalFetch = globalThis.fetch;
-  let captured;
+  let captured: ReturnType<typeof captureRequest> | undefined;
 
-  globalThis.fetch = async (url, options = {}) => {
-    captured = {
-      url: String(url),
-      body: JSON.parse(String(options.body || "{}")),
-    };
+  globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+    captured = captureRequest(...args);
 
     return new Response(
       JSON.stringify({
@@ -74,6 +92,7 @@ test("handleVideoGeneration routes SD WebUI payloads and normalizes mp4 output",
       log: null,
     });
 
+    assert.ok(captured);
     assert.equal(captured.url, "http://localhost:7860/animatediff/v1/generate");
     assert.deepEqual(captured.body, {
       prompt: "ocean wave",
@@ -85,8 +104,8 @@ test("handleVideoGeneration routes SD WebUI payloads and normalizes mp4 output",
       frames: 24,
       fps: 12,
     });
-    assert.equal(result.success, true);
-    assert.deepEqual(result.data.data, [{ b64_json: "bXA0LWJhc2U2NA==", format: "mp4" }]);
+    const videos = videoResponse.parse(result).data.data;
+    assert.deepEqual(videos, [{ b64_json: "bXA0LWJhc2U2NA==", format: "mp4" }]);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -94,10 +113,10 @@ test("handleVideoGeneration routes SD WebUI payloads and normalizes mp4 output",
 
 test("handleVideoGeneration polls KIE market tasks and returns video URLs", async () => {
   const originalFetch = globalThis.fetch;
-  let createBody;
+  let createBody: unknown;
   let pollUrl = "";
 
-  globalThis.fetch = async (url, options = {}) => {
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
     const stringUrl = String(url);
 
     if (stringUrl === "https://api.kie.ai/api/v1/jobs/createTask") {
@@ -137,12 +156,13 @@ test("handleVideoGeneration polls KIE market tasks and returns video URLs", asyn
       log: null,
     });
 
-    assert.equal(createBody.model, "kling-3.0/video");
-    assert.equal(createBody.input.prompt, "cinematic shot of neon city rain");
+    const creation = z.object({ model: z.string(), input: fields }).parse(createBody);
+    assert.equal(creation.model, "kling-3.0/video");
+    assert.equal(creation.input.prompt, "cinematic shot of neon city rain");
     assert.match(pollUrl, /taskId=kie-video-task/);
-    assert.equal(result.success, true);
-    assert.equal(result.data.data[0].url, "https://example.com/kie-video.mp4");
-    assert.equal(result.data.data[0].format, "mp4");
+    const videos = videoResponse.parse(result).data.data;
+    assert.equal(videos[0].url, "https://example.com/kie-video.mp4");
+    assert.equal(videos[0].format, "mp4");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -150,11 +170,10 @@ test("handleVideoGeneration polls KIE market tasks and returns video URLs", asyn
 
 test("handleVideoGeneration executes ComfyUI workflow and returns fetched output files", async () => {
   const originalFetch = globalThis.fetch;
-  const originalSetTimeout = globalThis.setTimeout;
-  let promptBody;
+  let promptBody: unknown;
 
-  globalThis.setTimeout = immediateTimeout;
-  globalThis.fetch = async (url, options = {}) => {
+  const timer = mock.method(globalThis, "setTimeout", immediateTimeout);
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
     const stringUrl = String(url);
 
     if (stringUrl === "http://localhost:8188/prompt") {
@@ -202,19 +221,20 @@ test("handleVideoGeneration executes ComfyUI workflow and returns fetched output
       log: null,
     });
 
+    const { prompt } = workflow.parse(promptBody);
     assert.equal(
-      promptBody.prompt["4"].inputs.width,
+      prompt["4"].inputs.width,
       720,
       "workflow should use parsed width for latent image"
     );
-    assert.equal(promptBody.prompt["4"].inputs.height, 480);
-    assert.equal(promptBody.prompt["4"].inputs.batch_size, 20);
-    assert.equal(promptBody.prompt["7"].inputs.fps, 10);
-    assert.equal(result.success, true);
-    assert.deepEqual(result.data.data, [{ b64_json: "AQIDBA==", format: "webp" }]);
+    assert.equal(prompt["4"].inputs.height, 480);
+    assert.equal(prompt["4"].inputs.batch_size, 20);
+    assert.equal(prompt["7"].inputs.fps, 10);
+    const videos = videoResponse.parse(result).data.data;
+    assert.deepEqual(videos, [{ b64_json: "AQIDBA==", format: "webp" }]);
   } finally {
     globalThis.fetch = originalFetch;
-    globalThis.setTimeout = originalSetTimeout;
+    timer.mock.restore();
   }
 });
 
@@ -241,9 +261,9 @@ test("handleVideoGeneration returns unknown provider when registry lookup disapp
     log: null,
   });
 
-  assert.equal(result.success, false);
-  assert.equal(result.status, 400);
-  assert.match(result.error, /Unknown video provider: flakyprovider/);
+  const failure = videoFailure.parse(result);
+  assert.equal(failure.status, 400);
+  assert.match(failure.error, /Unknown video provider: flakyprovider/);
 });
 
 test("handleVideoGeneration rejects unsupported provider formats", async () => {
@@ -265,9 +285,9 @@ test("handleVideoGeneration rejects unsupported provider formats", async () => {
       log: null,
     });
 
-    assert.equal(result.success, false);
-    assert.equal(result.status, 400);
-    assert.match(result.error, /Unsupported video format: custom-video/);
+    const failure = videoFailure.parse(result);
+    assert.equal(failure.status, 400);
+    assert.match(failure.error, /Unsupported video format: custom-video/);
   } finally {
     if (originalProvider) {
       VIDEO_PROVIDERS.fakeprovider = originalProvider;
@@ -279,14 +299,11 @@ test("handleVideoGeneration rejects unsupported provider formats", async () => {
 
 test("handleVideoGeneration normalizes SD WebUI image arrays and applies default dimensions", async () => {
   const originalFetch = globalThis.fetch;
-  const logEntries = [];
-  let captured;
+  const logEntries: unknown[][] = [];
+  let captured: ReturnType<typeof captureRequest> | undefined;
 
-  globalThis.fetch = async (url, options = {}) => {
-    captured = {
-      url: String(url),
-      body: JSON.parse(String(options.body || "{}")),
-    };
+  globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+    captured = captureRequest(...args);
 
     return new Response(
       JSON.stringify({
@@ -304,11 +321,12 @@ test("handleVideoGeneration normalizes SD WebUI image arrays and applies default
       },
       credentials: null,
       log: {
-        info: (...args) => logEntries.push(["info", ...args]),
-        error: (...args) => logEntries.push(["error", ...args]),
+        info: (...args: unknown[]) => logEntries.push(["info", ...args]),
+        error: (...args: unknown[]) => logEntries.push(["error", ...args]),
       },
     });
 
+    assert.ok(captured);
     assert.equal(captured.url, "http://localhost:7860/animatediff/v1/generate");
     assert.deepEqual(captured.body, {
       prompt: "forest path",
@@ -320,12 +338,13 @@ test("handleVideoGeneration normalizes SD WebUI image arrays and applies default
       frames: 16,
       fps: 8,
     });
-    assert.equal(result.success, true);
-    assert.deepEqual(result.data.data, [
+    const videos = videoResponse.parse(result).data.data;
+    assert.deepEqual(videos, [
       { b64_json: "ZnJhbWUtMQ==", format: "mp4" },
       { b64_json: "ZnJhbWUtMg==", format: "mp4" },
     ]);
     assert.equal(logEntries[0][0], "info");
+    assert.ok(typeof logEntries[0][2] === "string");
     assert.match(logEntries[0][2], /sdwebui\/animatediff-webui \(sdwebui\)/);
   } finally {
     globalThis.fetch = originalFetch;
@@ -334,7 +353,7 @@ test("handleVideoGeneration normalizes SD WebUI image arrays and applies default
 
 test("handleVideoGeneration returns SD WebUI upstream errors and logs them", async () => {
   const originalFetch = globalThis.fetch;
-  const logEntries = [];
+  const logEntries: unknown[][] = [];
 
   globalThis.fetch = async () => new Response("provider busy", { status: 503 });
 
@@ -346,18 +365,19 @@ test("handleVideoGeneration returns SD WebUI upstream errors and logs them", asy
       },
       credentials: null,
       log: {
-        info: (...args) => logEntries.push(["info", ...args]),
-        error: (...args) => logEntries.push(["error", ...args]),
+        info: (...args: unknown[]) => logEntries.push(["info", ...args]),
+        error: (...args: unknown[]) => logEntries.push(["error", ...args]),
       },
     });
 
-    assert.equal(result.success, false);
-    assert.equal(result.status, 503);
-    assert.equal(result.error, "provider busy");
+    const failure = videoFailure.parse(result);
+    assert.equal(failure.status, 503);
+    assert.equal(failure.error, "provider busy");
     assert.deepEqual(
       logEntries.map((entry) => entry[0]),
       ["info", "error"]
     );
+    assert.ok(typeof logEntries[1][2] === "string");
     assert.match(logEntries[1][2], /provider busy/);
   } finally {
     globalThis.fetch = originalFetch;
@@ -366,12 +386,11 @@ test("handleVideoGeneration returns SD WebUI upstream errors and logs them", asy
 
 test("handleVideoGeneration returns provider errors for ComfyUI failures and logs defaults", async () => {
   const originalFetch = globalThis.fetch;
-  const originalSetTimeout = globalThis.setTimeout;
-  const logEntries = [];
-  let promptBody;
+  const logEntries: unknown[][] = [];
+  let promptBody: unknown;
 
-  globalThis.setTimeout = immediateTimeout;
-  globalThis.fetch = async (url, options = {}) => {
+  const timer = mock.method(globalThis, "setTimeout", immediateTimeout);
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
     const stringUrl = String(url);
 
     if (stringUrl === "http://localhost:8188/prompt") {
@@ -412,52 +431,52 @@ test("handleVideoGeneration returns provider errors for ComfyUI failures and log
       },
       credentials: null,
       log: {
-        info: (...args) => logEntries.push(["info", ...args]),
-        error: (...args) => logEntries.push(["error", ...args]),
+        info: (...args: unknown[]) => logEntries.push(["info", ...args]),
+        error: (...args: unknown[]) => logEntries.push(["error", ...args]),
       },
     });
 
-    assert.equal(promptBody.prompt["4"].inputs.width, 512);
-    assert.equal(promptBody.prompt["4"].inputs.height, 512);
-    assert.equal(promptBody.prompt["4"].inputs.batch_size, 16);
-    assert.equal(promptBody.prompt["7"].inputs.fps, 8);
-    assert.equal(result.success, false);
-    assert.equal(result.status, 502);
-    assert.match(result.error, /ComfyUI fetch output failed \(500\)/);
+    const { prompt } = workflow.parse(promptBody);
+    assert.equal(prompt["4"].inputs.width, 512);
+    assert.equal(prompt["4"].inputs.height, 512);
+    assert.equal(prompt["4"].inputs.batch_size, 16);
+    assert.equal(prompt["7"].inputs.fps, 8);
+    const failure = videoFailure.parse(result);
+    assert.equal(failure.status, 502);
+    assert.match(failure.error, /ComfyUI fetch output failed \(500\)/);
     assert.deepEqual(
       logEntries.map((entry) => entry[0]),
       ["info", "error"]
     );
+    assert.ok(typeof logEntries[1][2] === "string");
     assert.match(logEntries[1][2], /comfyui error/i);
   } finally {
     globalThis.fetch = originalFetch;
-    globalThis.setTimeout = originalSetTimeout;
+    timer.mock.restore();
   }
 });
 
 test("handleVideoGeneration submits, polls and downloads Runway text-to-video tasks", async () => {
   const originalFetch = globalThis.fetch;
-  const originalSetTimeout = globalThis.setTimeout;
-  const seen = [];
+  const seen: string[] = [];
   let pollCount = 0;
 
-  globalThis.setTimeout = immediateTimeout;
+  const timer = mock.method(globalThis, "setTimeout", immediateTimeout);
   // The result download is SSRF-guarded: resolve the CDN host to a public TEST-NET address
   // and route the DNS-pinned connection back to this test's fetch mock.
-  const originalLookup = dns.promises.lookup;
-  (dns.promises as { lookup: unknown }).lookup = (async () => [
+  const lookup = mock.method(dns.promises, "lookup", async () => [
     { address: "203.0.113.40", family: 4 },
-  ]) as typeof dns.promises.lookup;
-  setPinnedFetchTestOverride((input, init) => globalThis.fetch(input, init));
-  globalThis.fetch = async (url, init = {}) => {
+  ]);
+  setPinnedFetchTestOverride((...args: Parameters<typeof fetch>) => globalThis.fetch(...args));
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], init: RequestInit = {}) => {
     const target = String(url);
-    seen.push({ url: target, init });
+    seen.push(target);
 
     if (target === "https://api.dev.runwayml.com/v1/text_to_video") {
-      const headers = init.headers as Record<string, string>;
-      const body = JSON.parse(String(init.body || "{}"));
-      assert.equal(headers.Authorization, "Bearer runway-key");
-      assert.equal(headers["X-Runway-Version"], "2024-11-06");
+      const headers = new Headers(init.headers);
+      const body = fields.parse(JSON.parse(String(init.body || "{}")));
+      assert.equal(headers.get("authorization"), "Bearer runway-key");
+      assert.equal(headers.get("X-Runway-Version"), "2024-11-06");
       assert.equal(body.model, "gen4.5");
       assert.equal(body.promptText, "cinematic sunrise");
       assert.equal(body.ratio, "1280:720");
@@ -501,32 +520,28 @@ test("handleVideoGeneration submits, polls and downloads Runway text-to-video ta
       log: null,
     });
 
-    assert.equal(result.success, true);
-    assert.deepEqual(result.data.data, [{ b64_json: "CQgHBg==", format: "mp4" }]);
-    assert.deepEqual(
-      seen.map((entry) => entry.url),
-      [
-        "https://api.dev.runwayml.com/v1/text_to_video",
-        "https://api.dev.runwayml.com/v1/tasks/task-runway-1",
-        "https://api.dev.runwayml.com/v1/tasks/task-runway-1",
-        "https://cdn.runway.dev/output-1.mp4",
-      ]
-    );
+    const videos = videoResponse.parse(result).data.data;
+    assert.deepEqual(videos, [{ b64_json: "CQgHBg==", format: "mp4" }]);
+    assert.deepEqual(seen, [
+      "https://api.dev.runwayml.com/v1/text_to_video",
+      "https://api.dev.runwayml.com/v1/tasks/task-runway-1",
+      "https://api.dev.runwayml.com/v1/tasks/task-runway-1",
+      "https://cdn.runway.dev/output-1.mp4",
+    ]);
   } finally {
     globalThis.fetch = originalFetch;
-    globalThis.setTimeout = originalSetTimeout;
-    (dns.promises as { lookup: unknown }).lookup = originalLookup;
+    timer.mock.restore();
+    lookup.mock.restore();
     setPinnedFetchTestOverride(undefined);
   }
 });
 
 test("handleVideoGeneration routes Runway image-to-video requests and can return output URLs", async () => {
   const originalFetch = globalThis.fetch;
-  const originalSetTimeout = globalThis.setTimeout;
-  let submittedBody;
+  let submittedBody: unknown;
 
-  globalThis.setTimeout = immediateTimeout;
-  globalThis.fetch = async (url, init = {}) => {
+  const timer = mock.method(globalThis, "setTimeout", immediateTimeout);
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], init: RequestInit = {}) => {
     const target = String(url);
 
     if (target === "https://api.dev.runwayml.com/v1/image_to_video") {
@@ -568,13 +583,11 @@ test("handleVideoGeneration routes Runway image-to-video requests and can return
       duration: 5,
       promptImage: "https://assets.example.com/frame.png",
     });
-    assert.equal(result.success, true);
-    assert.deepEqual(result.data.data, [
-      { url: "https://cdn.runway.dev/output-2.mp4", format: "mp4" },
-    ]);
+    const videos = videoResponse.parse(result).data.data;
+    assert.deepEqual(videos, [{ url: "https://cdn.runway.dev/output-2.mp4", format: "mp4" }]);
   } finally {
     globalThis.fetch = originalFetch;
-    globalThis.setTimeout = originalSetTimeout;
+    timer.mock.restore();
   }
 });
 
@@ -588,20 +601,16 @@ test("handleVideoGeneration rejects Runway models that require promptImage", asy
     log: null,
   });
 
-  assert.equal(result.success, false);
-  assert.equal(result.status, 400);
-  assert.match(result.error, /requires promptImage/i);
+  const failure = videoFailure.parse(result);
+  assert.equal(failure.status, 400);
+  assert.match(failure.error, /requires promptImage/i);
 });
 test("handleVideoGeneration uses OpenAI-compatible handler for resolved custom video providers", async () => {
   const originalFetch = globalThis.fetch;
-  let captured;
+  let captured: ReturnType<typeof captureRequest> | undefined;
 
-  globalThis.fetch = async (url, options = {}) => {
-    captured = {
-      url: String(url),
-      body: JSON.parse(String(options.body || "{}")),
-      headers: options.headers,
-    };
+  globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+    captured = captureRequest(...args);
 
     return new Response(
       JSON.stringify({
@@ -629,17 +638,16 @@ test("handleVideoGeneration uses OpenAI-compatible handler for resolved custom v
       log: null,
     });
 
-    assert.equal(result.success, true);
+    const videos = videoResponse.parse(result).data.data;
+    assert.ok(captured);
     assert.equal(captured.url, "https://custom.example.com/v1/videos/generations");
-    assert.equal(captured.headers.Authorization, "Bearer custom-video-key");
+    assert.equal(captured.headers.get("authorization"), "Bearer custom-video-key");
     assert.deepEqual(captured.body, {
       model: "super-video",
       prompt: "a cat playing piano",
       duration: 5,
     });
-    assert.deepEqual(result.data.data, [
-      { url: "https://custom.example.com/video.mp4", format: "mp4" },
-    ]);
+    assert.deepEqual(videos, [{ url: "https://custom.example.com/video.mp4", format: "mp4" }]);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -647,14 +655,10 @@ test("handleVideoGeneration uses OpenAI-compatible handler for resolved custom v
 
 test("handleVideoGeneration honors resolvedProvider for bare (prefix-less) custom video models", async () => {
   const originalFetch = globalThis.fetch;
-  let captured;
+  let captured: ReturnType<typeof captureRequest> | undefined;
 
-  globalThis.fetch = async (url, options = {}) => {
-    captured = {
-      url: String(url),
-      body: JSON.parse(String(options.body || "{}")),
-      headers: options.headers,
-    };
+  globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+    captured = captureRequest(...args);
 
     return new Response(
       JSON.stringify({
@@ -682,17 +686,16 @@ test("handleVideoGeneration honors resolvedProvider for bare (prefix-less) custo
       log: null,
     });
 
-    assert.equal(result.success, true);
+    const videos = videoResponse.parse(result).data.data;
+    assert.ok(captured);
     assert.equal(captured.url, "https://custom.example.com/v1/videos/generations");
-    assert.equal(captured.headers.Authorization, "Bearer custom-video-key");
+    assert.equal(captured.headers.get("authorization"), "Bearer custom-video-key");
     assert.deepEqual(captured.body, {
       model: "super-video",
       prompt: "a cat playing piano",
       duration: 5,
     });
-    assert.deepEqual(result.data.data, [
-      { url: "https://custom.example.com/bare.mp4", format: "mp4" },
-    ]);
+    assert.deepEqual(videos, [{ url: "https://custom.example.com/bare.mp4", format: "mp4" }]);
   } finally {
     globalThis.fetch = originalFetch;
   }
