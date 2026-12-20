@@ -5,13 +5,24 @@ import path from "node:path";
 
 import { localeParityOptions } from "../_helpers/localeParityMode.ts";
 
+function isMessageGroup(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function readMessages(locale: "en" | "pt-BR") {
+  const file = path.resolve("src/i18n/messages", `${locale}.json`);
+  const messages: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.ok(isMessageGroup(messages), `Expected a JSON object in ${file}`);
+  return messages;
+}
+
 function flatten(obj: Record<string, unknown>, prefix = ""): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const k of Object.keys(obj)) {
     const key = prefix ? `${prefix}.${k}` : k;
     const v = obj[k];
-    if (v && typeof v === "object" && !Array.isArray(v)) {
-      Object.assign(out, flatten(v as Record<string, unknown>, key));
+    if (isMessageGroup(v)) {
+      Object.assign(out, flatten(v, key));
     } else {
       out[key] = v;
     }
@@ -21,23 +32,27 @@ function flatten(obj: Record<string, unknown>, prefix = ""): Record<string, unkn
 
 describe("i18n pt-BR integrity", () => {
   it("should be a valid JSON file", () => {
-    const ptPath = path.resolve("src/i18n/messages/pt-BR.json");
-    const content = fs.readFileSync(ptPath, "utf8");
-    const json = JSON.parse(content);
-    assert.strictEqual(typeof json, "object");
-    assert.ok(json.common);
-    assert.ok(json.settings);
+    const json = readMessages("pt-BR");
+    assert.ok(isMessageGroup(json.common));
+    assert.ok(isMessageGroup(json.settings));
   });
 
   it("should contain critical keys for the dashboard", () => {
-    const ptPath = path.resolve("src/i18n/messages/pt-BR.json");
-    const json = JSON.parse(fs.readFileSync(ptPath, "utf8"));
-
-    // Critical keys we refactored
-    assert.ok(json.settings.routingAntigravitySignatureDesc);
-    assert.ok(json.agents.howToUseStep1);
-    assert.ok(json.cache.loadingCacheAria);
-    assert.ok(json.analytics.usageAnalyticsTitle);
+    const messages = readMessages("pt-BR");
+    for (const [group, key] of [
+      ["settings", "routingAntigravitySignatureDesc"],
+      ["agents", "howToUseStep1"],
+      ["cache", "loadingCacheAria"],
+      ["analytics", "usageAnalyticsTitle"],
+    ]) {
+      const section = messages[group];
+      assert.ok(isMessageGroup(section), `Missing message group: ${group}`);
+      const message = section[key];
+      assert.ok(
+        typeof message === "string" && message.length > 0,
+        `Missing message: ${group}.${key}`
+      );
+    }
   });
 
   // Regression guard for #6695: en.json gained 194 keys that were never
@@ -48,13 +63,8 @@ describe("i18n pt-BR integrity", () => {
   // Since 2026-11-13 a release-mode assertion: feature PRs add keys to en.json only and the
   // release refresh completes pt-BR (tests/_helpers/localeParityMode.ts).
   it("should contain every key present in en.json (no drift, #6695)", localeParityOptions(), () => {
-    const enPath = path.resolve("src/i18n/messages/en.json");
-    const ptPath = path.resolve("src/i18n/messages/pt-BR.json");
-    const en = JSON.parse(fs.readFileSync(enPath, "utf8"));
-    const pt = JSON.parse(fs.readFileSync(ptPath, "utf8"));
-
-    const enFlat = flatten(en);
-    const ptFlat = flatten(pt);
+    const enFlat = flatten(readMessages("en"));
+    const ptFlat = flatten(readMessages("pt-BR"));
 
     const missing = Object.keys(enFlat).filter((k) => !(k in ptFlat));
 
