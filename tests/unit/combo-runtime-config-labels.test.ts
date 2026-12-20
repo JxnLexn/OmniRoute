@@ -67,4 +67,29 @@ describe("runtimeConfigLabel", () => {
     assert.equal(humanizeRuntimeConfigKey(""), "");
     assert.equal(humanizeRuntimeConfigKey("x"), "X");
   });
+
+  test("a failed message lookup falls back to readable words with the unit intact", () => {
+    const lookups: string[] = [];
+    const t = translator({});
+    t.has = (key: string) => {
+      lookups.push(key);
+      throw new Error("Message lookup failed");
+    };
+
+    assert.equal(runtimeConfigLabel("APIRequestTimeoutMs", t), "API request timeout (ms)");
+    assert.deepEqual(lookups, ["runtimeConfigLabel.APIRequestTimeoutMs"]);
+  });
+
+  test("a formatting error affects only the failing label", () => {
+    const t = Object.assign(
+      (key: string) => {
+        if (key === "runtimeConfigLabel.cacheTTL") throw new Error("Invalid message");
+        return "Scoring weights";
+      },
+      { has: () => true }
+    );
+
+    assert.equal(runtimeConfigLabel("cacheTTL", t), "Cache TTL");
+    assert.equal(runtimeConfigLabel("weights", t), "Scoring weights");
+  });
 });
