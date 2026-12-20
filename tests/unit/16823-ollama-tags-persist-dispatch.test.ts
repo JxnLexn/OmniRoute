@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { z } from "zod";
+
 import { createChatPipelineHarness } from "../integration/_chatPipelineHarness.ts";
 
 const harness = await createChatPipelineHarness("16823-ollama-native");
@@ -46,6 +48,7 @@ let connectionId: string;
 test.beforeEach(async () => {
   await harness.resetStorage();
   const connection = await seedConnection("ollama-cloud");
+  assert.ok(connection);
   connectionId = connection.id;
   const config = PROVIDER_MODELS_CONFIG["ollama-cloud"];
   assert.equal(config.url, "https://ollama.com/api/tags");
@@ -55,7 +58,7 @@ test.beforeEach(async () => {
 test.after(() => harness.cleanup());
 
 test("tags parser, normalization and database reopen preserve all 23 native IDs", async () => {
-  const parsed = PROVIDER_MODELS_CONFIG["ollama-cloud"].parseResponse(tags);
+  const parsed: unknown = PROVIDER_MODELS_CONFIG["ollama-cloud"].parseResponse(tags);
   assert.deepEqual(
     normalizeDiscoveredModels(parsed, "ollama-cloud").map((m) => m.id),
     TAG_IDS
@@ -70,14 +73,15 @@ test("tags parser, normalization and database reopen preserve all 23 native IDs"
 
 async function dispatch(
   address: string
-): Promise<{ response: Response; bodies: Record<string, unknown>[] }> {
-  const bodies: Record<string, unknown>[] = [];
-  globalThis.fetch = async (url, init) => {
-    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+): Promise<{ response: Response; bodies: { model: string }[] }> {
+  const bodies: { model: string }[] = [];
+  globalThis.fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
+    assert.ok(typeof init?.body === "string");
+    const body = z.object({ model: z.string() }).parse(JSON.parse(init.body));
     bodies.push(body);
     // The discovered ID must survive dispatch through either Ollama Cloud transport.
     if (String(url) === "https://ollama.com/v1/chat/completions") {
-      return buildOpenAIResponse("pong", String(body.model));
+      return buildOpenAIResponse("pong", body.model);
     }
     assert.equal(String(url), "https://ollama.com/api/chat");
     return Response.json({
@@ -95,10 +99,20 @@ async function dispatch(
   return { response, bodies };
 }
 
+const modelInfo = z.object({
+  provider: z.string(),
+  model: z.string(),
+  errorMessage: z.string().nullish(),
+});
+
 for (const prefix of ["ollama-cloud", "ollamacloud"]) {
   test(`${prefix}/gpt-oss:120b remains available in its fresh persisted catalog`, async () => {
-    const info = await getModelInfo(`${prefix}/gpt-oss:120b`);
-    assert.equal(info.provider, "ollama-cloud", info.errorMessage);
+    const info = modelInfo.parse(await getModelInfo(`${prefix}/gpt-oss:120b`));
+    assert.equal(
+      info.provider,
+      "ollama-cloud",
+      info.errorMessage ?? "Expected the Ollama Cloud provider"
+    );
     assert.equal(info.model, "gpt-oss:120b");
   });
 
@@ -135,12 +149,13 @@ test("control: disabling cross-proxy compatibility restores native gpt-oss dispa
 test("control: the active catalog still rejects an unavailable native ID before dispatch", async () => {
   const { response, bodies } = await dispatch("ollama-cloud/unavailable-fixture:999b");
   assert.equal(response.status, 404);
-  assert.equal((await response.json()).error?.code, "model_not_found");
+  const body = z.object({ error: z.object({ code: z.string() }) }).parse(await response.json());
+  assert.equal(body.error.code, "model_not_found");
   assert.equal(bodies.length, 0);
 });
 
 test("control: NVIDIA still requires cross-proxy dialect normalization", async () => {
-  const info = await getModelInfoCore("nvidia/gpt-oss:120b", {});
+  const info = modelInfo.parse(await getModelInfoCore("nvidia/gpt-oss:120b", {}));
   assert.equal(info.provider, "nvidia");
   assert.equal(info.model, "openai/gpt-oss-120b");
 });
