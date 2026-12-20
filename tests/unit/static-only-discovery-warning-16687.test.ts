@@ -4,6 +4,8 @@ import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { z } from "zod";
+
 const dataDir = mkdtempSync(join(tmpdir(), "omni-static-discovery-16687-"));
 process.env.DATA_DIR = dataDir;
 process.env.APP_LOG_TO_FILE = "false";
@@ -19,8 +21,15 @@ const originalFetch = globalThis.fetch;
 const noAdapterWarning =
   "Model discovery is not configured for this provider — using local catalog";
 
+const discoveryResponse = z.looseObject({
+  source: z.string(),
+  intentional: z.boolean().optional(),
+  warning: z.string().optional(),
+  models: z.array(z.looseObject({ id: z.string() })),
+});
+
 async function connection(provider: string) {
-  return createProviderConnection({
+  const stored = await createProviderConnection({
     provider,
     authType: "apikey",
     name: `${provider} test`,
@@ -28,7 +37,10 @@ async function connection(provider: string) {
     isActive: true,
     providerSpecificData: { autoFetchModels: true },
   });
+  assert.ok(stored && typeof stored.id === "string");
+  return stored;
 }
+
 function refresh(id: string) {
   return GET(new Request(`http://localhost/api/providers/${id}/models?refresh=true`), {
     params: { id },
@@ -57,7 +69,7 @@ for (const provider of ["ideogram", "grok-web"]) {
       return new Response("unexpected", { status: 500 });
     };
     const response = await refresh(stored.id);
-    const body = await response.json();
+    const body = discoveryResponse.parse(await response.json());
     assert.equal(response.status, 200);
     assert.equal(body.source, "local_catalog");
     assert.equal(body.intentional, true);
@@ -80,16 +92,17 @@ for (const provider of ["ideogram", "grok-web"]) {
 test("configured discovery failure retains its API-unavailable warning", async () => {
   const stored = await connection("openai");
   const urls: string[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     urls.push(String(url));
     return new Response("upstream unavailable", { status: 500 });
   };
   const response = await refresh(stored.id);
-  const body = await response.json();
+  const body = discoveryResponse.parse(await response.json());
   assert.equal(response.status, 200);
   assert.equal(body.source, "local_catalog");
   assert.ok(urls.length > 0);
   assert.ok(urls.every((url) => url === "https://api.openai.com/v1/models"));
+  assert.ok(typeof body.warning === "string");
   assert.match(body.warning, /API unavailable/);
   assert.notEqual(body.intentional, true);
   assert.equal(isDegradedDiscovery(body), true);
@@ -98,16 +111,16 @@ test("configured discovery failure retains its API-unavailable warning", async (
 test("configured successful discovery remains live and warning-free", async () => {
   const stored = await connection("openai");
   const urls: string[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     urls.push(String(url));
     return Response.json({ data: [{ id: "gpt-4.1", object: "model" }] });
   };
   const response = await refresh(stored.id);
-  const body = await response.json();
+  const body = discoveryResponse.parse(await response.json());
   assert.equal(response.status, 200);
   assert.equal(body.source, "api");
   assert.deepEqual(urls, ["https://api.openai.com/v1/models"]);
-  assert.ok(body.models.some((model: { id: string }) => model.id === "gpt-4.1"));
+  assert.ok(body.models.some((model) => model.id === "gpt-4.1"));
   assert.equal(body.warning, undefined);
   assert.equal(extractImportWarning(body), null);
   assert.equal(isDegradedDiscovery(body), false);
