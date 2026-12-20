@@ -4,7 +4,33 @@
 // client (open-sse/utils/segmindClient.ts) — see that module for the wire
 // shape (x-api-key auth, raw image bytes response, no JSON envelope).
 
-import { isSegmindFailure, segmindRequest } from "../../../utils/segmindClient.ts";
+import {
+  isSegmindFailure,
+  segmindRequest,
+  type SegmindLogger,
+} from "../../../utils/segmindClient.ts";
+
+type SegmindImageRequest = {
+  model: string;
+  provider: string;
+  providerConfig: { baseUrl: string };
+  body: Record<string, unknown>;
+  credentials?: { apiKey?: string; accessToken?: string } | null;
+  log?: SegmindLogger | null;
+};
+
+type SegmindImageBody = {
+  prompt: string;
+  width: number;
+  height: number;
+  samples: number;
+  negative_prompt?: string;
+  seed?: number;
+};
+
+type SegmindImageResult =
+  | { success: true; data: { created: number; data: ReturnType<typeof formatSegmindImage>[] } }
+  | { success: false; status: number; error: string };
 
 function parseSegmindSize(size: unknown): { width: number; height: number } {
   if (typeof size === "string" && size.includes("x")) {
@@ -18,7 +44,7 @@ function parseSegmindSize(size: unknown): { width: number; height: number } {
 
 function buildSegmindImageBody(body: Record<string, unknown>, prompt: string) {
   const { width, height } = parseSegmindSize(body.size);
-  const upstreamBody: Record<string, unknown> = {
+  const upstreamBody: SegmindImageBody = {
     prompt,
     width,
     height,
@@ -29,7 +55,12 @@ function buildSegmindImageBody(body: Record<string, unknown>, prompt: string) {
   return upstreamBody;
 }
 
-function formatSegmindImage(buffer: Buffer, contentType: string, prompt: string, wantsB64: boolean) {
+function formatSegmindImage(
+  buffer: Buffer,
+  contentType: string,
+  prompt: string,
+  wantsB64: boolean
+) {
   const base64 = buffer.toString("base64");
   if (wantsB64) return { b64_json: base64, revised_prompt: prompt };
   const mimeType = contentType.startsWith("image/") ? contentType : "image/jpeg";
@@ -43,7 +74,7 @@ export async function handleSegmindImageGeneration({
   body,
   credentials,
   log,
-}) {
+}: SegmindImageRequest): Promise<SegmindImageResult> {
   const token = credentials?.apiKey || credentials?.accessToken || "";
   const prompt = typeof body.prompt === "string" ? body.prompt : String(body.prompt ?? "");
   const upstreamBody = buildSegmindImageBody(body, prompt);
