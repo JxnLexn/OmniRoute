@@ -647,3 +647,25 @@ test("small request-vector costs accumulate before six-decimal rounding", async 
   assert.equal(result.totalCostUsd, 0.000001);
   assert.equal(result.rows[0].models[0].costUsd, 0.000001);
 });
+
+test("equally ranked weekly quotas prefer the earlier reset and retain the first exact tie", async () => {
+  const resetAt = "2026-07-02T12:00:00.000Z";
+  providerLimits.setProviderLimitsCache("illustrative-connection", {
+    quotas: {
+      "weekly (later)": { remainingPercentage: 10, resetAt: "2026-07-03T12:00:00.000Z" },
+      "weekly (first)": { remainingPercentage: 75, resetAt },
+      "weekly (second)": { remainingPercentage: 50, resetAt },
+      "weekly (7d)": { remainingPercentage: 0, resetAt: new Date(fixtureNow).toISOString() },
+    },
+    plan: null,
+    message: null,
+    fetchedAt: new Date(fixtureNow).toISOString(),
+  });
+  await saveFixture("illustrative-tie", { input: 50 }, 3);
+  const result = await fixtureBreakdown();
+  assert.equal(result.quotaName, "weekly (first)");
+  assert.equal(result.windowResetAt, resetAt);
+  assert.equal(result.quotaUsedPercent, 25);
+  assert.equal(result.totalCostUsd, 3);
+  assert.equal(result.estimatedFullQuotaUsd, 12);
+});

@@ -181,6 +181,39 @@ function scoreWeeklyQuota(name: string): number {
   return score;
 }
 
+type WeeklyQuota = {
+  score: number;
+  connectionId: string;
+  resetMs: number;
+  quotaName: string;
+  quotaUsedPercent: number | null;
+  quotaRemainingPercent: number | null;
+};
+
+function weeklyQuotaCandidate(
+  connectionId: string,
+  name: string,
+  rawQuota: unknown,
+  nowMs: number
+): WeeklyQuota | null {
+  const score = scoreWeeklyQuota(name);
+  if (!Number.isFinite(score)) return null;
+  const quota = toRecord(rawQuota);
+  const resetMs = parseResetAt(quota.resetAt, nowMs);
+  if (resetMs === null) return null;
+  const remainingPercent = getRemainingPercent(quota);
+  const usedPercent =
+    remainingPercent === null ? null : Math.max(0, Math.min(100, 100 - remainingPercent));
+  return {
+    score,
+    connectionId,
+    resetMs,
+    quotaName: name,
+    quotaUsedPercent: usedPercent,
+    quotaRemainingPercent: remainingPercent,
+  };
+}
+
 function selectWeeklyWindow(
   provider: string,
   connectionId: string | null,
@@ -198,39 +231,18 @@ function selectWeeklyWindow(
     ? [[connectionId, getProviderLimitsCache(connectionId)] as const]
     : Object.entries(getAllProviderLimitsCache());
 
-  let selected: {
-    score: number;
-    connectionId: string;
-    resetMs: number;
-    quotaName: string;
-    quotaUsedPercent: number | null;
-    quotaRemainingPercent: number | null;
-  } | null = null;
-
+  let selected: WeeklyQuota | null = null;
   for (const [entryConnectionId, cache] of cacheEntries) {
     const quotas = toRecord(cache?.quotas);
     for (const [name, rawQuota] of Object.entries(quotas)) {
-      const score = scoreWeeklyQuota(name);
-      if (!Number.isFinite(score)) continue;
-      const quota = toRecord(rawQuota);
-      const resetMs = parseResetAt(quota.resetAt, nowMs);
-      if (resetMs === null) continue;
-      const remainingPercent = getRemainingPercent(quota);
-      const usedPercent =
-        remainingPercent === null ? null : Math.max(0, Math.min(100, 100 - remainingPercent));
+      const candidate = weeklyQuotaCandidate(entryConnectionId, name, rawQuota, nowMs);
+      if (!candidate) continue;
       if (
         !selected ||
-        score > selected.score ||
-        (score === selected.score && resetMs < selected.resetMs)
+        candidate.score > selected.score ||
+        (candidate.score === selected.score && candidate.resetMs < selected.resetMs)
       ) {
-        selected = {
-          score,
-          connectionId: entryConnectionId,
-          resetMs,
-          quotaName: name,
-          quotaUsedPercent: usedPercent,
-          quotaRemainingPercent: remainingPercent,
-        };
+        selected = candidate;
       }
     }
   }
@@ -396,6 +408,116 @@ async function buildApiKeyCostAllocations(args: {
   return { costs: calculatedCosts, unpriced };
 }
 
+function createApiKeyAggregate(
+  apiKeyKey: string,
+  apiKeyId: string | null,
+  displayName: string
+): ProviderWindowCostAggregateRow {
+  let limitUsd: number | null = null;
+  let limitPeriod: string | null = null;
+  let budgetResetAt: string | null = null;
+  if (apiKeyId) {
+    const summary = getCostSummary(apiKeyId);
+    if (summary.activeLimitUsd > 0) {
+      limitUsd = summary.activeLimitUsd;
+      limitPeriod = summary.resetInterval;
+      budgetResetAt =
+        typeof summary.nextResetAt === "number" && Number.isFinite(summary.nextResetAt)
+          ? new Date(summary.nextResetAt).toISOString()
+          : null;
+    }
+  }
+
+  return {
+    apiKeyKey,
+    apiKeyId,
+    apiKeyName: displayName,
+    requests: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    costUsd: 0,
+    limitUsd,
+    unpricedRequests: 0,
+    limitPeriod,
+    limitUsedPercent: null,
+    budgetResetAt,
+    lastUsed: null,
+    models: [],
+    modelMap: new Map(),
+  };
+}
+
+function accumulateUsage(
+  aggregate: ProviderWindowCostAggregateRow,
+  groups: AggregatedUsageCostRow[],
+  groupCosts: Awaited<ReturnType<typeof buildApiKeyCostAllocations>>
+): void {
+  groups.forEach((row, index) => {
+    const costUsd = groupCosts.costs[index] ?? 0;
+    const unpricedRequests = groupCosts.unpriced[index] ?? 0;
+    aggregate.unpricedRequests += unpricedRequests;
+    aggregate.requests += toNumber(row.requests);
+    aggregate.promptTokens += toNumber(row.promptTokens);
+    aggregate.completionTokens += toNumber(row.completionTokens);
+    aggregate.totalTokens += toNumber(row.totalTokens);
+    aggregate.costUsd += costUsd;
+    if (!aggregate.lastUsed || (row.lastUsed && row.lastUsed > aggregate.lastUsed)) {
+      aggregate.lastUsed = row.lastUsed || aggregate.lastUsed;
+    }
+
+    const modelKey = `${row.provider}\0${row.model}\0${row.serviceTier}`;
+    const model = aggregate.modelMap.get(modelKey) ?? {
+      model: row.model,
+      provider: row.provider,
+      serviceTier: row.serviceTier,
+      requests: 0,
+      totalTokens: 0,
+      costUsd: 0,
+      unpricedRequests: 0,
+    };
+    model.requests += toNumber(row.requests);
+    model.totalTokens += toNumber(row.totalTokens);
+    model.costUsd += costUsd;
+    model.unpricedRequests += unpricedRequests;
+    aggregate.modelMap.set(modelKey, model);
+  });
+}
+
+function finalizeBreakdownRows(byApiKey: Map<string, ProviderWindowCostAggregateRow>) {
+  return Array.from(byApiKey.values())
+    .map((row) => {
+      const limitUsedPercent =
+        row.limitUsd && row.limitUsd > 0 ? roundPercent((row.costUsd / row.limitUsd) * 100) : null;
+      const models = Array.from(row.modelMap.values())
+        .map((model) => ({ ...model, costUsd: roundUsd(model.costUsd) }))
+        .sort((left, right) => right.costUsd - left.costUsd);
+      const { modelMap, ...publicRow } = row;
+      void modelMap;
+      return {
+        ...publicRow,
+        costUsd: roundUsd(row.costUsd),
+        limitUsedPercent,
+        models,
+      };
+    })
+    .sort((left, right) => right.costUsd - left.costUsd);
+}
+
+function resolveApiKeyLabel(
+  first: AggregatedUsageCostRow,
+  currentApiKeyNames: ReadonlyMap<string, string>
+) {
+  const apiKeyId = first.apiKeyId || null;
+  const apiKeyName = first.apiKeyName || null;
+  const displayName =
+    (apiKeyId ? currentApiKeyNames.get(apiKeyId) : null) ||
+    apiKeyName ||
+    apiKeyId ||
+    "Unattributed";
+  return { apiKeyId, displayName };
+}
+
 export async function getProviderWindowCostBreakdown({
   provider,
   connectionId = null,
@@ -434,101 +556,15 @@ export async function getProviderWindowCostBreakdown({
   // Carry batch progress across keys; small keys must not restart the yield threshold.
   const pricingBatch = { processed: 0 };
   for (const [apiKeyKey, groups] of groupsByApiKey.entries()) {
-    const first = groups[0];
-    const apiKeyId = first.apiKeyId || null;
-    const apiKeyName = first.apiKeyName || null;
-    const displayName =
-      (apiKeyId ? currentApiKeyNames.get(apiKeyId) : null) ||
-      apiKeyName ||
-      apiKeyId ||
-      "Unattributed";
+    const { apiKeyId, displayName } = resolveApiKeyLabel(groups[0], currentApiKeyNames);
     const groupCosts = await buildApiKeyCostAllocations({ groups, pricingBatch });
 
-    let limitUsd: number | null = null;
-    let limitPeriod: string | null = null;
-    let budgetResetAt: string | null = null;
-    if (apiKeyId) {
-      const summary = getCostSummary(apiKeyId);
-      if (summary.activeLimitUsd > 0) {
-        limitUsd = summary.activeLimitUsd;
-        limitPeriod = summary.resetInterval;
-        budgetResetAt =
-          typeof summary.nextResetAt === "number" && Number.isFinite(summary.nextResetAt)
-            ? new Date(summary.nextResetAt).toISOString()
-            : null;
-      }
-    }
-
-    const aggregate: ProviderWindowCostAggregateRow = {
-      apiKeyKey,
-      apiKeyId,
-      apiKeyName: displayName,
-      requests: 0,
-      promptTokens: 0,
-      completionTokens: 0,
-      totalTokens: 0,
-      costUsd: 0,
-      limitUsd,
-      unpricedRequests: 0,
-      limitPeriod,
-      limitUsedPercent: null,
-      budgetResetAt,
-      lastUsed: null,
-      models: [],
-      modelMap: new Map(),
-    };
-
-    groups.forEach((row, index) => {
-      const costUsd = groupCosts.costs[index] ?? 0;
-      const unpricedRequests = groupCosts.unpriced[index] ?? 0;
-      aggregate.unpricedRequests += unpricedRequests;
-      aggregate.requests += toNumber(row.requests);
-      aggregate.promptTokens += toNumber(row.promptTokens);
-      aggregate.completionTokens += toNumber(row.completionTokens);
-      aggregate.totalTokens += toNumber(row.totalTokens);
-      aggregate.costUsd += costUsd;
-      if (!aggregate.lastUsed || (row.lastUsed && row.lastUsed > aggregate.lastUsed)) {
-        aggregate.lastUsed = row.lastUsed || aggregate.lastUsed;
-      }
-
-      const modelKey = `${row.provider}\0${row.model}\0${row.serviceTier}`;
-      const model = aggregate.modelMap.get(modelKey) ?? {
-        model: row.model,
-        provider: row.provider,
-        serviceTier: row.serviceTier,
-        requests: 0,
-        totalTokens: 0,
-        costUsd: 0,
-        unpricedRequests: 0,
-      };
-      model.requests += toNumber(row.requests);
-      model.totalTokens += toNumber(row.totalTokens);
-      model.costUsd += costUsd;
-      model.unpricedRequests += unpricedRequests;
-      aggregate.modelMap.set(modelKey, model);
-    });
-
+    const aggregate = createApiKeyAggregate(apiKeyKey, apiKeyId, displayName);
+    accumulateUsage(aggregate, groups, groupCosts);
     byApiKey.set(apiKeyKey, aggregate);
   }
 
-  const breakdownRows = Array.from(byApiKey.values())
-    .map((row) => {
-      const limitUsedPercent =
-        row.limitUsd && row.limitUsd > 0 ? roundPercent((row.costUsd / row.limitUsd) * 100) : null;
-      const models = Array.from(row.modelMap.values())
-        .map((model) => ({ ...model, costUsd: roundUsd(model.costUsd) }))
-        .sort((left, right) => right.costUsd - left.costUsd);
-      const { modelMap, ...publicRow } = row;
-      void modelMap;
-      return {
-        ...publicRow,
-        costUsd: roundUsd(row.costUsd),
-        limitUsedPercent,
-        models,
-      };
-    })
-    .sort((left, right) => right.costUsd - left.costUsd);
-
+  const breakdownRows = finalizeBreakdownRows(byApiKey);
   const totalCostUsd = roundUsd(breakdownRows.reduce((sum, row) => sum + row.costUsd, 0));
   const unpricedRequests = breakdownRows.reduce((sum, row) => sum + row.unpricedRequests, 0);
   const estimatedFullQuotaUsd =
