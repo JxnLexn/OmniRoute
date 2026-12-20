@@ -1,8 +1,9 @@
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
 
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "omniroute-alibaba-video-media-"));
 
@@ -22,36 +23,43 @@ const ADDED_ALIBABA_VIDEO_MODELS = [
   "wan2.7-videoedit",
 ];
 
-function jsonResponse(body, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
+const videoRequest = z.object({
+  model: z.string(),
+  input: z.record(z.string(), z.unknown()),
+  parameters: z.record(z.string(), z.unknown()),
+});
+
+function assertVideoRejection(result: unknown, pattern: RegExp) {
+  const failure = z
+    .object({ success: z.literal(false), status: z.literal(400), error: z.string() })
+    .parse(result);
+  assert.match(failure.error, pattern);
 }
 
-function immediateTimeout(callback, _ms, ...args) {
-  if (typeof callback === "function") callback(...args);
-  return 0;
-}
-
-async function captureAlibabaRequest(body, region = "global-sg") {
+async function captureAlibabaRequest(body: Record<string, unknown>, region = "global-sg") {
   const originalFetch = globalThis.fetch;
-  const originalSetTimeout = globalThis.setTimeout;
-  let captured;
+  let request: { url: string; headers: Headers; body: unknown } | undefined;
 
-  globalThis.setTimeout = immediateTimeout;
-  globalThis.fetch = async (url, options = {}) => {
+  const timer = mock.method(
+    globalThis,
+    "setTimeout",
+    <T extends unknown[]>(callback: (...args: T) => void, _delay: number, ...args: T) => {
+      callback(...args);
+      return 0;
+    }
+  );
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
     const stringUrl = String(url);
     if (stringUrl.endsWith("/services/aigc/video-generation/video-synthesis")) {
-      captured = {
+      request = {
         url: stringUrl,
-        headers: options.headers,
+        headers: new Headers(options.headers),
         body: JSON.parse(String(options.body || "{}")),
       };
-      return jsonResponse({ output: { task_id: "alibaba-video-task", task_status: "PENDING" } });
+      return Response.json({ output: { task_id: "alibaba-video-task", task_status: "PENDING" } });
     }
     if (stringUrl.endsWith("/tasks/alibaba-video-task")) {
-      return jsonResponse({
+      return Response.json({
         output: {
           task_status: "SUCCEEDED",
           video_url: "https://cdn.example.com/alibaba-video.mp4",
@@ -70,10 +78,11 @@ async function captureAlibabaRequest(body, region = "global-sg") {
       },
       log: null,
     });
-    return { captured, result };
+    assert.ok(request);
+    return { captured: { ...request, body: videoRequest.parse(request.body) }, result };
   } finally {
     globalThis.fetch = originalFetch;
-    globalThis.setTimeout = originalSetTimeout;
+    timer.mock.restore();
   }
 }
 
@@ -115,7 +124,7 @@ test("Alibaba HappyHorse I2V uses only the Alibaba key and selected regional end
     captured.url,
     "https://dashscope.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis"
   );
-  assert.equal(captured.headers.Authorization, "Bearer alibaba-video-key");
+  assert.equal(captured.headers.get("authorization"), "Bearer alibaba-video-key");
   assert.deepEqual(captured.body.input.media, [
     { type: "first_frame", url: "https://cdn.example.com/horse.png" },
   ]);
@@ -226,7 +235,7 @@ test("Alibaba media-specific video models reject missing input locally", async (
     ["wan2.6-i2v-flash", /image input is required/i],
     ["wan2.7-r2v-2026-06-12", /reference image or video input is required/i],
     ["wan2.7-videoedit", /video input is required/i],
-  ]) {
+  ] as const) {
     const result = await handleVideoGeneration({
       body: {
         model: `alibaba/${model}`,
@@ -236,9 +245,7 @@ test("Alibaba media-specific video models reject missing input locally", async (
       log: null,
     });
 
-    assert.equal(result.success, false);
-    assert.equal(result.status, 400);
-    assert.match(result.error, errorPattern);
+    assertVideoRejection(result, errorPattern);
   }
 });
 
@@ -252,7 +259,5 @@ test("Alibaba rejects video models outside its own allowlist", async () => {
     log: null,
   });
 
-  assert.equal(result.success, false);
-  assert.equal(result.status, 400);
-  assert.match(result.error, /unsupported alibaba video model/i);
+  assertVideoRejection(result, /unsupported alibaba video model/i);
 });
