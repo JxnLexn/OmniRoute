@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-combo-claude-overflow-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -17,6 +18,11 @@ process.env.API_KEY_SECRET = process.env.API_KEY_SECRET || "combo-claude-overflo
 const { handleComboChat } = await import("../../open-sse/services/combo.ts");
 const { buildContextBudgetResponse, CONTEXT_OVERFLOW_BUDGET_MESSAGE } =
   await import("../../open-sse/services/combo/budgetExhaustion.ts");
+
+const overflowResponse = z.object({
+  error: z.object({ message: z.string(), code: z.string() }),
+  diagnostics: z.object({ attempted: z.number(), terminalReason: z.string() }),
+});
 
 const noop = () => {};
 const log = { info: noop, warn: noop, debug: noop, error: noop };
@@ -36,12 +42,12 @@ test.after(() => {
 test("the terminal 400 keeps the compactable phrase from the last rejection", async () => {
   const entry = { status: 400, error: CLAUDE_PHRASE };
   const response = buildContextBudgetResponse(CLAUDE_PHRASE, [entry, entry], DIAG);
-  const body = await response.json();
+  const body = overflowResponse.parse(await response.json());
 
   assert.equal(response.status, 400);
   assert.equal(body.error.message, CLAUDE_PHRASE);
   assert.equal(body.error.code, "context_length_exceeded");
-  assert.ok(body.diagnostics, "diagnostics stay attached");
+  assert.equal(body.diagnostics.attempted, DIAG.attempted);
 });
 
 test("the phrase is found inside a raw JSON error body", async () => {
@@ -49,7 +55,7 @@ test("the phrase is found inside a raw JSON error body", async () => {
     error: { message: CLAUDE_PHRASE, code: "context_length_exceeded" },
   });
   const response = buildContextBudgetResponse(raw, [{ status: 400, error: raw }], DIAG);
-  const body = await response.json();
+  const body = overflowResponse.parse(await response.json());
 
   assert.equal(body.error.message, CLAUDE_PHRASE);
 });
@@ -57,7 +63,7 @@ test("the phrase is found inside a raw JSON error body", async () => {
 test("overflow text without both counts keeps the generic terminal message", async () => {
   const text = "Input exceeds the context window for prov/model";
   const response = buildContextBudgetResponse(text, [{ status: 400, error: text }], DIAG);
-  const body = await response.json();
+  const body = overflowResponse.parse(await response.json());
 
   assert.equal(body.error.message, CONTEXT_OVERFLOW_BUDGET_MESSAGE);
 });
@@ -86,10 +92,10 @@ test("a spent combo budget on Claude-wire rejections ends with the compactable p
     settings: {},
     allCombos: [],
   });
-  const body = await result.clone().json();
+  const body = overflowResponse.parse(await result.clone().json());
 
   assert.equal(result.status, 400);
   assert.equal(body.error.code, "context_length_exceeded");
   assert.match(body.error.message, /^prompt is too long: 210724 tokens > \d+ maximum$/);
-  assert.ok(body.diagnostics, "diagnostics stay attached");
+  assert.equal(body.diagnostics.attempted, calls);
 });
