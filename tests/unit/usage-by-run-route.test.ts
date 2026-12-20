@@ -13,6 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { SignJWT } from "jose";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-usage-by-run-route-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -22,25 +23,44 @@ const core = await import("../../src/lib/db/core.ts");
 const costLedger = await import("../../src/lib/db/costLedger.ts");
 const routeModule = await import("../../src/app/api/usage/by-run/route.ts");
 
-interface ByRunTestBody {
-  runId?: string;
-  rows?: Array<Record<string, unknown>>;
-  error?: { message: string };
-}
+const usageResponse = z.object({
+  runId: z.string(),
+  rows: z.array(
+    z.object({
+      requestId: z.string(),
+      provider: z.string(),
+      model: z.string(),
+      amountUsd: z.number(),
+      tokensInput: z.number(),
+      tokensOutput: z.number(),
+      tokensCacheRead: z.number(),
+      tokensCacheCreation: z.number(),
+      tokensReasoning: z.number(),
+    })
+  ),
+});
+const errorResponse = z.object({ error: z.object({ message: z.string() }) });
 
 const ORIGINAL_JWT_SECRET = process.env.JWT_SECRET;
 const ORIGINAL_INITIAL_PASSWORD = process.env.INITIAL_PASSWORD;
 const TEST_JWT_SECRET = "usage-by-run-route-jwt-secret";
 const TEST_INITIAL_PASSWORD = "usage-by-run-route-password";
 
-function insertCallLog(db, { id, correlationId, sessionTag }) {
+function insertCallLog(
+  db: ReturnType<typeof core.getDbInstance>,
+  { id, correlationId, sessionTag }: { id: string; correlationId: string; sessionTag: string }
+) {
   db.prepare(
     `INSERT INTO call_logs (id, timestamp, provider, model, correlation_id, session_tag)
      VALUES (?, ?, ?, ?, ?, ?)`
   ).run(id, new Date().toISOString(), "openai", "gpt-4o", correlationId, sessionTag);
 }
 
-function insertLedgerRow(requestId, amountUsd, timestamp = "2026-09-14T00:00:00.000Z") {
+function insertLedgerRow(
+  requestId: string,
+  amountUsd: number,
+  timestamp = "2026-09-14T00:00:00.000Z"
+) {
   costLedger.recordLedgerEntry({
     apiKeyId: "key-1",
     provider: "openai",
@@ -76,7 +96,7 @@ async function dashboardCookie() {
   return `auth_token=${token}`;
 }
 
-function makeRequest(query, cookie) {
+function makeRequest(query: string, cookie?: string) {
   return new Request(`http://localhost/api/usage/by-run${query}`, {
     headers: cookie ? { cookie } : {},
   });
@@ -106,7 +126,7 @@ test("GET /api/usage/by-run returns the ledger cost of a call tagged with the ru
   insertLedgerRow("req-1", 0.025);
 
   const response = await routeModule.GET(makeRequest("?run_id=lane-a%2Frun-1", cookie));
-  const body = (await response.json()) as ByRunTestBody;
+  const body = usageResponse.parse(await response.json());
 
   assert.equal(response.status, 200);
   assert.equal(body.runId, "lane-a/run-1");
@@ -131,7 +151,7 @@ test("GET /api/usage/by-run excludes calls tagged with another run", async () =>
   insertLedgerRow("req-2", 9.99, "2026-09-14T12:00:00.000Z");
 
   const response = await routeModule.GET(makeRequest("?run_id=lane-a%2Frun-1", cookie));
-  const body = (await response.json()) as ByRunTestBody;
+  const body = usageResponse.parse(await response.json());
 
   assert.equal(response.status, 200);
   assert.equal(body.rows.length, 1);
@@ -150,7 +170,7 @@ test("GET /api/usage/by-run matches the tag exactly instead of by prefix", async
   insertLedgerRow("req-run", 0.2, "2026-09-14T12:00:00.000Z");
 
   const laneResponse = await routeModule.GET(makeRequest("?run_id=lane-a", cookie));
-  const laneBody = (await laneResponse.json()) as ByRunTestBody;
+  const laneBody = usageResponse.parse(await laneResponse.json());
 
   assert.equal(laneResponse.status, 200);
   assert.deepEqual(
@@ -159,7 +179,7 @@ test("GET /api/usage/by-run matches the tag exactly instead of by prefix", async
   );
 
   const wildcard = await routeModule.GET(makeRequest("?run_id=lane-a%25", cookie));
-  const wildcardBody = (await wildcard.json()) as ByRunTestBody;
+  const wildcardBody = usageResponse.parse(await wildcard.json());
   assert.equal(wildcard.status, 200);
   assert.equal(wildcardBody.rows.length, 0, "a LIKE wildcard must not widen the match");
 });
@@ -171,7 +191,7 @@ test("GET /api/usage/by-run omits a call that has no ledger row", async () => {
   insertCallLog(db, { id: "call-1", correlationId: "req-unpriced", sessionTag: "lane-a/run-1" });
 
   const response = await routeModule.GET(makeRequest("?run_id=lane-a%2Frun-1", cookie));
-  const body = (await response.json()) as ByRunTestBody;
+  const body = usageResponse.parse(await response.json());
 
   assert.equal(response.status, 200);
   assert.equal(body.rows.length, 0);
@@ -186,7 +206,7 @@ test("GET /api/usage/by-run orders rows newest first", async () => {
   insertLedgerRow("req-new", 0.2, "2026-09-14T00:00:00.000Z");
 
   const response = await routeModule.GET(makeRequest("?run_id=lane-a%2Frun-1", cookie));
-  const body = (await response.json()) as ByRunTestBody;
+  const body = usageResponse.parse(await response.json());
 
   assert.equal(response.status, 200);
   assert.deepEqual(
@@ -200,20 +220,20 @@ test("GET /api/usage/by-run requires the run_id param", async () => {
 
   const missing = await routeModule.GET(makeRequest("", cookie));
   assert.equal(missing.status, 400);
-  const missingBody = (await missing.json()) as ByRunTestBody;
+  const missingBody = errorResponse.parse(await missing.json());
   assert.equal(missingBody.error.message, "run_id query param is required");
   assert.ok(!missingBody.error.message.includes("at /"), "error body must not leak a stack trace");
 
   const blank = await routeModule.GET(makeRequest("?run_id=%20", cookie));
   assert.equal(blank.status, 400);
-  const blankBody = (await blank.json()) as ByRunTestBody;
+  const blankBody = errorResponse.parse(await blank.json());
   assert.equal(blankBody.error.message, "run_id query param is required");
   assert.ok(!blankBody.error.message.includes("at /"), "error body must not leak a stack trace");
 });
 
 test("GET /api/usage/by-run requires management authentication", async () => {
   const response = await routeModule.GET(makeRequest("?run_id=lane-a%2Frun-1"));
-  const body = (await response.json()) as ByRunTestBody;
+  const body = errorResponse.parse(await response.json());
 
   assert.equal(response.status, 401);
   assert.equal(body.error.message, "Authentication required");
