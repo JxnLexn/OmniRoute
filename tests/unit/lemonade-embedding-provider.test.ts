@@ -4,6 +4,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { z } from "zod";
+
 const TEST_DATA_DIR = mkdtempSync(join(tmpdir(), "omniroute-lemonade-embedding-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
 
@@ -14,6 +16,25 @@ const { LOCAL_PROVIDERS } = await import("../../src/shared/constants/providers/l
 const core = await import("../../src/lib/db/core.ts");
 const { createProviderConnection } = await import("../../src/lib/db/providers.ts");
 const { createEmbeddingResponse } = await import("../../src/lib/embeddings/service.ts");
+
+type CapturedRequest = { url: string; headers: Record<string, string>; body: unknown };
+
+function captureRequest(url: RequestInfo | URL, options: RequestInit): CapturedRequest {
+  assert.ok(typeof options.body === "string", "expected a JSON embedding request");
+  const headers = options.headers ?? {};
+  assert.ok(!Array.isArray(headers) && !(headers instanceof Headers));
+  return {
+    url: String(url),
+    headers,
+    body: JSON.parse(options.body),
+  };
+}
+
+const embeddingResponse = z.object({
+  object: z.string(),
+  data: z.array(z.object({ object: z.string(), embedding: z.array(z.number()) })),
+  usage: z.object({ total_tokens: z.number() }),
+});
 
 test.after(() => {
   core.resetDbInstance();
@@ -76,18 +97,10 @@ test("parseEmbeddingModel resolves lemonade, llama-cpp, and aliases", () => {
 
 test("handleEmbedding forwards Authorization header when key is present on lemonade", async () => {
   const originalFetch = globalThis.fetch;
-  let captured: {
-    url: string;
-    headers: Record<string, string>;
-    body: Record<string, unknown>;
-  } | null = null;
+  const last: { request?: CapturedRequest } = {};
 
-  globalThis.fetch = async (url, options = {}) => {
-    captured = {
-      url: String(url),
-      headers: (options.headers as Record<string, string>) || {},
-      body: JSON.parse(String(options.body || "{}")),
-    };
+  globalThis.fetch = async (url: RequestInfo | URL, options: RequestInit = {}) => {
+    last.request = captureRequest(url, options);
     return new Response(
       JSON.stringify({
         data: [{ object: "embedding", embedding: [0.01, -0.02, 0.03], index: 0 }],
@@ -115,10 +128,10 @@ test("handleEmbedding forwards Authorization header when key is present on lemon
         models: [{ id: "harrier-oss-v1-0.6b", name: "Harrier", dimensions: 1024 }],
       },
       resolvedModel: "harrier-oss-v1-0.6b",
-      log: null,
     });
 
     assert.equal(result.success, true);
+    const captured = last.request;
     assert.ok(captured);
     assert.equal(captured.url, "http://192.168.31.147:13305/v1/embeddings");
     assert.equal(captured.headers.Authorization, "Bearer lemonade");
@@ -126,10 +139,11 @@ test("handleEmbedding forwards Authorization header when key is present on lemon
       model: "harrier-oss-v1-0.6b",
       input: "Hello world",
     });
-    assert.equal(result.data.object, "list");
-    assert.equal(result.data.data[0].object, "embedding");
-    assert.deepEqual(result.data.data[0].embedding, [0.01, -0.02, 0.03]);
-    assert.equal(result.data.usage.total_tokens, 3);
+    const data = embeddingResponse.parse(result.data);
+    assert.equal(data.object, "list");
+    assert.equal(data.data[0].object, "embedding");
+    assert.deepEqual(data.data[0].embedding, [0.01, -0.02, 0.03]);
+    assert.equal(data.usage.total_tokens, 3);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -137,13 +151,10 @@ test("handleEmbedding forwards Authorization header when key is present on lemon
 
 test("handleEmbedding supports keyless requests on lemonade without error", async () => {
   const originalFetch = globalThis.fetch;
-  let captured: { url: string; headers: Record<string, string> } | null = null;
+  const last: { request?: CapturedRequest } = {};
 
-  globalThis.fetch = async (url, options = {}) => {
-    captured = {
-      url: String(url),
-      headers: (options.headers as Record<string, string>) || {},
-    };
+  globalThis.fetch = async (url: RequestInfo | URL, options: RequestInit = {}) => {
+    last.request = captureRequest(url, options);
     return new Response(
       JSON.stringify({
         data: [{ object: "embedding", embedding: [0.1, 0.2], index: 0 }],
@@ -168,10 +179,10 @@ test("handleEmbedding supports keyless requests on lemonade without error", asyn
         models: [],
       },
       resolvedModel: "harrier-oss-v1-0.6b",
-      log: null,
     });
 
     assert.equal(result.success, true);
+    const captured = last.request;
     assert.ok(captured);
     assert.equal(captured.url, "http://localhost:13305/v1/embeddings");
     assert.equal(captured.headers.Authorization, undefined);
@@ -202,7 +213,7 @@ test("handleEmbedding normalizes diverse local base URLs properly", async () => 
   try {
     for (const { input, expected } of testCases) {
       let capturedUrl = "";
-      globalThis.fetch = async (url) => {
+      globalThis.fetch = async (url: RequestInfo | URL) => {
         capturedUrl = String(url);
         return new Response(
           JSON.stringify({
@@ -224,7 +235,6 @@ test("handleEmbedding normalizes diverse local base URLs properly", async () => 
           models: [],
         },
         resolvedModel: "harrier-oss-v1-0.6b",
-        log: null,
       });
 
       assert.equal(result.success, true);
@@ -246,18 +256,10 @@ test("createEmbeddingResponse hydrates configured Lemonade connection with Beare
   });
 
   const originalFetch = globalThis.fetch;
-  let captured: {
-    url: string;
-    headers: Record<string, string>;
-    body: Record<string, unknown>;
-  } | null = null;
+  const last: { request?: CapturedRequest } = {};
 
-  globalThis.fetch = async (url, options = {}) => {
-    captured = {
-      url: String(url),
-      headers: (options.headers as Record<string, string>) || {},
-      body: JSON.parse(String(options.body || "{}")),
-    };
+  globalThis.fetch = async (url: RequestInfo | URL, options: RequestInit = {}) => {
+    last.request = captureRequest(url, options);
     return new Response(
       JSON.stringify({
         data: [{ object: "embedding", embedding: [0.0165, -0.07], index: 0 }],
@@ -274,16 +276,13 @@ test("createEmbeddingResponse hydrates configured Lemonade connection with Beare
     });
 
     assert.equal(response.status, 200);
-    const body = (await response.json()) as {
-      object: string;
-      data: Array<{ embedding: number[] }>;
-      usage: { total_tokens: number };
-    };
+    const body = embeddingResponse.parse(await response.json());
     assert.equal(body.object, "list");
     assert.equal(body.data.length, 1);
     assert.deepEqual(body.data[0].embedding, [0.0165, -0.07]);
     assert.equal(body.usage.total_tokens, 4);
 
+    const captured = last.request;
     assert.ok(captured);
     assert.equal(captured.url, "http://192.168.31.147:13305/v1/embeddings");
     assert.equal(captured.headers.Authorization, "Bearer lemonade");
