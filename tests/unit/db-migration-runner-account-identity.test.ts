@@ -8,28 +8,30 @@
 // limitation, not a defect in the code under test: the OmniRoute runtime itself
 // cascades to node:sqlite/sql.js when better-sqlite3 is unavailable. See
 // tests/unit/_helpers/betterSqlite3Availability.ts for a guard helper.
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
+import { createBetterSqliteAdapter } from "../../src/lib/db/adapters/betterSqliteAdapter.ts";
 import {
   resolveOrphanedUsageAccountIdentity,
   resolveUsageAccountIdentity,
 } from "../../src/lib/usage/accountIdentity.ts";
 
-async function importFresh(modulePath) {
+async function importFreshRunner(): Promise<typeof import("../../src/lib/db/migrationRunner.ts")> {
+  const modulePath = "src/lib/db/migrationRunner.ts";
   const url = pathToFileURL(path.resolve(modulePath)).href;
   return import(`${url}?test=${Date.now()}-${Math.random().toString(16).slice(2)}`);
 }
 
-function withMockedMigrationFs(files, fn) {
+function withMockedMigrationFs<T>(files: Record<string, string> | null, fn: () => T) {
   const originalExistsSync = fs.existsSync;
   const originalReaddirSync = fs.readdirSync;
   const originalReadFileSync = fs.readFileSync;
 
-  const isMigrationDir = (target) =>
+  const isMigrationDir = (target: fs.PathLike) =>
     String(target).replaceAll("\\", "/").endsWith("/src/lib/db/migrations") ||
     String(target).replaceAll("\\", "/").endsWith("/migrations");
 
@@ -43,41 +45,46 @@ function withMockedMigrationFs(files, fn) {
     return originalExistsSync(target);
   };
 
-  fs.readdirSync = ((
-    target: fs.PathLike,
-    options?: BufferEncoding | { encoding: BufferEncoding }
-  ) => {
-    if (files && isMigrationDir(target)) {
-      return Object.keys(files);
+  const listing = mock.method(
+    fs,
+    "readdirSync",
+    (target: fs.PathLike, options?: BufferEncoding | { encoding: BufferEncoding }) => {
+      if (files && isMigrationDir(target)) {
+        return Object.keys(files);
+      }
+
+      return originalReaddirSync(target, options);
     }
+  );
 
-    return originalReaddirSync(target, options as never);
-  }) as typeof fs.readdirSync;
+  const reading = mock.method(
+    fs,
+    "readFileSync",
+    (...[target, options]: Parameters<typeof fs.readFileSync>) => {
+      const fileName = path.basename(String(target));
+      if (files && Object.hasOwn(files, fileName)) {
+        return files[fileName];
+      }
 
-  fs.readFileSync = (target, options) => {
-    const fileName = path.basename(String(target));
-    if (files && Object.hasOwn(files, fileName)) {
-      return files[fileName];
+      return originalReadFileSync(target, options);
     }
-
-    return originalReadFileSync(target, options);
-  };
+  );
 
   try {
     return fn();
   } finally {
     fs.existsSync = originalExistsSync;
-    fs.readdirSync = originalReaddirSync;
-    fs.readFileSync = originalReadFileSync;
+    listing.mock.restore();
+    reading.mock.restore();
   }
 }
 
 function createDb() {
-  return new Database(":memory:");
+  return createBetterSqliteAdapter(new Database(":memory:"));
 }
 
 test("migration 127 backfills account snapshots for historical rows", async () => {
-  const runner = await importFresh("src/lib/db/migrationRunner.ts");
+  const runner = await importFreshRunner();
   const db = createDb();
   const migrationSql = fs.readFileSync(
     "src/lib/db/migrations/127_usage_history_account_identity.sql",
@@ -142,7 +149,7 @@ test("migration 127 backfills account snapshots for historical rows", async () =
 });
 
 test("migration 128 promotes only user-proven snapshots after a fresh 127 backfill", async () => {
-  const runner = await importFresh("src/lib/db/migrationRunner.ts");
+  const runner = await importFreshRunner();
   const db = createDb();
   const migration127 = fs.readFileSync(
     "src/lib/db/migrations/127_usage_history_account_identity.sql",
@@ -153,7 +160,11 @@ test("migration 128 promotes only user-proven snapshots after a fresh 127 backfi
     "utf8"
   );
 
-  const strong = (connection) =>
+  const strong = (connection: {
+    id: string;
+    email: string;
+    providerSpecificData: { chatgptUserId: string; workspaceId?: string };
+  }) =>
     resolveUsageAccountIdentity({
       id: connection.id,
       provider: "codex",
@@ -161,9 +172,9 @@ test("migration 128 promotes only user-proven snapshots after a fresh 127 backfi
       email: connection.email,
       providerSpecificData: connection.providerSpecificData,
     }).accountKey;
-  const weakUserEmail = (userId, email) =>
+  const weakUserEmail = (userId: string, email: string) =>
     JSON.stringify(["oauth", "codex", "user", userId, "email", email]);
-  const weakWorkspaceEmail = (workspaceId, email) =>
+  const weakWorkspaceEmail = (workspaceId: string, email: string) =>
     JSON.stringify(["oauth", "codex", "workspace", workspaceId, "email", email]);
 
   const connections = {
@@ -297,7 +308,9 @@ test("migration 128 promotes only user-proven snapshots after a fresh 127 backfi
     assert.equal(applied, 2);
 
     const rows = db
-      .prepare("SELECT connection_id, account_key, account_label FROM usage_history ORDER BY id")
+      .prepare<{ connection_id: string; account_key: string | null; account_label: string | null }>(
+        "SELECT connection_id, account_key, account_label FROM usage_history ORDER BY id"
+      )
       .all();
 
     assert.deepEqual(rows, [
@@ -378,7 +391,7 @@ test("migration 128 promotes only user-proven snapshots after a fresh 127 backfi
 });
 
 test("migration 127 preserves exact dedup identity and ignores non-string JSON scalars", async () => {
-  const runner = await importFresh("src/lib/db/migrationRunner.ts");
+  const runner = await importFreshRunner();
   const db = createDb();
   const sql = fs.readFileSync(
     "src/lib/db/migrations/127_usage_history_account_identity.sql",
