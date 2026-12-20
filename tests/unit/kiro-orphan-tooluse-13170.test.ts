@@ -1,3 +1,4 @@
+import { z } from "zod";
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -9,12 +10,54 @@ const CREDENTIALS = {
   region: "us-east-1",
 };
 
-function build(messages) {
-  return buildKiroPayload(
-    "claude-sonnet-4.5",
-    { model: "claude-sonnet-4.5", messages },
-    false,
-    CREDENTIALS
+type Message =
+  | { role: "user"; content: string }
+  | { role: "tool"; content: string; tool_call_id: string }
+  | {
+      role: "assistant";
+      content: string;
+      tool_calls?: {
+        id: string;
+        type: "function";
+        function: { name: string; arguments: string };
+      }[];
+    };
+
+const turnSchema = z.object({
+  assistantResponseMessage: z
+    .object({
+      content: z.string().optional(),
+      toolUses: z
+        .array(z.union([z.object({ toolUseId: z.string() }), z.object({ id: z.string() })]))
+        .optional(),
+    })
+    .optional(),
+  userInputMessage: z
+    .object({
+      userInputMessageContext: z
+        .object({
+          toolResults: z.array(z.object({ toolUseId: z.string() })).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+});
+
+const payloadSchema = z.object({
+  conversationState: z.object({
+    history: z.array(turnSchema).optional(),
+    currentMessage: turnSchema,
+  }),
+});
+
+function build(messages: Message[]) {
+  return payloadSchema.parse(
+    buildKiroPayload(
+      "claude-sonnet-4.5",
+      { model: "claude-sonnet-4.5", messages },
+      false,
+      CREDENTIALS
+    )
   );
 }
 
@@ -26,28 +69,18 @@ function build(messages) {
  * that is never answered ("Expected toolResult blocks"), so every advertised
  * id must have a matching answered id.
  */
-function collectToolIds(payload) {
-  const history = payload?.conversationState?.history ?? [];
-  const advertised = [];
-  const answered = [];
-
-  for (const entry of history) {
-    const toolUses = entry?.assistantResponseMessage?.toolUses;
-    if (Array.isArray(toolUses)) {
-      for (const use of toolUses) advertised.push(use.toolUseId ?? use.id);
-    }
-    const toolResults = entry?.userInputMessage?.userInputMessageContext?.toolResults;
-    if (Array.isArray(toolResults)) {
-      for (const result of toolResults) answered.push(result.toolUseId);
-    }
-  }
-
-  const currentResults =
-    payload?.conversationState?.currentMessage?.userInputMessage?.userInputMessageContext
-      ?.toolResults;
-  if (Array.isArray(currentResults)) {
-    for (const result of currentResults) answered.push(result.toolUseId);
-  }
+function collectToolIds(payload: z.infer<typeof payloadSchema>) {
+  const { history = [], currentMessage } = payload.conversationState;
+  const advertised = history.flatMap((entry) =>
+    (entry.assistantResponseMessage?.toolUses ?? []).map((use) =>
+      "toolUseId" in use ? use.toolUseId : use.id
+    )
+  );
+  const answered = [...history, currentMessage].flatMap((entry) =>
+    (entry.userInputMessage?.userInputMessageContext?.toolResults ?? []).map(
+      (result) => result.toolUseId
+    )
+  );
 
   return { advertised, answered };
 }
@@ -81,7 +114,9 @@ test("kiro #13170: an assistant turn where every tool_call is orphaned drops too
     {
       role: "assistant",
       content: "",
-      tool_calls: [{ id: "call_A", type: "function", function: { name: "terminal", arguments: "{}" } }],
+      tool_calls: [
+        { id: "call_A", type: "function", function: { name: "terminal", arguments: "{}" } },
+      ],
     },
     // No tool result anywhere for call_A.
     { role: "user", content: "thanks" },
@@ -90,9 +125,12 @@ test("kiro #13170: an assistant turn where every tool_call is orphaned drops too
   const { advertised } = collectToolIds(payload);
   assert.deepEqual(advertised, []);
 
-  const history = payload?.conversationState?.history ?? [];
+  const history = payload.conversationState.history ?? [];
   const assistantTurn = history.find((entry) => entry?.assistantResponseMessage);
-  assert.ok(assistantTurn, "the assistant turn itself must survive (only toolUses is stripped)");
+  assert.ok(
+    assistantTurn?.assistantResponseMessage,
+    "the assistant turn itself must survive (only toolUses is stripped)"
+  );
   assert.ok(
     !("toolUses" in assistantTurn.assistantResponseMessage),
     "toolUses must be removed entirely, not left as an empty array"
@@ -107,7 +145,9 @@ test("kiro #13170: a trailing (in-flight) tool_call with no result yet is preser
     {
       role: "assistant",
       content: "",
-      tool_calls: [{ id: "call_A", type: "function", function: { name: "terminal", arguments: "{}" } }],
+      tool_calls: [
+        { id: "call_A", type: "function", function: { name: "terminal", arguments: "{}" } },
+      ],
     },
   ]);
 
@@ -115,7 +155,7 @@ test("kiro #13170: a trailing (in-flight) tool_call with no result yet is preser
   // entry with toolUses -- so there is nothing to strip in this shape. This
   // test pins that a single trailing assistant turn is not corrupted by the
   // new filter.
-  const current = payload?.conversationState?.currentMessage;
+  const current = payload.conversationState.currentMessage;
   assert.ok(current, "currentMessage must be present");
 });
 
@@ -149,9 +189,9 @@ test("kiro #13170: assistant text is preserved on an ordinary non-tool transcrip
     { role: "user", content: "again" },
   ]);
 
-  const history = payload?.conversationState?.history ?? [];
+  const history = payload.conversationState.history ?? [];
   const assistantContents = history
     .filter((entry) => entry?.assistantResponseMessage)
-    .map((entry) => entry.assistantResponseMessage.content);
+    .map((entry) => entry.assistantResponseMessage?.content);
   assert.ok(assistantContents.some((c) => String(c).includes("PLAIN_REPLY")));
 });
