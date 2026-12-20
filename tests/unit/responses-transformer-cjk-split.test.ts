@@ -16,14 +16,13 @@ import assert from "node:assert/strict";
 // `join(deltas) === done` invariant, which cannot catch this bug because done is
 // rebuilt from the same corrupted buffer as the deltas.
 
-const { createResponsesApiTransformStream } = await import(
-  "../../open-sse/transformer/responsesTransformer.ts"
-);
+const { createResponsesApiTransformStream } =
+  await import("../../open-sse/transformer/responsesTransformer.ts");
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-function concatBytes(parts) {
+function concatBytes(parts: readonly Uint8Array[]) {
   const total = parts.reduce((sum, part) => sum + part.length, 0);
   const out = new Uint8Array(total);
   let offset = 0;
@@ -34,7 +33,7 @@ function concatBytes(parts) {
   return out;
 }
 
-function parseSseOutput(output) {
+function parseSseOutput(output: string) {
   return output
     .trim()
     .split("\n\n")
@@ -50,17 +49,35 @@ function parseSseOutput(output) {
     .filter((e) => e.event !== null || e.data !== null);
 }
 
-async function runRawBytes(byteChunks, options = {}) {
+function eventText(data: string | null, field: "delta" | "text"): string {
+  assert.ok(data);
+  const payload: unknown = JSON.parse(data);
+  assert.ok(payload && typeof payload === "object");
+  if (field === "delta") {
+    assert.ok("delta" in payload && typeof payload.delta === "string");
+    return payload.delta;
+  }
+  assert.ok("text" in payload && typeof payload.text === "string");
+  return payload.text;
+}
+
+async function runRawBytes(
+  byteChunks: readonly Uint8Array[],
+  options: Parameters<typeof createResponsesApiTransformStream>[2] = {}
+) {
   const stream = createResponsesApiTransformStream(null, 3000, options);
   const writer = stream.writable.getWriter();
   const reader = stream.readable.getReader();
 
-  const raw = [];
+  const raw: Uint8Array[] = [];
   const readerTask = (async () => {
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      if (value) raw.push(value);
+      if (value) {
+        assert.ok(value instanceof Uint8Array);
+        raw.push(value);
+      }
     }
   })();
 
@@ -76,8 +93,9 @@ async function runRawBytes(byteChunks, options = {}) {
 test("responses transform preserves multi-byte UTF-8 text split across byte chunks (#10223)", async () => {
   const source = "REASONIX_中文测试_DEEPSEEK_OK";
 
-  const frame = (data) =>
-    encoder.encode(`data: ${JSON.stringify(data)}\n\n`);
+  const frame = (data: {
+    choices: { index: number; delta: { content?: string }; finish_reason?: string }[];
+  }) => encoder.encode(`data: ${JSON.stringify(data)}\n\n`);
 
   const deltaChunk = frame({
     choices: [{ index: 0, delta: { content: source } }],
@@ -88,9 +106,7 @@ test("responses transform preserves multi-byte UTF-8 text split across byte chun
   const full = concatBytes([deltaChunk, finishChunk]);
 
   // Split mid-byte inside the first 3-byte CJK character "中".
-  const contentPrefix = encoder.encode(
-    'data: {"choices":[{"index":0,"delta":{"content":"'
-  ).length;
+  const contentPrefix = encoder.encode('data: {"choices":[{"index":0,"delta":{"content":"').length;
   const boundary = contentPrefix + encoder.encode("REASONIX_").length + 1;
   const chunkA = full.slice(0, boundary);
   const chunkB = full.slice(boundary);
@@ -100,10 +116,11 @@ test("responses transform preserves multi-byte UTF-8 text split across byte chun
   const events = parseSseOutput(output);
   const deltas = events
     .filter((e) => e.event === "response.output_text.delta")
-    .map((e) => JSON.parse(e.data).delta);
+    .map((e) => eventText(e.data, "delta"));
 
   const doneEvent = events.find((e) => e.event === "response.output_text.done");
-  const doneText = JSON.parse(doneEvent.data).text;
+  assert.ok(doneEvent);
+  const doneText = eventText(doneEvent.data, "text");
 
   // Round-trip against the SOURCE text — the invariant the old test missed.
   assert.equal(deltas.join(""), source, "joined deltas should round-trip to the source text");
