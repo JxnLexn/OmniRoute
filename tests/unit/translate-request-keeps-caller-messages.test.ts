@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { ownMessages } from "../../open-sse/translator/helpers/callerMessages.ts";
 import { translateRequest } from "../../open-sse/translator/index.ts";
 
 // A combo copies the request body per target with a shallow copy (#7847, see
@@ -142,4 +143,29 @@ test("Claude -> Claude: tool ids are sanitized in the output, not in the caller'
   assert.equal(callerToolResult.tool_use_id, "call:1", "the caller's tool_result id is unchanged");
   assert.equal(out.messages[1].content[0].id, "call_1", "the output id is sanitized");
   assert.equal(out.messages[2].content[0].tool_use_id, "call_1", "the pair stays matched");
+});
+
+test("mixed message and tool call entries survive edits to a sibling call", () => {
+  const call = { id: "original", function: { name: "lookup", arguments: "" } };
+  const custom = { id: "custom", type: "custom", input: "unchanged" };
+  const calls: [null, typeof call, typeof custom] = [null, call, custom];
+  const assistant = { role: "assistant", tool_calls: calls };
+  const messages: [null, typeof assistant] = [null, assistant];
+  const input = { messages };
+  const before = structuredClone(input);
+  const target = ownMessages(input);
+  assert.deepEqual(target, before);
+  const edited = target.messages[1];
+  edited.tool_calls[1].id = "repaired";
+  edited.tool_calls[1].function.arguments = "{}";
+  edited.tool_calls[2].id = "renamed";
+  edited.tool_calls.reverse();
+  assert.deepEqual(input, before);
+  assert.deepEqual(ownMessages(input), before);
+});
+
+test("requests without a message list pass through unchanged", () => {
+  for (const input of [null, { input: "hello" }, { messages: "invalid" }]) {
+    assert.strictEqual(ownMessages(input), input);
+  }
 });
