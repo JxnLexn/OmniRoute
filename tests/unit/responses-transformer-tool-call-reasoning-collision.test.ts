@@ -20,6 +20,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 
 const { createResponsesApiTransformStream } =
   await import("../../open-sse/transformer/responsesTransformer.ts");
@@ -27,12 +28,12 @@ const { createResponsesApiTransformStream } =
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-async function runTransformStream(chunks) {
+async function runTransformStream(chunks: readonly string[]) {
   const stream = createResponsesApiTransformStream();
   const writer = stream.writable.getWriter();
   const reader = stream.readable.getReader();
 
-  const output = [];
+  const output: string[] = [];
   const readerTask = (async () => {
     while (true) {
       const { value, done } = await reader.read();
@@ -50,19 +51,49 @@ async function runTransformStream(chunks) {
   return output.join("");
 }
 
-function parseSseOutput(output) {
-  return output
-    .trim()
-    .split("\n\n")
-    .map((entry) => {
-      const lines = entry.split("\n");
-      const eventLine = lines.find((line) => line.startsWith("event: "));
-      const dataLine = lines.find((line) => line.startsWith("data: "));
-      return {
-        event: eventLine ? eventLine.slice("event: ".length) : null,
-        data: dataLine ? dataLine.slice("data: ".length) : null,
-      };
-    });
+const outputItem = z.object({
+  type: z.string(),
+  call_id: z.string().optional(),
+  arguments: z.string().optional(),
+});
+const indexed = z.object({ output_index: z.number().int().nonnegative() });
+const itemEvent = indexed.extend({ item: outputItem });
+const completedEvent = z.object({ response: z.object({ output: z.array(outputItem) }) });
+
+function parseSseOutput(output: string) {
+  const added: z.infer<typeof itemEvent>[] = [];
+  const callEvents: { event: string; index: number }[] = [];
+  let completed: z.infer<typeof completedEvent> | undefined;
+  for (const entry of output.trim().split("\n\n")) {
+    const lines = entry.split("\n");
+    const event = lines.find((line) => line.startsWith("event: "))?.slice("event: ".length);
+    const data = lines.find((line) => line.startsWith("data: "))?.slice("data: ".length);
+    switch (event) {
+      case "response.output_item.added":
+        assert.ok(data, event);
+        added.push(itemEvent.parse(JSON.parse(data)));
+        break;
+      case "response.function_call_arguments.delta":
+      case "response.function_call_arguments.done":
+        assert.ok(data, event);
+        callEvents.push({ event, index: indexed.parse(JSON.parse(data)).output_index });
+        break;
+      case "response.output_item.done": {
+        assert.ok(data, event);
+        const done = itemEvent.parse(JSON.parse(data));
+        if (done.item.type === "function_call")
+          callEvents.push({ event, index: done.output_index });
+        break;
+      }
+      case "response.completed":
+        assert.ok(data, event);
+        assert.equal(completed, undefined, "duplicate response.completed event");
+        completed = completedEvent.parse(JSON.parse(data));
+        break;
+    }
+  }
+  assert.ok(completed, "expected a response.completed event");
+  return { added, callEvents, completed: completed.response };
 }
 
 test("tool call immediately after reasoning must not collide on output_index", async () => {
@@ -76,21 +107,15 @@ test("tool call immediately after reasoning must not collide on output_index", a
     `data: {"id":"chatcmpl-collide","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n`,
   ]);
 
-  const events = parseSseOutput(output);
-
-  const reasoningAdded = events.find(
-    (e) => e.event === "response.output_item.added" && JSON.parse(e.data).item.type === "reasoning"
-  );
-  const toolCallAdded = events.find(
-    (e) =>
-      e.event === "response.output_item.added" && JSON.parse(e.data).item.type === "function_call"
-  );
+  const { added, callEvents, completed } = parseSseOutput(output);
+  const reasoningAdded = added.find(({ item }) => item.type === "reasoning");
+  const toolCallAdded = added.find(({ item }) => item.type === "function_call");
 
   assert.ok(reasoningAdded, "reasoning output_item.added must be emitted");
   assert.ok(toolCallAdded, "function_call output_item.added must be emitted");
 
-  const reasoningIndex = JSON.parse(reasoningAdded.data).output_index;
-  const toolCallIndex = JSON.parse(toolCallAdded.data).output_index;
+  const reasoningIndex = reasoningAdded.output_index;
+  const toolCallIndex = toolCallAdded.output_index;
 
   assert.notEqual(
     toolCallIndex,
@@ -101,29 +126,25 @@ test("tool call immediately after reasoning must not collide on output_index", a
   // All function_call-related events for this call must share one consistent
   // output_index across added/delta/done — a client tracking by output_index
   // must be able to follow the whole lifecycle at a single index.
-  const funcCallEvents = events.filter((e) => {
-    if (
-      e.event !== "response.function_call_arguments.delta" &&
-      e.event !== "response.function_call_arguments.done" &&
-      e.event !== "response.output_item.done"
-    ) {
-      return false;
-    }
-    if (!e.data) return false;
-    const parsed = JSON.parse(e.data);
-    return e.event !== "response.output_item.done" || parsed.item?.type === "function_call";
-  });
-  assert.ok(funcCallEvents.length > 0, "expected function_call lifecycle events");
-  for (const e of funcCallEvents) {
+  for (const expected of [
+    "response.function_call_arguments.delta",
+    "response.function_call_arguments.done",
+    "response.output_item.done",
+  ]) {
+    assert.ok(
+      callEvents.some(({ event }) => event === expected),
+      `missing ${expected}`
+    );
+  }
+  for (const { event, index } of callEvents) {
     assert.equal(
-      JSON.parse(e.data).output_index,
+      index,
       toolCallIndex,
-      `event ${e.event} must use the same output_index as the tool call's added event`
+      `event ${event} must use the same output_index as the tool call's added event`
     );
   }
 
   // response.completed output must contain both items at distinct indices.
-  const completed = JSON.parse(events.find((e) => e.event === "response.completed").data).response;
   const reasoningItem = completed.output.find((item) => item.type === "reasoning");
   const funcItem = completed.output.find((item) => item.type === "function_call");
   assert.ok(reasoningItem, "completed output must include the reasoning item");
@@ -140,15 +161,13 @@ test("multiple tool calls after reasoning use sequential output_index values, no
     `data: {"id":"chatcmpl-multi","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n`,
   ]);
 
-  const events = parseSseOutput(output);
-  const addedEvents = events.filter((e) => e.event === "response.output_item.added");
-  const indexByType = addedEvents.map((e) => {
-    const parsed = JSON.parse(e.data);
-    return { type: parsed.item.type, output_index: parsed.output_index };
-  });
-
-  const reasoningIdx = indexByType.find((i) => i.type === "reasoning").output_index;
-  const funcIndices = indexByType.filter((i) => i.type === "function_call").map((i) => i.output_index);
+  const { added } = parseSseOutput(output);
+  const reasoning = added.find(({ item }) => item.type === "reasoning");
+  assert.ok(reasoning, "expected a reasoning item");
+  const reasoningIdx = reasoning.output_index;
+  const funcIndices = added
+    .filter(({ item }) => item.type === "function_call")
+    .map((event) => event.output_index);
 
   assert.equal(funcIndices.length, 2);
   assert.ok(new Set(funcIndices).size === 2, "the two tool calls must not share an output_index");
