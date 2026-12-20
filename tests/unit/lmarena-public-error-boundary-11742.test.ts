@@ -11,6 +11,7 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import type { ProviderCredentials } from "../../open-sse/executors/base.ts";
 import { LMArenaExecutor } from "../../open-sse/executors/lmarena.ts";
 import {
   __setTlsFetchOverrideForTesting,
@@ -18,6 +19,41 @@ import {
 } from "../../open-sse/services/lmarenaTlsClient.ts";
 
 const TEST_ARENA_MODEL_ID = "019e080d-c29d-7d9a-aa54-faed41da0763";
+
+function arenaOptions(stream = false) {
+  const credentials: ProviderCredentials & { cookie: string } = { cookie: "session=test" };
+  return { stream, credentials, signal: new AbortController().signal };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isArenaError(value: unknown): value is { message: string; type: string; code: string } {
+  return (
+    isRecord(value) &&
+    typeof value.message === "string" &&
+    typeof value.type === "string" &&
+    typeof value.code === "string"
+  );
+}
+
+function checkErrorBody(value: unknown) {
+  assert.ok(isRecord(value) && isArenaError(value.error));
+  return { error: value.error };
+}
+
+function readErrorBody(text: string) {
+  return checkErrorBody(JSON.parse(text));
+}
+
+function readStreamError(text: string) {
+  const frames = text
+    .split("\n")
+    .filter((line) => line.startsWith("data: ") && line !== "data: [DONE]")
+    .map((line): unknown => JSON.parse(line.slice(6)));
+  return checkErrorBody(frames.find((frame) => isRecord(frame) && frame.error));
+}
 
 describe("LMArena Executor — public error boundary", () => {
   it("normalizes an invalid upstream status before building the public error", async () => {
@@ -32,14 +68,13 @@ describe("LMArena Executor — public error boundary", () => {
       const result = await new LMArenaExecutor().execute({
         model: TEST_ARENA_MODEL_ID,
         body: { messages: [{ role: "user", content: "Hello" }] },
-        credentials: { cookie: "session=test" },
-        signal: new AbortController().signal,
+        ...arenaOptions(),
         log: null,
       });
 
       assert.equal(result.response.status, 502);
       const responseText = await result.response.text();
-      assert.deepEqual(JSON.parse(responseText).error, {
+      assert.deepEqual(readErrorBody(responseText).error, {
         message: "Arena API error: 502",
         type: "api_error",
         code: "502",
@@ -62,14 +97,13 @@ describe("LMArena Executor — public error boundary", () => {
       const result = await new LMArenaExecutor().execute({
         model: TEST_ARENA_MODEL_ID,
         body: { messages: [{ role: "user", content: "Hello" }] },
-        credentials: { cookie: "session=test" },
-        signal: new AbortController().signal,
+        ...arenaOptions(),
         log: null,
       });
 
       assert.equal(result.response.status, 502);
       const responseText = await result.response.text();
-      assert.deepEqual(JSON.parse(responseText).error, {
+      assert.deepEqual(readErrorBody(responseText).error, {
         message: "Arena API error: 502",
         type: "api_error",
         code: "502",
@@ -104,14 +138,13 @@ describe("LMArena Executor — public error boundary", () => {
       const result = await executor.execute({
         model: TEST_ARENA_MODEL_ID,
         body: { messages: [{ role: "user", content: "Hello" }] },
-        credentials: { cookie: "session=test" },
-        signal: new AbortController().signal,
+        ...arenaOptions(),
         log: console,
       });
 
       assert.equal(result.response.status, 500);
       const responseText = await result.response.text();
-      const errorBody = JSON.parse(responseText);
+      const errorBody = readErrorBody(responseText);
       assert.deepEqual(errorBody.error, {
         message: "Arena API error: 500",
         type: "api_error",
@@ -140,14 +173,13 @@ describe("LMArena Executor — public error boundary", () => {
       const result = await new LMArenaExecutor().execute({
         model: TEST_ARENA_MODEL_ID,
         body: { messages: [{ role: "user", content: "Hello" }] },
-        credentials: { cookie: "session=test" },
-        signal: new AbortController().signal,
+        ...arenaOptions(),
         log: console,
       });
 
       assert.equal(result.response.status, 500);
       const responseText = await result.response.text();
-      const errorBody = JSON.parse(responseText);
+      const errorBody = readErrorBody(responseText);
       assert.deepEqual(errorBody.error, {
         message: "Arena API error: 500",
         type: "api_error",
@@ -176,18 +208,17 @@ describe("LMArena Executor — public error boundary", () => {
       const result = await new LMArenaExecutor().execute({
         model: TEST_ARENA_MODEL_ID,
         body: { messages: [{ role: "user", content: "Hello" }] },
-        credentials: { cookie: "session=test" },
-        signal: new AbortController().signal,
+        ...arenaOptions(),
         log: { error: (_scope, message) => errorLogs.push(String(message)) },
       });
 
       assert.equal(result.response.status, 502);
       assert.equal(errorLogs.length, 1);
       const responseText = await result.response.text();
-      const json = JSON.parse(responseText);
-      assert.equal(json.error?.message, "Arena upstream error");
-      assert.equal(json.error?.type, "network_error");
-      assert.equal(json.error?.code, "request_failed");
+      const json = readErrorBody(responseText);
+      assert.equal(json.error.message, "Arena upstream error");
+      assert.equal(json.error.type, "network_error");
+      assert.equal(json.error.code, "request_failed");
       const publicOutput = `${errorLogs.join("\n")}\n${responseText}`;
       assert.match(publicOutput, /Arena request failed/);
       assert.doesNotMatch(publicOutput, /\/srv\/private\/lmarena-(?:request|stack)\.ts/);
@@ -212,14 +243,13 @@ describe("LMArena Executor — public error boundary", () => {
       const result = await new LMArenaExecutor().execute({
         model: TEST_ARENA_MODEL_ID,
         body: { messages: [{ role: "user", content: "Hello" }] },
-        credentials: { cookie: "session=test" },
-        signal: new AbortController().signal,
+        ...arenaOptions(),
         log: { error: (_scope, message) => errorLogs.push(String(message)) },
       });
 
       assert.equal(result.response.status, 502);
       assert.deepEqual(errorLogs, ["Request failed: Arena upstream error"]);
-      const json = await result.response.json();
+      const json = readErrorBody(await result.response.text());
       assert.deepEqual(json.error, {
         message: "Arena upstream error",
         type: "network_error",
@@ -256,8 +286,7 @@ describe("LMArena Executor — public error boundary", () => {
       const result = await new LMArenaExecutor().execute({
         model: TEST_ARENA_MODEL_ID,
         body: { messages: [{ role: "user", content: "Hello" }] },
-        credentials: { cookie: "session=test" },
-        signal: new AbortController().signal,
+        ...arenaOptions(),
         log: { error: (_scope, message) => errorLogs.push(String(message)) },
       });
 
@@ -282,19 +311,18 @@ describe("LMArena Executor — public error boundary", () => {
       const result = await new LMArenaExecutor().execute({
         model: TEST_ARENA_MODEL_ID,
         body: { messages: [{ role: "user", content: "Hello" }] },
-        credentials: { cookie: "session=test" },
-        signal: new AbortController().signal,
+        ...arenaOptions(),
         log: { error: (_scope, message) => errorLogs.push(String(message)) },
       });
 
       assert.equal(result.response.status, 502);
       assert.deepEqual(errorLogs, ["TLS client unavailable: Arena upstream error"]);
       const responseText = await result.response.text();
-      const json = JSON.parse(responseText);
-      assert.equal(json.error?.type, "upstream_error");
-      assert.equal(json.error?.code, "TLS_CLIENT_UNAVAILABLE");
+      const json = readErrorBody(responseText);
+      assert.equal(json.error.type, "upstream_error");
+      assert.equal(json.error.code, "TLS_CLIENT_UNAVAILABLE");
       assert.equal(
-        json.error?.message,
+        json.error.message,
         "Arena TLS impersonation unavailable: Arena upstream error. Verify the wreq-js 3.2 native binding."
       );
       assert.doesNotMatch(responseText, /SecretOnlyFrame|lmarena-tls-stack-only/);
@@ -306,7 +334,7 @@ describe("LMArena Executor — public error boundary", () => {
   it("does not expose TLS-client failure details in the public response", async () => {
     const tlsFailure = new TlsClientUnavailableError(
       "NativeTlsBridgeFailure secret-adapter-id at /srv/private/lmarena-native.ts:22:4"
-    ) as TlsClientUnavailableError & { cause?: unknown };
+    );
     tlsFailure.cause = new Error("NativeTlsCause secret-cause-id");
     __setTlsFetchOverrideForTesting(async () => {
       throw tlsFailure;
@@ -316,14 +344,13 @@ describe("LMArena Executor — public error boundary", () => {
       const result = await new LMArenaExecutor().execute({
         model: TEST_ARENA_MODEL_ID,
         body: { messages: [{ role: "user", content: "Hello" }] },
-        credentials: { cookie: "session=test" },
-        signal: new AbortController().signal,
+        ...arenaOptions(),
         log: null,
       });
 
       assert.equal(result.response.status, 502);
       const responseText = await result.response.text();
-      const json = JSON.parse(responseText);
+      const json = readErrorBody(responseText);
       assert.deepEqual(json.error, {
         message:
           "Arena TLS impersonation unavailable: Arena upstream error. Verify the wreq-js 3.2 native binding.",
@@ -372,17 +399,16 @@ describe("LMArena Executor — public error boundary", () => {
           const result = await new LMArenaExecutor().execute({
             model: TEST_ARENA_MODEL_ID,
             body: { messages: [{ role: "user", content: "Hello" }] },
-            credentials: { cookie: "session=test" },
-            signal: new AbortController().signal,
+            ...arenaOptions(),
             log: null,
           });
 
           assert.equal(result.response.status, 502);
           const responseText = await result.response.text();
-          const json = JSON.parse(responseText);
-          assert.equal(json.error?.message, "Arena upstream error");
-          assert.equal(json.error?.type, testCase.expectedType);
-          assert.equal(json.error?.code, testCase.expectedCode);
+          const json = readErrorBody(responseText);
+          assert.equal(json.error.message, "Arena upstream error");
+          assert.equal(json.error.type, testCase.expectedType);
+          assert.equal(json.error.code, testCase.expectedCode);
           assert.doesNotMatch(responseText, /SecretOnlyFrame|lmarena-stack-only/);
         } finally {
           __setTlsFetchOverrideForTesting(null);
@@ -406,14 +432,13 @@ describe("LMArena Executor — public error boundary", () => {
       const result = await new LMArenaExecutor().execute({
         model: TEST_ARENA_MODEL_ID,
         body: { messages: [{ role: "user", content: "Hello" }] },
-        credentials: { cookie: "session=test" },
-        signal: new AbortController().signal,
+        ...arenaOptions(),
         log: null,
       });
 
       assert.equal(result.response.status, 502);
       const responseText = await result.response.text();
-      const json = JSON.parse(responseText);
+      const json = readErrorBody(responseText);
       assert.deepEqual(json.error, {
         message: "Arena upstream error",
         type: "api_error",
@@ -447,20 +472,14 @@ describe("LMArena Executor — public error boundary", () => {
       const result = await new LMArenaExecutor().execute({
         model: TEST_ARENA_MODEL_ID,
         body: { messages: [{ role: "user", content: "Hello" }], stream: true },
-        stream: true,
-        credentials: { cookie: "session=test" },
-        signal: new AbortController().signal,
+        ...arenaOptions(true),
         log: null,
       });
 
       assert.equal(result.response.status, 200);
       const responseText = await result.response.text();
-      const payload = responseText
-        .split("\n")
-        .filter((line) => line.startsWith("data: ") && line !== "data: [DONE]")
-        .map((line) => JSON.parse(line.slice(6)))
-        .find((chunk) => chunk.error);
-      assert.deepEqual(payload?.error, {
+      const payload = readStreamError(responseText);
+      assert.deepEqual(payload.error, {
         message: "Arena upstream error",
         type: "api_error",
         code: "lmarena_error",
@@ -492,20 +511,14 @@ describe("LMArena Executor — public error boundary", () => {
       const result = await new LMArenaExecutor().execute({
         model: TEST_ARENA_MODEL_ID,
         body: { messages: [{ role: "user", content: "Hello" }], stream: true },
-        stream: true,
-        credentials: { cookie: "session=test" },
-        signal: new AbortController().signal,
+        ...arenaOptions(true),
         log: null,
       });
 
       assert.equal(result.response.status, 200);
       const responseText = await result.response.text();
-      const payload = responseText
-        .split("\n")
-        .filter((line) => line.startsWith("data: ") && line !== "data: [DONE]")
-        .map((line) => JSON.parse(line.slice(6)))
-        .find((chunk) => chunk.error);
-      assert.deepEqual(payload?.error, {
+      const payload = readStreamError(responseText);
+      assert.deepEqual(payload.error, {
         message: "Arena upstream error",
         type: "api_error",
         code: "lmarena_error",
@@ -520,9 +533,9 @@ describe("LMArena Executor — public error boundary", () => {
   });
 
   it("does not expose transport errors rejected by the upstream stream", async () => {
-    const streamFailure = new Error(
+    const streamFailure: Error & { statusCode?: number } = new Error(
       "ArenaStreamTransportFailure secret-transport-id at /srv/private/lmarena-reader.ts:52:6"
-    ) as Error & { cause?: unknown; statusCode?: number };
+    );
     streamFailure.cause = new Error("ArenaStreamCause secret-stream-cause-id");
     streamFailure.statusCode = 502;
     __setTlsFetchOverrideForTesting(async () => ({
@@ -540,9 +553,7 @@ describe("LMArena Executor — public error boundary", () => {
       const result = await new LMArenaExecutor().execute({
         model: TEST_ARENA_MODEL_ID,
         body: { messages: [{ role: "user", content: "Hello" }], stream: true },
-        stream: true,
-        credentials: { cookie: "session=test" },
-        signal: new AbortController().signal,
+        ...arenaOptions(true),
         log: null,
       });
 
@@ -551,16 +562,11 @@ describe("LMArena Executor — public error boundary", () => {
         assert.ok(error instanceof Error);
         assert.equal(error.message, "Arena upstream stream error");
         assert.equal(error.stack, undefined);
-        const projected = error as Error & {
-          cause?: unknown;
-          statusCode?: number;
-          type?: string;
-          code?: string;
-        };
-        assert.equal(projected.cause, undefined);
-        assert.equal(projected.statusCode, 502);
-        assert.equal(projected.type, "upstream_error");
-        assert.equal(projected.code, "lmarena_stream_error");
+        assert.ok("statusCode" in error && "type" in error && "code" in error);
+        assert.equal(error.cause, undefined);
+        assert.equal(error.statusCode, 502);
+        assert.equal(error.type, "upstream_error");
+        assert.equal(error.code, "lmarena_stream_error");
         assert.doesNotMatch(
           error.message,
           /ArenaStreamTransportFailure|secret-transport-id|lmarena-reader|ArenaStreamCause|secret-stream-cause-id/i
@@ -598,15 +604,13 @@ describe("LMArena Executor — public error boundary", () => {
       const result = await new LMArenaExecutor().execute({
         model: TEST_ARENA_MODEL_ID,
         body: { messages: [{ role: "user", content: "Hello" }], stream: true },
-        stream: true,
-        credentials: { cookie: "session=test" },
-        signal: new AbortController().signal,
+        ...arenaOptions(true),
         log: null,
       });
 
       await assert.rejects(result.response.text(), (error: unknown) => {
         assert.ok(error instanceof Error);
-        assert.equal((error as Error & { statusCode?: unknown }).statusCode, undefined);
+        assert.equal("statusCode" in error ? error.statusCode : undefined, undefined);
         assert.equal(error.message, "Arena upstream stream error");
         return true;
       });
