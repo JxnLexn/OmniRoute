@@ -3,8 +3,25 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 import { makeManagementSessionRequest } from "../helpers/managementSession.ts";
+
+const latencyStats = z.object({
+  windowHours: z.number(),
+  generatedAt: z.string(),
+  entries: z.array(
+    z.object({
+      provider: z.string(),
+      model: z.string(),
+      totalRequests: z.number(),
+      successfulRequests: z.number(),
+      successRate: z.number(),
+      avgLatencyMs: z.number(),
+    })
+  ),
+});
+const errorResponse = z.object({ error: z.object({ message: z.string() }) });
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-model-latency-"));
 const ORIGINAL_DATA_DIR = process.env.DATA_DIR;
@@ -87,13 +104,13 @@ test("model latency stats route aggregates and returns entries for seeded provid
     await makeManagementSessionRequest("http://localhost/api/usage/model-latency-stats")
   );
   assert.equal(response.status, 200);
-  const body = await response.json();
+  const body = latencyStats.parse(await response.json());
 
   assert.equal(body.windowHours, 24);
   assert.ok(typeof body.generatedAt === "string");
   assert.equal(body.entries.length, 2);
 
-  const openaiEntry = body.entries.find((e: { provider: string }) => e.provider === "openai");
+  const openaiEntry = body.entries.find((entry) => entry.provider === "openai");
   assert.ok(openaiEntry);
   assert.equal(openaiEntry.model, "gpt-4o-mini");
   assert.equal(openaiEntry.totalRequests, 2);
@@ -113,7 +130,7 @@ test("model latency stats route filters by provider query param", async () => {
     )
   );
   assert.equal(response.status, 200);
-  const body = await response.json();
+  const body = latencyStats.parse(await response.json());
 
   assert.equal(body.entries.length, 1);
   assert.equal(body.entries[0].provider, "openai");
@@ -130,7 +147,7 @@ test("model latency stats route filters by model query param", async () => {
     )
   );
   assert.equal(response.status, 200);
-  const body = await response.json();
+  const body = latencyStats.parse(await response.json());
 
   assert.equal(body.entries.length, 1);
   assert.equal(body.entries[0].model, "gpt-4o-mini");
@@ -148,7 +165,7 @@ test("model latency stats route excludes provider/model pairs below minSamples",
     )
   );
   assert.equal(response.status, 200);
-  const body = await response.json();
+  const body = latencyStats.parse(await response.json());
 
   assert.equal(body.entries.length, 1);
   assert.equal(body.entries[0].provider, "anthropic");
@@ -163,7 +180,7 @@ test("model latency stats route returns 400 with sanitized error body on invalid
     )
   );
   assert.equal(response.status, 400);
-  const body = await response.json();
+  const body = errorResponse.parse(await response.json());
 
   assert.ok(body.error);
   assert.ok(typeof body.error.message === "string");
@@ -199,7 +216,7 @@ test("model latency stats route returns sanitized 500 body when the aggregate th
       await makeManagementSessionRequest("http://localhost/api/usage/model-latency-stats")
     );
     assert.equal(response.status, 500);
-    const body = await response.json();
+    const body = errorResponse.parse(await response.json());
 
     assert.ok(body.error);
     assert.ok(typeof body.error.message === "string");
