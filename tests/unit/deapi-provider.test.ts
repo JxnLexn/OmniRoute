@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 import {
   getVideoJobPreset,
   handleVideoJobGeneration,
@@ -36,25 +37,18 @@ test("deapi has an API-key catalog entry in the specialty-media family", () => {
 
 test("every deapi media registry entry targets the OpenAI-compatible gateway with bearer auth", () => {
   const entries = {
-    image: IMAGE_PROVIDERS.deapi,
-    stt: AUDIO_TRANSCRIPTION_PROVIDERS.deapi,
-    tts: AUDIO_SPEECH_PROVIDERS.deapi,
-    embedding: EMBEDDING_PROVIDERS.deapi,
-    video: getVideoProvider("deapi"),
+    image: { entry: IMAGE_PROVIDERS.deapi, path: "/images/generations" },
+    stt: { entry: AUDIO_TRANSCRIPTION_PROVIDERS.deapi, path: "/audio/transcriptions" },
+    tts: { entry: AUDIO_SPEECH_PROVIDERS.deapi, path: "/audio/speech" },
+    embedding: { entry: EMBEDDING_PROVIDERS.deapi, path: "/embeddings" },
+    video: { entry: getVideoProvider("deapi"), path: "/videos" },
   };
-  const paths = {
-    image: "/images/generations",
-    stt: "/audio/transcriptions",
-    tts: "/audio/speech",
-    embedding: "/embeddings",
-    video: "/videos",
-  };
-  for (const [kind, entry] of Object.entries(entries)) {
+  for (const [kind, { entry, path }] of Object.entries(entries)) {
     assert.ok(entry, `deapi ${kind} entry should be registered`);
     assert.equal(entry.id, "deapi");
     assert.equal(entry.authType, "apikey");
     assert.equal(entry.authHeader, "bearer");
-    assert.equal(entry.baseUrl, `${GATEWAY}${paths[kind as keyof typeof paths]}`);
+    assert.equal(entry.baseUrl, `${GATEWAY}${path}`);
     assert.ok(entry.models.length >= 1, `deapi ${kind} should list at least one model`);
   }
   assert.deepEqual(getRegistryMediaKinds("deapi").sort(), [
@@ -109,7 +103,7 @@ test("deapi video preset submits, polls and downloads the key-gated /content res
   const calls: Array<{ url: string; method: string; body: string; auth: string | null }> = [];
   const videoBytes = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50]);
   let polls = 0;
-  globalThis.fetch = async (input, init) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = String(init?.method ?? "GET");
     const headers = new Headers(init?.headers);
@@ -141,14 +135,18 @@ test("deapi video preset submits, polls and downloads the key-gated /content res
     });
 
     assert.equal(result.success, true);
-    const payload = (result.data as { data: Array<{ url?: string; format: string }> }).data;
+    const payload = z
+      .object({ data: z.array(z.object({ url: z.string(), format: z.string() })) })
+      .parse(result.data).data;
     assert.equal(payload.length, 1);
     assert.equal(payload[0].format, "mp4");
     assert.match(
-      payload[0].url!,
+      payload[0].url,
       /^https:\/\/gw\.example\/api\/v1\/media\/none__[a-f0-9]{32}\.mp4$/
     );
-    assert.equal(readMediaFile(payload[0].url!.split("/").pop()!)?.length, videoBytes.length);
+    const filename = payload[0].url.split("/").pop();
+    assert.ok(filename);
+    assert.equal(readMediaFile(filename)?.length, videoBytes.length);
 
     assert.deepEqual(
       calls.map((c) => `${c.method} ${c.url}`),
@@ -163,7 +161,9 @@ test("deapi video preset submits, polls and downloads the key-gated /content res
     for (const call of calls) assert.equal(call.auth, "Bearer sk-dp-1-test");
 
     // `seconds` is a string in the Sora-shaped contract; extras pass through.
-    const submitBody = JSON.parse(calls[0].body);
+    const submitBody = z
+      .looseObject({ model: z.string(), seconds: z.string(), size: z.string() })
+      .parse(JSON.parse(calls[0].body));
     assert.equal(submitBody.model, "Ltx2_3_22B_Dist_INT8");
     assert.equal(submitBody.seconds, "5");
     assert.equal(submitBody.duration, undefined);
@@ -176,7 +176,7 @@ test("deapi video preset submits, polls and downloads the key-gated /content res
 test("deapi video preset reports a failed job instead of downloading", async () => {
   const originalFetch = globalThis.fetch;
   const urls: string[] = [];
-  globalThis.fetch = async (input, init) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     urls.push(String(input));
     if (String(init?.method ?? "GET") === "POST") {
       return jsonResponse({ id: "vid-2", status: "queued" });
@@ -209,9 +209,15 @@ test("deapi video preset reports a failed job instead of downloading", async () 
 
 async function captureSpeechBody(body: Record<string, unknown>) {
   const originalFetch = globalThis.fetch;
-  const seen: Array<{ url: string; body: Record<string, unknown> }> = [];
-  globalThis.fetch = async (input, init) => {
-    seen.push({ url: String(input), body: JSON.parse(String(init?.body ?? "{}")) });
+  const speechRequest = z.object({
+    model: z.string(),
+    voice: z.string(),
+    instructions: z.string().optional(),
+  });
+  const seen: Array<{ url: string; body: z.infer<typeof speechRequest> }> = [];
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    assert.ok(typeof init?.body === "string");
+    seen.push({ url: String(input), body: speechRequest.parse(JSON.parse(init.body)) });
     return new Response(new Uint8Array([0xff, 0xfb, 0x90, 0x00]), {
       status: 200,
       headers: { "content-type": "audio/mpeg" },
