@@ -3,7 +3,7 @@ import { buildTelemetryPayload } from "@/lib/monitoring/observability";
 import { getTelemetrySummary } from "@/shared/utils/requestTelemetry";
 import { sanitizeErrorMessage } from "@omniroute/open-sse/utils/error";
 
-export async function GET(request) {
+export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const windowMs = parseInt(searchParams.get("windowMs") || "300000", 10);
@@ -26,7 +26,7 @@ export async function GET(request) {
       errorRate:
         totalRequests > 0 ? (quotaMonitorSummary.errors / Math.max(totalRequests, 1)) * 100 : 0,
     });
-  } catch (error) {
+  } catch (error: unknown) {
     return NextResponse.json({ error: sanitizeErrorMessage(error) }, { status: 500 });
   }
 }
