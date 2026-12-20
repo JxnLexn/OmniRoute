@@ -28,6 +28,21 @@ export async function DELETE(_request: Request, props: { params: Promise<{ id: s
   }
 }
 
+function buildSkillPatch({ enabled, mode }: z.infer<typeof updateSkillSchema>) {
+  const patch: Record<string, unknown> = {};
+  if (enabled !== undefined) {
+    patch.enabled = enabled ? 1 : 0;
+    // Legacy toggles must also update mode so an enabled skill cannot remain off.
+    if (mode === undefined) patch.mode = enabled ? "on" : "off";
+  }
+  if (mode !== undefined) {
+    // Explicit mode takes precedence and keeps the legacy enabled column in sync.
+    patch.mode = mode;
+    patch.enabled = mode === "off" ? 0 : 1;
+  }
+  return patch;
+}
+
 export async function PUT(request: Request, props: { params: Promise<{ id: string }> }) {
   const authError = await requireManagementAuth(request);
   if (authError) return authError;
@@ -40,24 +55,7 @@ export async function PUT(request: Request, props: { params: Promise<{ id: strin
       return NextResponse.json(validation.error, { status: 400 });
     }
 
-    const patch: Record<string, unknown> = {};
-
-    if (validation.data.enabled !== undefined) {
-      patch.enabled = validation.data.enabled ? 1 : 0;
-
-      // Legacy enabled toggle should also keep mode in sync.
-      // Without this, skills created as mode="off" remain excluded even after enabled=true.
-      if (validation.data.mode === undefined) {
-        patch.mode = validation.data.enabled ? "on" : "off";
-      }
-    }
-
-    if (validation.data.mode !== undefined) {
-      patch.mode = validation.data.mode;
-      // keep enabled column consistent for older codepaths
-      patch.enabled = validation.data.mode === "off" ? 0 : 1;
-    }
-
+    const patch = buildSkillPatch(validation.data);
     if (Object.keys(patch).length === 0) {
       return NextResponse.json({ error: "No update payload provided" }, { status: 400 });
     }

@@ -186,3 +186,32 @@ test("skills by-id PUT updates enabled state, validates input, and surfaces pars
   assert.equal(malformed.status, 500);
   assert.match(malformedBody.error, /json|property name/i);
 });
+
+test("skills by-id PUT persists explicit mode over a conflicting toggle and echoes the input", async () => {
+  const created = await registerSkill({ enabled: true });
+  const read = core.getDbInstance().prepare("SELECT enabled, mode FROM skills WHERE id = ?");
+  for (const [input, stored] of [
+    [
+      { enabled: true, mode: "off" },
+      { enabled: 0, mode: "off" },
+    ],
+    [
+      { enabled: false, mode: "auto" },
+      { enabled: 1, mode: "auto" },
+    ],
+    [{ enabled: false }, { enabled: 0, mode: "off" }],
+    [{ enabled: true }, { enabled: 1, mode: "on" }],
+  ] as const) {
+    const response = await skillByIdRoute.PUT(
+      new Request("http://localhost/api/skills/id", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+      }),
+      { params: Promise.resolve({ id: created.id }) }
+    );
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { success: true, ...input });
+    assert.deepEqual(read.get(created.id), stored);
+  }
+});
