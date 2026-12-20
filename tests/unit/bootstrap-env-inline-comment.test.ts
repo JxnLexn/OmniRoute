@@ -7,7 +7,14 @@ import path from "node:path";
 import { bootstrapEnv } from "../../scripts/build/bootstrap-env.mjs";
 import { parseEnvValue } from "../../bin/cli/utils/parseEnvValue.mjs";
 
-function withTempEnv(fn) {
+interface TempEnv {
+  tempRoot: string;
+  tempCwd: string;
+  tempHome: string;
+  dataDir: string;
+}
+
+function withTempEnv(fn: (paths: TempEnv) => void) {
   const originalCwd = process.cwd();
   const originalEnv = { ...process.env };
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-bootstrap-test-"));
@@ -42,7 +49,7 @@ function withTempEnv(fn) {
   }
 }
 
-function writeServerEnv(dataDir, content) {
+function writeServerEnv(dataDir: string, content: string) {
   fs.mkdirSync(dataDir, { recursive: true });
   fs.writeFileSync(path.join(dataDir, "server.env"), content, "utf8");
 }
@@ -78,6 +85,15 @@ test("strips a comment after a closing quote", () => {
     const env = bootstrapEnv({ quiet: true });
 
     assert.equal(env.MY_KEY, "v");
+  });
+});
+
+test("keeps a space and hash inside quotes while stripping the trailing comment", () => {
+  withTempEnv(({ dataDir }) => {
+    process.env.DATA_DIR = dataDir;
+    writeServerEnv(dataDir, 'MY_KEY="value # part" # note\n');
+    const env = bootstrapEnv({ quiet: true });
+    assert.equal(env.MY_KEY, "value # part");
   });
 });
 
