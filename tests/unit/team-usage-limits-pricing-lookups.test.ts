@@ -62,8 +62,8 @@ async function retain() {
 
 // Every pricing lookup scans the merged pricing table once per candidate id. A getter on
 // the cached table counts those scans without touching production code.
-async function countPricingScans(run: () => Promise<unknown>) {
-  const table = (await readCache.getCachedPricing()) as Record<string, unknown>;
+async function measurePricingScans(keyId: string) {
+  const table = await readCache.getCachedPricing();
   let scans = 0;
   Object.defineProperty(table, "__scan_probe__", {
     enumerable: true,
@@ -74,20 +74,17 @@ async function countPricingScans(run: () => Promise<unknown>) {
     },
   });
   try {
-    await run();
+    const status = await limits.getTeamUsageLimitStatusForApiKey(keyId, at);
+    return { status, scans };
   } finally {
     delete table.__scan_probe__;
   }
-  return scans;
 }
 
 test("raw usage with many token shapes resolves pricing once per model", async () => {
   const key = await setup({ "lookup-model": { input: 1, output: 0, cached: 0 } });
   for (let i = 1; i <= SHAPES; i++) await record(key.id, "lookup-model", i * 10);
-  let status;
-  const scans = await countPricingScans(async () => {
-    status = await limits.getTeamUsageLimitStatusForApiKey(key.id, at);
-  });
+  const { status, scans } = await measurePricingScans(key.id);
   // sum(10..400 step 10) = 8200 input tokens at $1 per million.
   assert.equal(status?.estimatedListCostUsd, 0.0082);
   assert.equal(status?.hasUnpricedUsage, false);
@@ -98,10 +95,7 @@ test("retained usage with many token shapes resolves pricing once per model", as
   const key = await setup({ "lookup-model": { input: 1, output: 0, cached: 0 } });
   for (let i = 1; i <= SHAPES; i++) await record(key.id, "lookup-model", i * 10);
   await retain();
-  let status;
-  const scans = await countPricingScans(async () => {
-    status = await limits.getTeamUsageLimitStatusForApiKey(key.id, at);
-  });
+  const { status, scans } = await measurePricingScans(key.id);
   assert.equal(status?.estimatedListCostUsd, 0.0082);
   assert.ok(scans <= 4, `expected a few pricing scans for ${SHAPES} shapes, got ${scans}`);
 });
