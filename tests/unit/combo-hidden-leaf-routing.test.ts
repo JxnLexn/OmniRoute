@@ -216,7 +216,11 @@ test("resolveShadowTargets excludes hidden leaves before applying the target lim
     {
       shadowRouting: {
         enabled: true,
-        targets: ["openai/hidden-shadow-leaf", "openai/visible-shadow-leaf"],
+        targets: [
+          "openai/hidden-shadow-leaf",
+          "openai/visible-shadow-leaf",
+          "openai/over-limit-shadow-leaf",
+        ],
         sampleRate: 1,
         maxTargets: 1,
       },
@@ -228,6 +232,7 @@ test("resolveShadowTargets excludes hidden leaves before applying the target lim
     targets.map((target) => target.modelStr),
     ["openai/visible-shadow-leaf"]
   );
+  assert.equal(targets[0].trafficType, "shadow");
 });
 
 test("handleComboChat canonicalizes provider and model aliases before filtering hidden leaves", async () => {
