@@ -14,8 +14,20 @@ import {
 
 // ─── classifyFailure Logic Tests ────────────────────────────────────────────
 
+interface FailureInput {
+  error: unknown;
+  statusCode?: number | null;
+  refreshFailed?: boolean;
+  unsupported?: boolean;
+}
+
 // Reimplementation of classifyFailure for testing (mirrors route.ts logic)
-function classifyFailure({ error, statusCode = null, refreshFailed = false, unsupported = false }) {
+function classifyFailure({
+  error,
+  statusCode = null,
+  refreshFailed = false,
+  unsupported = false,
+}: FailureInput) {
   const message =
     typeof error !== "string" ? "Connection test failed" : error.trim() || "Connection test failed";
   const normalized = message.toLowerCase();
@@ -192,7 +204,7 @@ test("classifyFailure: empty string error defaults to fallback", () => {
 
 // ── isTokenExpired ──────────────────────────────────────────────────────────
 
-function isTokenExpired(connection) {
+function isTokenExpired(connection: { expiresAt?: string | null; tokenExpiresAt?: string | null }) {
   const expiresAtValue = connection.expiresAt || connection.tokenExpiresAt;
   if (!expiresAtValue) return false;
   const expiresAt = new Date(expiresAtValue).getTime();
@@ -227,7 +239,7 @@ test("isTokenExpired: uses tokenExpiresAt as fallback", () => {
 
 // ── Provider Display Label ──────────────────────────────────────────────────
 
-function getProviderDisplayLabel(provider) {
+function getProviderDisplayLabel(provider: string | null) {
   if (!provider) return "-";
   if (provider.startsWith("openai-compatible-")) {
     const suffix = provider.replace("openai-compatible-", "");
