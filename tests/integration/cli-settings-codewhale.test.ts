@@ -13,6 +13,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
+
+const settingsResponse = z.object({
+  installed: z.boolean(),
+  runnable: z.boolean(),
+  config: z.string().nullable(),
+  hasOmniRoute: z.boolean().optional(),
+});
+const writeResponse = z.object({ success: z.boolean() });
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-codewhale-settings-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -55,11 +64,8 @@ test("codewhale-settings GET: returns 401 when auth required and no token", asyn
 test("codewhale-settings GET: returns 200 when auth not required", async () => {
   const res = await GET(new Request("http://localhost/api/cli-tools/codewhale-settings"));
   assert.equal(res.status, 200, `Expected 200, got ${res.status}`);
-  const body = await res.json();
-  assert.ok(
-    "installed" in body || "config" in body,
-    "Response should contain installed or config field"
-  );
+  const body = settingsResponse.parse(await res.json());
+  if (!body.installed || !body.runnable) assert.equal(body.config, null);
 });
 
 // ── Test 3: POST with invalid body → 400 ─────────────────────────────────────
@@ -73,7 +79,7 @@ test("codewhale-settings POST: 400 when baseUrl is missing", async () => {
     })
   );
   assert.equal(res.status, 400, `Expected 400, got ${res.status}`);
-  const body = await res.json();
+  const body = z.object({ error: z.unknown() }).parse(await res.json());
   assert.ok(body.error !== undefined);
 });
 
@@ -109,7 +115,7 @@ test("codewhale-settings POST: writes primary ~/.codewhale/config.toml for a fre
     );
     assert.ok([200, 403, 500].includes(res.status), `Unexpected status ${res.status}`);
     if (res.status === 200) {
-      const body = await res.json();
+      const body = writeResponse.parse(await res.json());
       assert.equal(body.success, true);
 
       const primaryPath = path.join(tmpHome, ".codewhale", "config.toml");
@@ -196,7 +202,7 @@ test("codewhale-settings GET: falls back to legacy ~/.deepseek/config.toml when 
 
     const res = await GET(new Request("http://localhost/api/cli-tools/codewhale-settings"));
     assert.equal(res.status, 200);
-    const body = await res.json();
+    const body = settingsResponse.parse(await res.json());
     if (body.config) {
       assert.ok(body.config.includes("managed by OmniRoute"));
       assert.equal(body.hasOmniRoute, true);
@@ -233,7 +239,7 @@ test("codewhale-settings DELETE: removes primary and legacy config files", async
     );
     assert.ok([200, 403, 500].includes(res.status), `Expected 200/403/500, got ${res.status}`);
     if (res.status === 200) {
-      const body = await res.json();
+      const body = writeResponse.parse(await res.json());
       assert.equal(body.success, true);
       assert.ok(!fs.existsSync(path.join(primaryDir, "config.toml")), "Primary config removed");
       assert.ok(!fs.existsSync(path.join(legacyDir, "config.toml")), "Legacy config removed");
