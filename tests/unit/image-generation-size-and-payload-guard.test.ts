@@ -19,6 +19,19 @@ test.after(() => {
 // omni-code-review 2026-09-21_release-v3.8.51_vs_main_e2e-areas LEDGER-12 — `hasUsableImage`
 // (fetchImageEndpoint): a 2xx whose items carry no usable `b64_json`/`url` must surface as a
 // retryable 502 so image combos fall back, on both the generation and the edit path.
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function record(value: unknown): Record<string, unknown> {
+  assert.ok(isRecord(value));
+  return value;
+}
+
 function mockOpenAICompatibleUpstream(payload: unknown) {
   return async () =>
     new Response(JSON.stringify(payload), {
@@ -27,6 +40,7 @@ function mockOpenAICompatibleUpstream(payload: unknown) {
     });
 }
 
+const noLogger: null = null;
 const usableImageRequest = {
   body: { model: "custom-provider/super-image", prompt: "retro poster" },
   credentials: {
@@ -34,14 +48,14 @@ const usableImageRequest = {
     baseUrl: "https://custom.example.com/v1/images/generations",
   },
   resolvedProvider: "custom-provider",
-  log: null,
+  log: noLogger,
 };
 
 test("handleImageGeneration treats a 200 whose only item has a blank url as a retryable 502", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = mockOpenAICompatibleUpstream({ data: [{ url: "" }] });
   try {
-    const result = await handleImageGeneration(usableImageRequest);
+    const result = record(await handleImageGeneration(usableImageRequest));
     assert.equal(result.success, false);
     assert.equal(result.status, 502);
     assert.match(String(result.error), /without an image payload/);
@@ -54,7 +68,7 @@ test("handleImageGeneration treats a 200 whose only item is not an object as a r
   const originalFetch = globalThis.fetch;
   globalThis.fetch = mockOpenAICompatibleUpstream({ data: ["https://cdn.example.com/x.png"] });
   try {
-    const result = await handleImageGeneration(usableImageRequest);
+    const result = record(await handleImageGeneration(usableImageRequest));
     assert.equal(result.success, false);
     assert.equal(result.status, 502);
     // LEDGER-66 (same run): pin the message so this case proves `isJsonObject(item)` rejected
@@ -72,7 +86,7 @@ test("handleImageGeneration keeps a well-formed 200 image payload as success", a
     data: [{ url: "" }, { b64_json: "ZmFrZQ==" }],
   });
   try {
-    const result = await handleImageGeneration(usableImageRequest);
+    const result = record(await handleImageGeneration(usableImageRequest));
     assert.equal(result.success, true);
     assert.equal(result.status, undefined);
     assert.deepEqual(result.data, { created: 123, data: [{ url: "" }, { b64_json: "ZmFrZQ==" }] });
@@ -93,19 +107,19 @@ test("handleOpenAIImageEdit applies the same usable-image gate to the edit path"
     prompt: "make it blue",
     imageBytes: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
     imageMime: "image/png",
-    log: null,
+    log: noLogger,
   };
   try {
     globalThis.fetch = mockOpenAICompatibleUpstream({ data: [{ b64_json: "" }] });
-    const blank = await handleOpenAIImageEdit(editRequest);
+    const blank = record(await handleOpenAIImageEdit(editRequest));
     assert.equal(blank.success, false);
     assert.equal(blank.status, 502);
     assert.match(String(blank.error), /without an image payload/);
 
     globalThis.fetch = mockOpenAICompatibleUpstream({ data: [{ b64_json: "ZmFrZQ==" }] });
-    const ok = await handleOpenAIImageEdit(editRequest);
+    const ok = record(await handleOpenAIImageEdit(editRequest));
     assert.equal(ok.success, true);
-    assert.deepEqual(ok.data.data, [{ b64_json: "ZmFrZQ==" }]);
+    assert.deepEqual(record(ok.data).data, [{ b64_json: "ZmFrZQ==" }]);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -131,8 +145,8 @@ async function captureAntigravityImageRequest(extraBody: Record<string, unknown>
       warnings.push(message);
     },
   };
-  let captured;
-  globalThis.fetch = async (_url, options = {}) => {
+  let captured: unknown;
+  globalThis.fetch = async (_url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
     captured = JSON.parse(String(options.body || "{}"));
     // LEDGER-47: a REAL success payload, so these cases fail when the request/response wiring
     // breaks rather than only when the envelope changes.
@@ -146,14 +160,18 @@ async function captureAntigravityImageRequest(extraBody: Record<string, unknown>
     );
   };
   try {
-    const result = await handleImageGeneration({
-      body: { model: ANTIGRAVITY_IMAGE_MODEL, prompt, aspect_ratio: "3:4", ...extraBody },
-      credentials: { accessToken: "ag-token", projectId: "project-123" },
-      log,
-    });
+    const result = record(
+      await handleImageGeneration({
+        body: { model: ANTIGRAVITY_IMAGE_MODEL, prompt, aspect_ratio: "3:4", ...extraBody },
+        credentials: { accessToken: "ag-token", projectId: "project-123" },
+        log,
+      })
+    );
     assert.equal(result.success, true);
-    assert.equal(result.data.data.length, 1);
-    assert.equal(result.data.data[0].b64_json, "ZmFrZQ==");
+    const images = record(result.data).data;
+    assert.ok(isUnknownArray(images));
+    assert.equal(images.length, 1);
+    assert.equal(record(images[0]).b64_json, "ZmFrZQ==");
 
     assert.ok(await waitForCallLogSaves(60_000), "call-log save did not settle");
     // The persisted `model` carries the resolved alias (`…-flash-image`), so match on provider
@@ -164,19 +182,20 @@ async function captureAntigravityImageRequest(extraBody: Record<string, unknown>
     // file, reachable only through `getCallLogById`, so each candidate row must be re-read
     // through it before its `requestBody.prompt` can be compared.
     const rows = await getCallLogs({ provider: "antigravity", limit: 50 });
-    let row: Awaited<ReturnType<typeof getCallLogById>> | null = null;
+    let requestBody: Record<string, unknown> | undefined;
     for (const candidate of rows) {
       const detail = await getCallLogById(candidate.id);
-      const candidateBody = detail?.requestBody as Record<string, unknown> | null | undefined;
-      if (candidateBody && candidateBody.prompt === prompt) {
-        row = detail;
+      const candidateBody = detail?.requestBody;
+      if (isRecord(candidateBody) && candidateBody.prompt === prompt) {
+        requestBody = candidateBody;
         break;
       }
     }
-    assert.ok(row, `no call log persisted for prompt ${prompt}`);
+    assert.ok(requestBody, `no call log persisted for prompt ${prompt}`);
+    const request = record(record(captured).request);
     return {
-      imageConfig: captured.request.generationConfig.imageConfig,
-      requestBody: row.requestBody as Record<string, unknown>,
+      imageConfig: record(request.generationConfig).imageConfig,
+      requestBody,
       warnings,
     };
   } finally {
