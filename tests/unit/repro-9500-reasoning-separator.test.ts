@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { z } from "zod";
+
 const { FORMATS } = await import("../../open-sse/translator/formats.ts");
 const { translateNonStreamingResponse } =
   await import("../../open-sse/handlers/responseTranslator.ts");
@@ -13,15 +15,35 @@ const SEG_A = "**Planning exact formatted output**";
 const SEG_B = "**Confirming exact reproduction requirement**";
 const EXPECTED = `${SEG_A}\n\n${SEG_B}`;
 
-function readReasoning(msg) {
-  if (!msg) return null;
-  return (
-    msg.reasoning_content ??
-    msg.reasoning ??
-    (Array.isArray(msg.reasoning_summary)
-      ? msg.reasoning_summary.map((p) => p?.text ?? "").join("")
-      : null)
-  );
+test.after(async () => {
+  const { resetDbInstance } = await import("../../src/lib/db/core.ts");
+  resetDbInstance();
+});
+
+const messageSchema = z.object({
+  reasoning_content: z.string().nullish(),
+  reasoning: z.string().nullish(),
+  reasoning_summary: z.array(z.object({ text: z.string().nullish() }).nullish()).nullish(),
+});
+const responseSchema = z.object({ choices: z.array(z.object({ message: messageSchema })).min(1) });
+const chunkSchema = z.object({
+  choices: z
+    .array(
+      z.object({
+        delta: z.object({
+          reasoning_content: z.string().nullish(),
+          reasoning_text: z.string().nullish(),
+        }),
+      })
+    )
+    .min(1),
+});
+
+function readDelta(chunk: unknown) {
+  const { delta } = chunkSchema.parse(chunk).choices[0];
+  const text = delta.reasoning_content ?? delta.reasoning_text;
+  assert.ok(typeof text === "string", "expected a reasoning delta");
+  return text;
 }
 
 test("#9500 site 1: non-streaming reasoning summary parts joined with separator", () => {
@@ -41,13 +63,17 @@ test("#9500 site 1: non-streaming reasoning summary parts joined with separator"
     ],
     usage: {},
   };
-  const projected = translateNonStreamingResponse(
+  const projected: unknown = translateNonStreamingResponse(
     responseBody,
     FORMATS.OPENAI_RESPONSES, // target — flattens into chat.completion
     FORMATS.OPENAI // source
   );
-  const msg = projected?.choices?.[0]?.message;
-  const reasoning = readReasoning(msg);
+  const { message: msg } = responseSchema.parse(projected).choices[0];
+  const reasoning =
+    msg.reasoning_content ??
+    msg.reasoning ??
+    msg.reasoning_summary?.map((part) => part?.text ?? "").join("") ??
+    null;
   assert.ok(reasoning !== null, `could not locate reasoning field: ${JSON.stringify(msg)}`);
   assert.equal(
     reasoning,
@@ -77,7 +103,7 @@ test("#9500 site 3: streaming emits separator when summary_index changes", () =>
     toolCallIndex: 0,
     finishReasonSent: false,
   };
-  const delta1 = openaiResponsesToOpenAIResponse(
+  const delta1: unknown = openaiResponsesToOpenAIResponse(
     {
       type: "response.reasoning_summary_text.delta",
       delta: SEG_A,
@@ -88,9 +114,9 @@ test("#9500 site 3: streaming emits separator when summary_index changes", () =>
     state
   );
   assert.ok(delta1, "first delta should produce a chunk");
-  const a = delta1.choices[0].delta.reasoning_content ?? delta1.choices[0].delta.reasoning_text;
+  const a = readDelta(delta1);
 
-  const delta2 = openaiResponsesToOpenAIResponse(
+  const delta2: unknown = openaiResponsesToOpenAIResponse(
     {
       type: "response.reasoning_summary_text.delta",
       delta: SEG_B,
@@ -101,7 +127,7 @@ test("#9500 site 3: streaming emits separator when summary_index changes", () =>
     state
   );
   assert.ok(delta2, "second delta should produce a chunk");
-  const b = delta2.choices[0].delta.reasoning_content ?? delta2.choices[0].delta.reasoning_text;
+  const b = readDelta(delta2);
 
   assert.ok(
     b.startsWith("\n\n"),
