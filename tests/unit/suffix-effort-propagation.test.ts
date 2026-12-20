@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { z } from "zod";
 
 const networkFetch = globalThis.fetch;
 
@@ -23,11 +24,32 @@ const { setBackgroundDegradationConfig } =
   await import("../../open-sse/services/backgroundTaskDetector.ts");
 const { setCustomAliases } = await import("../../open-sse/services/modelDeprecation.ts");
 
+const record = z.record(z.string(), z.unknown());
+const completion = z.object({
+  choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1),
+});
+
+function parseRequest(text: string) {
+  return record.parse(JSON.parse(text));
+}
+
+async function readRequestBody(request: AsyncIterable<unknown, unknown, unknown>) {
+  let text = "";
+  for await (const chunk of request) {
+    assert.ok(typeof chunk === "string" || Buffer.isBuffer(chunk));
+    text += chunk;
+  }
+  return parseRequest(text);
+}
+
+const chatResult = z.object({ response: z.instanceof(Response) });
+
 const MODEL = "agnes-3.0-flash";
 
 test.beforeEach(async () => {
   await harness.resetStorage();
   const connection = await seedConnection("agnes");
+  assert.ok(connection);
   await persistDiscoveredModels("agnes", connection.id, [
     { id: MODEL, reasoning: { supported_efforts: ["none", "low", "high", "max"] } },
   ]);
@@ -38,9 +60,11 @@ test.after(async () => {
 });
 
 test("resolution retains the validated suffix effort", async () => {
-  const result = await resolveModelOrError(`agnes/${MODEL}-max`, {
-    messages: [{ role: "user", content: "hello" }],
-  });
+  const result = record.parse(
+    await resolveModelOrError(`agnes/${MODEL}-max`, {
+      messages: [{ role: "user", content: "hello" }],
+    })
+  );
   assert.equal(result.model, MODEL);
   assert.equal(result.resolvedThinkingEffort, "max");
 });
@@ -54,8 +78,8 @@ for (const combo of [false, true]) {
         await combosDb.createCombo({ name: model, strategy: "priority", models: [target] });
       }
       const bodies: Record<string, unknown>[] = [];
-      globalThis.fetch = async (_input, init) => {
-        bodies.push(JSON.parse(String(init?.body)));
+      globalThis.fetch = async (_input: unknown, init?: RequestInit) => {
+        bodies.push(parseRequest(String(init?.body)));
         return buildOpenAIResponse("The requested calculation is complete.", MODEL);
       };
       const response = await handleChat(
@@ -77,8 +101,8 @@ for (const combo of [false, true]) {
 
 test("explicit client effort still takes precedence over the suffix", async () => {
   let sent: Record<string, unknown> | undefined;
-  globalThis.fetch = async (_input, init) => {
-    sent = JSON.parse(String(init?.body));
+  globalThis.fetch = async (_input: unknown, init?: RequestInit) => {
+    sent = parseRequest(String(init?.body));
     return buildOpenAIResponse("The requested calculation is complete.", MODEL);
   };
   const response = await handleChat(
@@ -98,8 +122,8 @@ test("explicit client effort still takes precedence over the suffix", async () =
 for (const choice of [{ reasoning: false }, { thinking: { type: "disabled" } }, {}]) {
   test(`unsuffixed or explicit reasoning stays unchanged: ${JSON.stringify(choice)}`, async () => {
     let sent: Record<string, unknown> | undefined;
-    globalThis.fetch = async (_input, init) => {
-      sent = JSON.parse(String(init?.body));
+    globalThis.fetch = async (_input: unknown, init?: RequestInit) => {
+      sent = parseRequest(String(init?.body));
       return buildOpenAIResponse("The requested calculation is complete.", MODEL);
     };
     const response = await handleChat(
@@ -114,13 +138,15 @@ for (const choice of [{ reasoning: false }, { thinking: { type: "disabled" } }, 
     );
     assert.equal(response.status, 200, await response.text());
     assert.equal(sent?.reasoning_effort, undefined);
-    for (const [field, value] of Object.entries(choice)) assert.deepEqual(sent?.[field], value);
+    for (const [field, value] of Object.entries<unknown>(choice))
+      assert.deepEqual(sent?.[field], value);
   });
 }
 
 async function sendBareAliasWithConnectionDefault(): Promise<Record<string, unknown> | undefined> {
   await harness.resetStorage();
   const connection = await seedConnection("agnes");
+  assert.ok(connection);
   const { updateProviderConnection } = await import("../../src/lib/db/providers.ts");
   await updateProviderConnection(String(connection.id), {
     defaultModel: "agnes-default-replacement",
@@ -132,13 +158,15 @@ async function sendBareAliasWithConnectionDefault(): Promise<Record<string, unkn
     modelAliases: { "bare-effort-alias": `agnes/${MODEL}-max` },
   });
   let sent: Record<string, unknown> | undefined;
-  globalThis.fetch = async (_input, init) => {
-    sent = JSON.parse(String(init?.body));
+  globalThis.fetch = async (_input: unknown, init?: RequestInit) => {
+    sent = parseRequest(String(init?.body));
     return buildOpenAIResponse("The replacement answered.", "agnes-default-replacement");
   };
-  const resolved = await resolveModelOrError("bare-effort-alias", {
-    messages: [{ role: "user", content: "hello" }],
-  });
+  const resolved = record.parse(
+    await resolveModelOrError("bare-effort-alias", {
+      messages: [{ role: "user", content: "hello" }],
+    })
+  );
   assert.equal(resolved.resolvedThinkingEffort, "max");
   const response = await handleChat(
     buildRequest({
@@ -181,8 +209,8 @@ test("a different combo provider does not inherit the original suffix", async ()
     models: [{ id: "redirect", kind: "model", providerId: "openai", model: `agnes/${MODEL}-max` }],
   });
   let sent: Record<string, unknown> | undefined;
-  globalThis.fetch = async (_input, init) => {
-    sent = JSON.parse(String(init?.body));
+  globalThis.fetch = async (_input: unknown, init?: RequestInit) => {
+    sent = parseRequest(String(init?.body));
     return buildOpenAIResponse("The requested calculation is complete.", MODEL);
   };
   const response = await handleChat(
@@ -203,8 +231,8 @@ for (const redirect of ["background", "alias"]) {
     test(`${redirect} replacement drops suffix but preserves explicit effort: ${explicit}`, async () => {
       const replacement = "agnes-review-cheap";
       let sent: Record<string, unknown> | undefined;
-      globalThis.fetch = async (_input, init) => {
-        sent = JSON.parse(String(init?.body));
+      globalThis.fetch = async (_input: unknown, init?: RequestInit) => {
+        sent = parseRequest(String(init?.body));
         return buildOpenAIResponse("The requested calculation is complete.", replacement);
       };
       try {
@@ -245,19 +273,21 @@ for (const failure of ["empty"]) {
       const model = "claude-sonnet-4.6";
       const fallback = "claude-sonnet-4.5";
       const connection = await seedConnection(provider);
+      assert.ok(connection);
       await persistDiscoveredModels(provider, connection.id, [
         { id: model, reasoning: { supported_efforts: ["low", "high"] } },
         { id: fallback, reasoning: { supported_efforts: ["low", "high"] } },
       ]);
       const bodies: Record<string, unknown>[] = [];
-      globalThis.fetch = async (url, init) => {
+      globalThis.fetch = async (url: unknown, init?: RequestInit) => {
         assert.match(String(url), /\/v1\/messages$/);
-        const sent = JSON.parse(String(init?.body));
+        const sent = parseRequest(String(init?.body));
         bodies.push(sent);
         if (sent.model === model) {
-          const empty = await buildClaudeResponse("", model).json();
+          const empty = record.parse(await buildClaudeResponse("", model).json());
           return Response.json({ ...empty, content: [] });
         }
+        assert.ok(typeof sent.model === "string");
         return buildClaudeResponse("The requested example is complete.", sent.model);
       };
       const response = await handleChat(
@@ -312,8 +342,8 @@ test("server tool follow-up materializes suffix effort on the fresh translated t
   const previous = process.env.SERVER_OWNED_TOOL_LOOP_ENABLED;
   process.env.SERVER_OWNED_TOOL_LOOP_ENABLED = "true";
   const bodies: Record<string, unknown>[] = [];
-  globalThis.fetch = async (_input, init) => {
-    const sent = JSON.parse(String(init?.body));
+  globalThis.fetch = async (_input: unknown, init?: RequestInit) => {
+    const sent = parseRequest(String(init?.body));
     bodies.push(sent);
     if (bodies.length === 1)
       return harness.buildOpenAIToolCallResponse({
@@ -336,12 +366,12 @@ test("server tool follow-up materializes suffix effort on the fresh translated t
       })
     );
     assert.equal(response.status, 200);
-    const payload = await response.json();
+    const payload = completion.parse(await response.json());
     assert.equal(payload.choices[0].message.content, "The weather is sunny.");
     assert.equal(bodies.length, 2);
     assert.equal(bodies[0].reasoning_effort, "high");
     assert.equal(bodies[1].reasoning_effort, "high");
-    const messages = bodies[1].messages as Array<Record<string, unknown>>;
+    const messages = z.array(record).parse(bodies[1].messages);
     assert.ok(
       messages.some(
         (message) => message.role === "tool" && message.tool_call_id === "attempt-weather-call"
@@ -358,7 +388,7 @@ test("streaming direct refresh retry prepares effort after the pipeline refresh 
   const bodies: Record<string, unknown>[] = [];
   const headers: Headers[] = [];
   let refreshes = 0;
-  globalThis.fetch = async (input, init) => {
+  globalThis.fetch = async (input: unknown, init?: RequestInit) => {
     if (String(input).startsWith("https://api.github.com/copilot_internal/v2/token")) {
       refreshes++;
       modelInfo.model = "mutated-caller-model";
@@ -368,7 +398,7 @@ test("streaming direct refresh retry prepares effort after the pipeline refresh 
         expires_at: Math.floor(Date.now() / 1000) + 3600,
       });
     }
-    bodies.push(JSON.parse(String(init?.body)));
+    bodies.push(parseRequest(String(init?.body)));
     headers.push(new Headers(init?.headers));
     if (bodies.length < 3)
       return Response.json({ error: { message: "Expired token" } }, { status: 401 });
@@ -378,7 +408,7 @@ test("streaming direct refresh retry prepares effort after the pipeline refresh 
     );
   };
   const modelInfo = { provider: "github", model: "gpt-4o-mini", resolvedThinkingEffort: "high" };
-  const result = await handleChatCore({
+  const result: unknown = await handleChatCore({
     body: {
       model: "gpt-4o-mini",
       stream: true,
@@ -401,8 +431,8 @@ test("streaming direct refresh retry prepares effort after the pipeline refresh 
     comboName: undefined,
   });
   assert.ok(!(result instanceof Response));
-  assert.equal(result.success, true);
-  assert.match(await result.response.text(), /Refresh succeeded/);
+  const success = chatResult.extend({ success: z.literal(true) }).parse(result);
+  assert.match(await success.response.text(), /Refresh succeeded/);
   assert.equal(bodies.length, 3);
   assert.equal(refreshes, 2);
   for (const body of bodies) assert.equal(body.reasoning_effort, "high");
@@ -416,9 +446,7 @@ for (const pair of [
   test(`overlapping suffix requests ${pair.join("/")} preserve dedup identity over HTTP`, async () => {
     const bodies: Record<string, unknown>[] = [];
     const server = createServer(async (req, res) => {
-      let text = "";
-      for await (const chunk of req) text += chunk;
-      const sent = JSON.parse(text);
+      const sent = await readRequestBody(req);
       bodies.push(sent);
       await new Promise((resolve) => setTimeout(resolve, 350));
       res.setHeader("Content-Type", "application/json");
@@ -431,7 +459,7 @@ for (const pair of [
     try {
       const address = server.address();
       assert.ok(address && typeof address !== "string");
-      globalThis.fetch = (_input, init) =>
+      globalThis.fetch = (_input: unknown, init?: RequestInit) =>
         networkFetch(`http://127.0.0.1:${address.port}/v1/chat/completions`, init);
       const responses = await Promise.all(
         pair.map((effort) =>
@@ -449,7 +477,7 @@ for (const pair of [
       );
       for (const [index, response] of responses.entries()) {
         assert.equal(response.status, 200);
-        const payload = await response.json();
+        const payload = completion.parse(await response.json());
         assert.equal(payload.choices[0].message.content, `Completed with ${pair[index]} effort.`);
       }
       assert.equal(bodies.length, pair[0] === pair[1] ? 1 : 2);
@@ -482,9 +510,7 @@ for (const pair of [
       firstArrived = resolve;
     });
     const server = createServer(async (req, res) => {
-      let text = "";
-      for await (const chunk of req) text += chunk;
-      const sent = JSON.parse(text);
+      const sent = await readRequestBody(req);
       bodies.push(sent);
       firstArrived();
       await new Promise((resolve) => setTimeout(resolve, 800));
@@ -502,9 +528,9 @@ for (const pair of [
     try {
       const address = server.address();
       assert.ok(address && typeof address !== "string");
-      globalThis.fetch = (_input, init) =>
+      globalThis.fetch = (_input: unknown, init?: RequestInit) =>
         networkFetch(`http://127.0.0.1:${address.port}/v1/chat/completions`, init);
-      const send = (reasoning_effort: string) =>
+      const send = (reasoning_effort: string): Promise<unknown> =>
         handleChatCore({
           body: {
             model: "gpt-5.2",
@@ -529,9 +555,9 @@ for (const pair of [
       await arrival;
       const results = await Promise.all([first, send(pair[1])]);
       for (const [index, result] of results.entries()) {
-        const response = result instanceof Response ? result : result.response;
+        const response = result instanceof Response ? result : chatResult.parse(result).response;
         assert.equal(response.status, 200);
-        const payload = await response.json();
+        const payload = completion.parse(await response.json());
         assert.equal(payload.choices[0].message.content, `Completed with ${pair[index]} effort.`);
       }
       assert.equal(bodies.length, pair[0] === pair[1] ? 1 : 2);
@@ -563,10 +589,10 @@ for (const accountFallback of [false, true]) {
     const server = createServer(async (req, res) => {
       const auth = String(req.headers.authorization || "");
       if (!identities.has(auth)) identities.set(auth, identities.size + 1);
-      accountOrdinals.push(identities.get(auth)!);
-      let text = "";
-      for await (const chunk of req) text += chunk;
-      bodies.push(JSON.parse(text));
+      const ordinal = identities.get(auth);
+      assert.ok(ordinal !== undefined);
+      accountOrdinals.push(ordinal);
+      bodies.push(await readRequestBody(req));
       res.setHeader("Content-Type", "application/json");
       if (accountFallback ? identities.get(auth) === 1 : bodies.length === 1) {
         res.writeHead(429);
@@ -580,7 +606,7 @@ for (const accountFallback of [false, true]) {
     try {
       const address = server.address();
       assert.ok(address && typeof address !== "string");
-      globalThis.fetch = (_input, init) =>
+      globalThis.fetch = (_input: unknown, init?: RequestInit) =>
         networkFetch(`http://127.0.0.1:${address.port}/v1/chat/completions`, init);
       const response = await handleChat(
         buildRequest({
