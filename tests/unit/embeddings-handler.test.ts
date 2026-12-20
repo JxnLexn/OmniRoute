@@ -8,16 +8,29 @@ process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "omniroute-embeddings-"));
 
 const { handleEmbedding } = await import("../../open-sse/handlers/embeddings.ts");
 
+interface CapturedRequest {
+  url: string;
+  authorization: string | null;
+  body: unknown;
+}
+
+function captureRequest(
+  url: Parameters<typeof fetch>[0],
+  options: RequestInit = {}
+): CapturedRequest {
+  return {
+    url: String(url),
+    authorization: new Headers(options.headers).get("authorization"),
+    body: JSON.parse(String(options.body || "{}")),
+  };
+}
+
 test("handleEmbedding routes prefixed models and forwards optional fields", async () => {
   const originalFetch = globalThis.fetch;
-  const calls = [];
+  const calls: CapturedRequest[] = [];
 
-  globalThis.fetch = async (url, options = {}) => {
-    calls.push({
-      url: String(url),
-      headers: options.headers,
-      body: JSON.parse(String(options.body || "{}")),
-    });
+  globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+    calls.push(captureRequest(...args));
 
     return new Response(
       JSON.stringify({
@@ -38,13 +51,12 @@ test("handleEmbedding routes prefixed models and forwards optional fields", asyn
         user: "user-123",
       },
       credentials: { apiKey: "openai-key" },
-      log: null,
     });
 
     assert.equal(result.success, true);
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, "https://api.openai.com/v1/embeddings");
-    assert.equal(calls[0].headers.Authorization, "Bearer openai-key");
+    assert.equal(calls[0].authorization, "Bearer openai-key");
     assert.deepEqual(calls[0].body, {
       model: "text-embedding-3-large",
       input: "hello world",
@@ -61,14 +73,10 @@ test("handleEmbedding routes prefixed models and forwards optional fields", asyn
 
 test("handleEmbedding supports resolved local providers without auth and preserves array input", async () => {
   const originalFetch = globalThis.fetch;
-  let captured;
+  let captured: CapturedRequest | undefined;
 
-  globalThis.fetch = async (url, options = {}) => {
-    captured = {
-      url: String(url),
-      headers: options.headers,
-      body: JSON.parse(String(options.body || "{}")),
-    };
+  globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+    captured = captureRequest(...args);
 
     return new Response(
       JSON.stringify({
@@ -97,17 +105,19 @@ test("handleEmbedding supports resolved local providers without auth and preserv
         models: [],
       },
       resolvedModel: "my-model",
-      log: null,
     });
 
     assert.equal(result.success, true);
+    assert.ok(captured);
     assert.equal(captured.url, "http://localhost:11434/embeddings");
-    assert.equal(captured.headers.Authorization, undefined);
+    assert.equal(captured.authorization, null);
     assert.deepEqual(captured.body, {
       model: "my-model",
       input: ["alpha", "beta"],
     });
-    assert.equal(result.data.usage.total_tokens, 10);
+    const { usage } = result.data;
+    assert.ok(usage && typeof usage === "object" && "total_tokens" in usage);
+    assert.equal(usage.total_tokens, 10);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -115,14 +125,10 @@ test("handleEmbedding supports resolved local providers without auth and preserv
 
 test("handleEmbedding routes Upstage embedding models through the embedding endpoint", async () => {
   const originalFetch = globalThis.fetch;
-  let captured;
+  let captured: CapturedRequest | undefined;
 
-  globalThis.fetch = async (url, options = {}) => {
-    captured = {
-      url: String(url),
-      headers: options.headers,
-      body: JSON.parse(String(options.body || "{}")),
-    };
+  globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+    captured = captureRequest(...args);
 
     return new Response(
       JSON.stringify({
@@ -140,12 +146,12 @@ test("handleEmbedding routes Upstage embedding models through the embedding endp
         input: "Solar embeddings are useful",
       },
       credentials: { apiKey: "upstage-key" },
-      log: null,
     });
 
     assert.equal(result.success, true);
+    assert.ok(captured);
     assert.equal(captured.url, "https://api.upstage.ai/v1/embeddings");
-    assert.equal(captured.headers.Authorization, "Bearer upstage-key");
+    assert.equal(captured.authorization, "Bearer upstage-key");
     assert.deepEqual(captured.body, {
       model: "embedding-query",
       input: "Solar embeddings are useful",
@@ -160,7 +166,6 @@ test("handleEmbedding rejects invalid model strings without provider prefix", as
   const result = await handleEmbedding({
     body: { model: "not-a-known-embedding-model", input: "hello" },
     credentials: { apiKey: "x" },
-    log: null,
   });
 
   assert.equal(result.success, false);
@@ -172,7 +177,6 @@ test("handleEmbedding rejects unknown providers", async () => {
   const result = await handleEmbedding({
     body: { model: "mystery/model-1", input: "hello" },
     credentials: { apiKey: "x" },
-    log: null,
   });
 
   assert.equal(result.success, false);
@@ -184,7 +188,6 @@ test("handleEmbedding requires credentials for authenticated providers", async (
   const result = await handleEmbedding({
     body: { model: "openai/text-embedding-3-small", input: "hello" },
     credentials: null,
-    log: null,
   });
 
   assert.equal(result.success, false);
@@ -205,7 +208,6 @@ test("handleEmbedding surfaces upstream failures", async () => {
     const result = await handleEmbedding({
       body: { model: "mistral/mistral-embed", input: "hello" },
       credentials: { apiKey: "mistral-key" },
-      log: null,
     });
 
     assert.equal(result.success, false);
@@ -241,10 +243,10 @@ test("handleEmbedding strips content-encoding header on success path", async () 
     const result = await handleEmbedding({
       body: { model: "openai/text-embedding-3-small", input: "test" },
       credentials: { apiKey: "openai-key" },
-      log: null,
     });
 
     assert.equal(result.success, true);
+    assert.ok(result.headers);
     assert.strictEqual(result.headers.get("content-encoding"), null);
     assert.strictEqual(result.headers.get("content-length"), null);
     assert.strictEqual(result.headers.get("transfer-encoding"), null);
@@ -274,11 +276,11 @@ test("handleEmbedding strips content-encoding header on error path", async () =>
     const result = await handleEmbedding({
       body: { model: "openai/text-embedding-3-small", input: "test" },
       credentials: { apiKey: "openai-key" },
-      log: null,
     });
 
     assert.equal(result.success, false);
     assert.equal(result.status, 502);
+    assert.ok(result.headers);
     assert.strictEqual(result.headers.get("content-encoding"), null);
     assert.strictEqual(result.headers.get("content-length"), null);
     assert.strictEqual(result.headers.get("transfer-encoding"), null);
@@ -290,15 +292,11 @@ test("handleEmbedding strips content-encoding header on error path", async () =>
 
 test("handleEmbedding clamps over-limit string input before it reaches the upstream body", async () => {
   const originalFetch = globalThis.fetch;
-  let captured;
+  let captured: CapturedRequest | undefined;
   const oversized = "x".repeat(25_000);
 
-  globalThis.fetch = async (url, options = {}) => {
-    captured = {
-      url: String(url),
-      headers: options.headers,
-      body: JSON.parse(String(options.body || "{}")),
-    };
+  globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+    captured = captureRequest(...args);
     return new Response(
       JSON.stringify({
         data: [{ object: "embedding", embedding: [0.1, 0.2], index: 0 }],
@@ -315,12 +313,17 @@ test("handleEmbedding clamps over-limit string input before it reaches the upstr
         input: [oversized, "short"],
       },
       credentials: { apiKey: "openai-key" },
-      log: null,
     });
 
     assert.equal(result.success, true);
-    assert.equal(captured.body.input[0].length, 20_000);
-    assert.equal(captured.body.input[1], "short");
+    assert.ok(captured);
+    const { body } = captured;
+    assert.ok(body && typeof body === "object" && "input" in body);
+    assert.ok(Array.isArray(body.input));
+    const input: unknown[] = body.input;
+    assert.ok(typeof input[0] === "string");
+    assert.equal(input[0].length, 20_000);
+    assert.equal(input[1], "short");
   } finally {
     globalThis.fetch = originalFetch;
   }
