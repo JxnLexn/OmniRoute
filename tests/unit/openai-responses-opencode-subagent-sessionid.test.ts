@@ -58,19 +58,48 @@ const NATIVE_CUSTOM_TOOL = {
   format: { type: "grammar", syntax: "lark", definition: "start: /.+/ " },
 };
 
-function findTool(tools, name) {
-  return tools.find((t) => t?.name === name || t?.function?.name === name);
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function toolParameters(tool) {
-  return tool.parameters ?? tool.function?.parameters ?? tool.input_schema;
+function asRecord(value: unknown) {
+  assert.ok(isRecord(value), "expected an object");
+  return value;
 }
 
-function sessionIdSchema(params) {
-  return params.properties.sessionID;
+function isList(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
 }
 
-function assertOmissionSentinel(prop) {
+function asList(value: unknown) {
+  assert.ok(isList(value), "expected an array");
+  return value;
+}
+
+function findTool(tools: unknown, name: string) {
+  const match = asList(tools).find(
+    (t) => isRecord(t) && (t.name === name || (isRecord(t.function) && t.function.name === name))
+  );
+  return asRecord(match);
+}
+
+function toolParameters(value: unknown) {
+  const tool = asRecord(value);
+  const fn = isRecord(tool.function) ? tool.function : undefined;
+  return asRecord(tool.parameters ?? fn?.parameters ?? tool.input_schema);
+}
+
+function property(schema: unknown, name: string) {
+  const properties = asRecord(asRecord(schema).properties);
+  return asRecord(properties[name]);
+}
+
+function sessionIdSchema(params: unknown) {
+  return property(params, "sessionID");
+}
+
+function assertOmissionSentinel(prop: Record<string, unknown>) {
+  assert.ok(typeof prop.description === "string");
   assert.deepEqual(prop.type, ["string", "null"]);
   assert.match(
     prop.description,
@@ -79,18 +108,38 @@ function assertOmissionSentinel(prop) {
   assert.equal(Array.isArray(prop.enum), false);
 }
 
-function collectArgs(chunks) {
-  const list = Array.isArray(chunks) ? chunks : chunks ? [chunks] : [];
+function parseArgs(raw: unknown) {
+  assert.ok(typeof raw === "string");
+  return asRecord(JSON.parse(raw));
+}
+
+function toolArguments(message: unknown) {
+  if (!isRecord(message) || !isList(message.tool_calls)) return undefined;
+  const call: unknown = message.tool_calls[0];
+  return isRecord(call) && isRecord(call.function) ? call.function.arguments : undefined;
+}
+
+function responseArgs(response: unknown, field: "message" | "delta") {
+  const choice = asList(asRecord(response).choices)[0];
+  return parseArgs(toolArguments(asRecord(choice)[field]));
+}
+
+function collectArgs(chunks: unknown) {
+  const list: readonly unknown[] = isList(chunks) ? chunks : chunks ? [chunks] : [];
   let raw = "";
-  let finishReason = null;
+  let finishReason: string | null = null;
   for (const chunk of list) {
-    const choice = chunk?.choices?.[0];
-    if (!choice) continue;
-    const args = choice.delta?.tool_calls?.[0]?.function?.arguments;
+    if (!isRecord(chunk) || !chunk.choices) continue;
+    const choice = asList(chunk.choices)[0];
+    if (!isRecord(choice)) continue;
+    const args = toolArguments(choice.delta);
     if (typeof args === "string") raw += args;
-    if (choice.finish_reason) finishReason = choice.finish_reason;
+    if (choice.finish_reason) {
+      assert.ok(typeof choice.finish_reason === "string");
+      finishReason = choice.finish_reason;
+    }
   }
-  return { raw, finishReason, parsed: raw ? JSON.parse(raw) : null };
+  return { raw, finishReason, parsed: raw ? parseArgs(raw) : null };
 }
 
 test("RED: translateRequest OpenAI→Responses widens optional default-less sessionID", () => {
@@ -100,17 +149,19 @@ test("RED: translateRequest OpenAI→Responses widens optional default-less sess
     tools: [structuredClone(SUBAGENT_TOOL_CHAT)],
   };
 
-  const toResponses = translateRequest(
-    FORMATS.OPENAI,
-    FORMATS.OPENAI_RESPONSES,
-    "gpt-5.1-codex",
-    structuredClone(body)
+  const toResponses = asRecord(
+    translateRequest(
+      FORMATS.OPENAI,
+      FORMATS.OPENAI_RESPONSES,
+      "gpt-5.1-codex",
+      structuredClone(body)
+    )
   );
   const tool = findTool(toResponses.tools, "subagent");
   const params = toolParameters(tool);
   assertOmissionSentinel(sessionIdSchema(params));
-  assert.equal(params.properties.agent.type, "string");
-  assert.equal(params.properties.background.type, "boolean");
+  assert.equal(property(params, "agent").type, "string");
+  assert.equal(property(params, "background").type, "boolean");
   assert.deepEqual(params.required, ["agent", "description", "prompt"]);
 });
 
@@ -121,16 +172,20 @@ test("RED: same-format Responses applies string omission without flattening nati
     tools: [structuredClone(SUBAGENT_TOOL_RESPONSES), structuredClone(NATIVE_CUSTOM_TOOL)],
   };
 
-  const sameFormat = translateRequest(
-    FORMATS.OPENAI_RESPONSES,
-    FORMATS.OPENAI_RESPONSES,
-    "gpt-5.1-codex",
-    structuredClone(body)
+  const sameFormat = asRecord(
+    translateRequest(
+      FORMATS.OPENAI_RESPONSES,
+      FORMATS.OPENAI_RESPONSES,
+      "gpt-5.1-codex",
+      structuredClone(body)
+    )
   );
   const functionTool = findTool(sameFormat.tools, "subagent");
   assertOmissionSentinel(sessionIdSchema(toolParameters(functionTool)));
 
-  const custom = sameFormat.tools.find((t) => t.name === "apply_patch");
+  const custom = asRecord(
+    asList(sameFormat.tools).find((t) => isRecord(t) && t.name === "apply_patch")
+  );
   assert.equal(custom.type, "custom");
   assert.deepEqual(custom.format, NATIVE_CUSTOM_TOOL.format);
   assert.equal(custom.parameters, undefined);
@@ -142,19 +197,15 @@ test("characterization: non-Responses target leaves sessionID unchanged", () => 
     messages: [{ role: "user", content: "hi" }],
     tools: [structuredClone(SUBAGENT_TOOL_CHAT)],
   };
-  const toClaude = translateRequest(
-    FORMATS.OPENAI,
-    FORMATS.CLAUDE,
-    "claude-3-7-sonnet",
-    structuredClone(body)
+  const toClaude = asRecord(
+    translateRequest(FORMATS.OPENAI, FORMATS.CLAUDE, "claude-3-7-sonnet", structuredClone(body))
   );
-  const tool = toClaude.tools.find((t) => String(t.name).includes("subagent"));
+  const tool = asList(toClaude.tools).find(
+    (t) => isRecord(t) && String(t.name).includes("subagent")
+  );
   const schema = toolParameters(tool);
-  assert.equal(schema.properties.sessionID.type, "string");
-  assert.equal(
-    String(schema.properties.sessionID.description || "").includes(OMISSION_MARKER),
-    false
-  );
+  assert.equal(sessionIdSchema(schema).type, "string");
+  assert.equal(String(sessionIdSchema(schema).description || "").includes(OMISSION_MARKER), false);
 });
 
 test("characterization: required string stays non-nullable; unmarked required null is kept", () => {
@@ -163,7 +214,7 @@ test("characterization: required string stays non-nullable; unmarked required nu
     properties: { sessionID: { type: "string" } },
     required: ["sessionID"],
   });
-  assert.equal(requiredOnly.properties.sessionID.type, "string");
+  assert.equal(sessionIdSchema(requiredOnly).type, "string");
 
   const requiredNull = stripEmptyOptionalToolArgs(
     { sessionID: null, agent: "explore" },
@@ -174,8 +225,8 @@ test("characterization: required string stays non-nullable; unmarked required nu
       required: ["sessionID", "agent"],
     }
   );
-  assert.equal(Object.prototype.hasOwnProperty.call(requiredNull, "sessionID"), true);
-  assert.equal(requiredNull.sessionID, null);
+  assert.equal(Object.hasOwn(asRecord(requiredNull), "sessionID"), true);
+  assert.equal(asRecord(requiredNull).sessionID, null);
 });
 
 test("characterization: optional string with default stays unsentinelled through translateRequest", () => {
@@ -199,18 +250,17 @@ test("characterization: optional string with default stays unsentinelled through
       },
     ],
   };
-  const toResponses = translateRequest(
-    FORMATS.OPENAI,
-    FORMATS.OPENAI_RESPONSES,
-    "gpt-5.1-codex",
-    structuredClone(body)
+  const toResponses = asRecord(
+    translateRequest(
+      FORMATS.OPENAI,
+      FORMATS.OPENAI_RESPONSES,
+      "gpt-5.1-codex",
+      structuredClone(body)
+    )
   );
   const params = toolParameters(findTool(toResponses.tools, "subagent"));
-  assert.equal(params.properties.sessionID.type, "string");
-  assert.equal(
-    String(params.properties.sessionID.description || "").includes(OMISSION_MARKER),
-    false
-  );
+  assert.equal(sessionIdSchema(params).type, "string");
+  assert.equal(String(sessionIdSchema(params).description || "").includes(OMISSION_MARKER), false);
 });
 
 test("characterization: optional unmarked null is already stripped; real IDs are kept", () => {
@@ -225,7 +275,7 @@ test("characterization: optional unmarked null is already stripped; real IDs are
     "subagent",
     optionalSchema
   );
-  assert.equal(Object.prototype.hasOwnProperty.call(stripped, "sessionID"), false);
+  assert.equal(Object.hasOwn(asRecord(stripped), "sessionID"), false);
 
   const kept = stripEmptyOptionalToolArgs(
     {
@@ -237,7 +287,7 @@ test("characterization: optional unmarked null is already stripped; real IDs are
     "subagent",
     optionalSchema
   );
-  assert.equal(kept.sessionID, "ses_valid_child");
+  assert.equal(asRecord(kept).sessionID, "ses_valid_child");
 });
 
 test("RED: strictified required sessionID with OmniRoute marker still drops null", () => {
@@ -266,8 +316,8 @@ test("RED: strictified required sessionID with OmniRoute marker still drops null
     "subagent",
     strictified
   );
-  assert.equal(Object.prototype.hasOwnProperty.call(stripped, "sessionID"), false);
-  assert.equal(stripped.agent, "explore");
+  assert.equal(Object.hasOwn(asRecord(stripped), "sessionID"), false);
+  assert.equal(asRecord(stripped).agent, "explore");
 });
 
 test("characterization: empty sessionID is stripped; nested optional strings are not widened", () => {
@@ -281,7 +331,7 @@ test("characterization: empty sessionID is stripped; nested optional strings are
     "subagent",
     OPENCODE_SUBAGENT_SCHEMA
   );
-  assert.equal(Object.prototype.hasOwnProperty.call(emptyStripped, "sessionID"), false);
+  assert.equal(Object.hasOwn(asRecord(emptyStripped), "sessionID"), false);
 
   const nested = injectOptionalStringOmissionSentinel({
     type: "object",
@@ -303,28 +353,30 @@ test("characterization: empty sessionID is stripped; nested optional strings are
     },
     required: [],
   });
-  assert.equal(nested.properties.items.items.properties.sessionID.type, "string");
-  assert.equal(nested.properties.wrapper.anyOf[0].properties.sessionID.type, "string");
-  assert.equal(nested.properties.$defs.child.properties.sessionID.type, "string");
+  assert.equal(sessionIdSchema(property(nested, "items").items).type, "string");
+  assert.equal(sessionIdSchema(asList(property(nested, "wrapper").anyOf)[0]).type, "string");
+  assert.equal(sessionIdSchema(property(nested, "$defs").child).type, "string");
 
   const mixedUnion = injectOptionalStringOmissionSentinel({
     type: "object",
     properties: { value: { type: ["string", "number"] } },
     required: [],
   });
-  assert.deepEqual(mixedUnion.properties.value.type, ["string", "number"]);
+  assert.deepEqual(property(mixedUnion, "value").type, ["string", "number"]);
 });
 
 test("characterization: string omission injection is idempotent", () => {
   const once = injectOptionalStringOmissionSentinel(structuredClone(OPENCODE_SUBAGENT_SCHEMA));
   const twice = injectOptionalStringOmissionSentinel(once);
-  assertOmissionSentinel(sessionIdSchema(twice));
-  assert.equal(twice.properties.sessionID.description.split(OMISSION_MARKER).length - 1, 1);
+  const session = sessionIdSchema(twice);
+  assertOmissionSentinel(session);
+  assert.ok(typeof session.description === "string");
+  assert.equal(session.description.split(OMISSION_MARKER).length - 1, 1);
   const toolsOnce = injectOptionalStringOmissionForTools([
     structuredClone(SUBAGENT_TOOL_RESPONSES),
   ]);
   const toolsTwice = injectOptionalStringOmissionForTools(toolsOnce);
-  assertOmissionSentinel(toolParameters(toolsTwice[0]).properties.sessionID);
+  assertOmissionSentinel(sessionIdSchema(toolParameters(asList(toolsTwice)[0])));
 });
 
 test("characterization: fragmented deltas + output_item.done emit cleaned lowercase subagent args", () => {
@@ -355,26 +407,31 @@ test("characterization: fragmented deltas + output_item.done emit cleaned lowerc
     prompt: "do work",
     sessionID: null,
   });
-  const firstDelta = openaiResponsesToOpenAIResponse(
-    { type: "response.function_call_arguments.delta", delta: raw.slice(0, 40) },
-    state
+  assert.equal(
+    openaiResponsesToOpenAIResponse(
+      { type: "response.function_call_arguments.delta", delta: raw.slice(0, 40) },
+      state
+    ),
+    null
   );
-  const secondDelta = openaiResponsesToOpenAIResponse(
-    { type: "response.function_call_arguments.delta", delta: raw.slice(40) },
-    state
+  assert.equal(
+    openaiResponsesToOpenAIResponse(
+      { type: "response.function_call_arguments.delta", delta: raw.slice(40) },
+      state
+    ),
+    null
   );
-  const done = openaiResponsesToOpenAIResponse(
-    {
-      type: "response.output_item.done",
-      item: { type: "function_call", call_id: "call_1", name: "subagent", arguments: raw },
-    },
-    state
+  const args = responseArgs(
+    openaiResponsesToOpenAIResponse(
+      {
+        type: "response.output_item.done",
+        item: { type: "function_call", call_id: "call_1", name: "subagent", arguments: raw },
+      },
+      state
+    ),
+    "delta"
   );
-
-  assert.equal(firstDelta, null);
-  assert.equal(secondDelta, null);
-  const args = JSON.parse(done.choices[0].delta.tool_calls[0].function.arguments);
-  assert.equal(Object.prototype.hasOwnProperty.call(args, "sessionID"), false);
+  assert.equal(Object.hasOwn(args, "sessionID"), false);
   assert.equal(args.agent, "explore");
   assert.equal(args.prompt, "do work");
 });
@@ -411,10 +468,9 @@ test("RED: incomplete-stream flush emits cleaned lowercase subagent arguments", 
     { type: "response.function_call_arguments.delta", delta: raw },
     state
   );
-  const flushed = openaiResponsesToOpenAIResponse(null, state);
-  const { parsed, finishReason } = collectArgs(flushed);
+  const { parsed, finishReason } = collectArgs(openaiResponsesToOpenAIResponse(null, state));
   assert.ok(parsed);
-  assert.equal(Object.prototype.hasOwnProperty.call(parsed, "sessionID"), false);
+  assert.equal(Object.hasOwn(parsed, "sessionID"), false);
   assert.equal(parsed.agent, "explore");
   assert.equal(finishReason, "tool_calls");
 });
@@ -457,8 +513,8 @@ test("RED: non-streaming Responses translation drops sessionID null when given t
     null,
     new Map([["subagent", schema]])
   );
-  const args = JSON.parse(translated.choices[0].message.tool_calls[0].function.arguments);
-  assert.equal(Object.prototype.hasOwnProperty.call(args, "sessionID"), false);
+  const args = responseArgs(translated, "message");
+  assert.equal(Object.hasOwn(args, "sessionID"), false);
   assert.equal(args.agent, "explore");
 });
 
@@ -484,7 +540,7 @@ test("characterization: non-streaming keeps a real sessionID and legacy empty cl
     FORMATS.OPENAI_RESPONSES,
     FORMATS.OPENAI
   );
-  const kept = JSON.parse(withId.choices[0].message.tool_calls[0].function.arguments);
+  const kept = responseArgs(withId, "message");
   assert.equal(kept.sessionID, "ses_valid_child");
 
   const noSchema = translateNonStreamingResponse(
@@ -503,13 +559,14 @@ test("characterization: non-streaming keeps a real sessionID and legacy empty cl
     FORMATS.OPENAI_RESPONSES,
     FORMATS.OPENAI
   );
-  const cleaned = JSON.parse(noSchema.choices[0].message.tool_calls[0].function.arguments);
-  assert.equal(Object.prototype.hasOwnProperty.call(cleaned, "note"), false);
-  assert.equal(Object.prototype.hasOwnProperty.call(cleaned, "tags"), false);
+  const cleaned = responseArgs(noSchema, "message");
+  assert.equal(Object.hasOwn(cleaned, "note"), false);
+  assert.equal(Object.hasOwn(cleaned, "tags"), false);
 });
 
 test("characterization: extractToolSchemaMap still keys OpenCode subagent by lowercase name", () => {
   const map = extractToolSchemaMap({ tools: [structuredClone(SUBAGENT_TOOL_RESPONSES)] });
-  assert.ok(map?.has("subagent"));
-  assert.equal(map.get("subagent").properties.sessionID.type, "string");
+  assert.ok(map);
+  assert.ok(map.has("subagent"));
+  assert.equal(sessionIdSchema(map.get("subagent")).type, "string");
 });
