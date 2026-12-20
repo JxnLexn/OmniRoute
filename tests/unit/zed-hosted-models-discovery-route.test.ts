@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { z } from "zod";
+
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-zed-hosted-models-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
 
@@ -19,13 +21,15 @@ type SeenRequest = {
   body: string | null;
 };
 
-type RouteBody = {
-  provider?: string;
-  models?: Array<{ id: string; name?: string; [key: string]: unknown }>;
-  source?: string;
-  warning?: string;
-  error?: string;
-};
+const liveCatalog = z.looseObject({
+  source: z.string(),
+  models: z.array(z.looseObject({ id: z.string(), name: z.string().optional() })),
+});
+
+function organizationId(body: unknown) {
+  assert.ok(typeof body === "string", "expected a JSON token request");
+  return z.object({ organization_id: z.string() }).parse(JSON.parse(body)).organization_id;
+}
 
 const originalFetch = globalThis.fetch;
 
@@ -75,9 +79,9 @@ test("zed-hosted model discovery mints an LLM token and lists the live catalog",
   const connection = await seedZedConnection(accessToken);
   const seen: SeenRequest[] = [];
 
-  globalThis.fetch = async (url, init) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
     const requestUrl = String(url);
-    const headers = new Headers(init?.headers as HeadersInit | undefined);
+    const headers = new Headers(init?.headers);
     seen.push({
       url: requestUrl,
       method: (init?.method || "GET").toUpperCase(),
@@ -127,16 +131,17 @@ test("zed-hosted model discovery mints an LLM token and lists the live catalog",
     throw new Error(`Unexpected fetch: ${requestUrl}`);
   };
 
+  assert.ok(connection && typeof connection.id === "string");
   const response = await callRoute(connection.id);
-  const body = (await response.json()) as RouteBody;
+  const body = liveCatalog.parse(await response.json());
 
   assert.equal(response.status, 200);
   assert.equal(body.source, "api", `expected live discovery, got ${JSON.stringify(body)}`);
 
-  const ids = (body.models || []).map((model) => model.id);
+  const ids = body.models.map((model) => model.id);
   assert.deepEqual(ids.sort(), ["claude-sonnet-4.5", "gpt-5"]);
 
-  const sonnet = (body.models || []).find((model) => model.id === "claude-sonnet-4.5");
+  const sonnet = body.models.find((model) => model.id === "claude-sonnet-4.5");
   assert.equal(sonnet?.name, "Claude Sonnet 4.5");
 
   // The regression this guards: before the fix the route fell through to the
@@ -147,7 +152,7 @@ test("zed-hosted model discovery mints an LLM token and lists the live catalog",
   assert.ok(mint, "expected POST /client/llm_tokens");
   assert.equal(mint.method, "POST");
   assert.equal(mint.authorization, `4242 ${accessToken}`);
-  assert.equal(JSON.parse(mint.body || "{}").organization_id, "org-personal");
+  assert.equal(organizationId(mint.body), "org-personal");
 
   const catalog = seen.find((request) => request.url.endsWith("/models"));
   assert.ok(catalog, "expected GET /models");
@@ -171,9 +176,9 @@ test("zed-hosted model discovery resolves the organization when the connection h
   });
   const seen: string[] = [];
 
-  globalThis.fetch = async (url, init) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
     const requestUrl = String(url);
-    const headers = new Headers(init?.headers as HeadersInit | undefined);
+    const headers = new Headers(init?.headers);
     seen.push(requestUrl);
 
     if (requestUrl.endsWith("/client/users/me")) {
@@ -183,8 +188,7 @@ test("zed-hosted model discovery resolves the organization when the connection h
       });
     }
     if (requestUrl.endsWith("/client/llm_tokens")) {
-      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}");
-      if (body.organization_id !== "org-discovered") {
+      if (organizationId(init?.body) !== "org-discovered") {
         return new Response("Unknown organization", { status: 403 });
       }
       return Response.json({ token: "zed-llm-token-xyz" });
@@ -198,13 +202,14 @@ test("zed-hosted model discovery resolves the organization when the connection h
     throw new Error(`Unexpected fetch: ${requestUrl}`);
   };
 
+  assert.ok(connection && typeof connection.id === "string");
   const response = await callRoute(connection.id);
-  const body = (await response.json()) as RouteBody;
+  const body = liveCatalog.parse(await response.json());
 
   assert.equal(response.status, 200);
   assert.equal(body.source, "api", `expected live discovery, got ${JSON.stringify(body)}`);
   assert.deepEqual(
-    (body.models || []).map((model) => model.id),
+    body.models.map((model) => model.id),
     ["gpt-5"]
   );
   assert.ok(
@@ -217,7 +222,7 @@ test("zed-hosted model discovery degrades to the local catalog when Zed rejects 
   const accessToken = "zed-account-token-rejected";
   const connection = await seedZedConnection(accessToken);
 
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     const requestUrl = String(url);
     if (requestUrl.endsWith("/client/llm_tokens")) {
       return new Response("Invalid Authorization header", { status: 401 });
@@ -225,11 +230,12 @@ test("zed-hosted model discovery degrades to the local catalog when Zed rejects 
     throw new Error(`Unexpected fetch: ${requestUrl}`);
   };
 
+  assert.ok(connection && typeof connection.id === "string");
   const response = await callRoute(connection.id);
-  const body = (await response.json()) as RouteBody;
+  const body: unknown = await response.json();
 
   assert.notEqual(response.status, 500);
-  assert.notEqual(body.source, "api");
+  assert.notEqual(z.object({ source: z.string().optional() }).parse(body).source, "api");
   // Never leak a stack trace through the discovery error path (Hard Rule #12).
   const serialized = JSON.stringify(body);
   assert.ok(!serialized.includes("at /"), serialized);
