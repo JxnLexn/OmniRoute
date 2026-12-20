@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 
 const { claudeToGeminiRequest } =
   await import("../../open-sse/translator/request/claude-to-gemini.ts");
@@ -30,11 +31,18 @@ function claudeBodyWithTools(names: string[]) {
   };
 }
 
-function firstToolUseName(events) {
-  for (const event of events || []) {
-    if (event?.type === "content_block_start" && event.content_block?.type === "tool_use") {
-      return event.content_block.name;
-    }
+const toolUseStart = z.object({
+  type: z.literal("content_block_start"),
+  content_block: z.looseObject({ type: z.literal("tool_use") }),
+});
+
+function firstToolUseName(events: readonly unknown[] | null) {
+  for (const event of events ?? []) {
+    const result = toolUseStart.safeParse(event);
+    if (!result.success) continue;
+    const { name } = result.data.content_block;
+    assert.ok(typeof name === "string", "The first tool_use block must have a string name");
+    return name;
   }
   return null;
 }
@@ -68,7 +76,10 @@ test("Claude Code round trip: Gemini's lowercase 'read' is restored to 'Read'", 
   // chatCore extracts `_toolNameMap` from the translated request body and hands
   // it to the response translator as `state.toolNameMap`.
   const state = { toolNameMap: translated._toolNameMap, contentBlockIndex: 0 };
-  const events = geminiToClaudeResponse(geminiFunctionCallChunk("read"), state);
+  const events: readonly unknown[] | null = geminiToClaudeResponse(
+    geminiFunctionCallChunk("read"),
+    state
+  );
 
   assert.equal(
     firstToolUseName(events),
@@ -90,7 +101,10 @@ test("Claude Code round trip: multiple TitleCase tools survive the lowercase rou
     ["webfetch", "WebFetch"],
   ]) {
     const state = { toolNameMap: translated._toolNameMap, contentBlockIndex: 0 };
-    const events = geminiToClaudeResponse(geminiFunctionCallChunk(lowered), state);
+    const events: readonly unknown[] | null = geminiToClaudeResponse(
+      geminiFunctionCallChunk(lowered),
+      state
+    );
     assert.equal(firstToolUseName(events), expected, `${lowered} should restore to ${expected}`);
   }
 });
