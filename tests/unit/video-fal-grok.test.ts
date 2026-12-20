@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
 
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "omniroute-video-fal-grok-"));
 
@@ -13,6 +14,8 @@ function immediateTimeout(callback: (...args: unknown[]) => void, _ms: number, .
   callback(...args);
   return 0;
 }
+
+const failure = z.object({ success: z.literal(false), status: z.number(), error: z.string() });
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -31,16 +34,15 @@ test("VIDEO_PROVIDERS exposes the Fal-hosted Grok video model", () => {
   );
 });
 
-test("handleVideoGeneration sends the Fal-hosted Grok request and returns the video URL", async () => {
+test("handleVideoGeneration sends the Fal-hosted Grok request and returns the video URL", async (t) => {
   const originalFetch = globalThis.fetch;
-  const originalSetTimeout = globalThis.setTimeout;
   const requests: Array<{ url: string; headers: Record<string, string>; body?: unknown }> = [];
-  globalThis.setTimeout = immediateTimeout as typeof globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", immediateTimeout);
 
-  globalThis.fetch = async (url, options = {}) => {
+  globalThis.fetch = async (url: RequestInfo | URL, options: RequestInit = {}) => {
     const stringUrl = String(url);
     const headers = Object.fromEntries(new Headers(options.headers).entries());
-    const body = options.body ? JSON.parse(String(options.body)) : undefined;
+    const body: unknown = options.body ? JSON.parse(String(options.body)) : undefined;
     requests.push({ url: stringUrl, headers, body });
 
     if (requests.length === 1) {
@@ -57,7 +59,7 @@ test("handleVideoGeneration sends the Fal-hosted Grok request and returns the vi
   };
 
   try {
-    const result = await handleVideoGeneration({
+    const response: unknown = await handleVideoGeneration({
       body: {
         model: "fal-ai/xai/grok-imagine-video/text-to-video",
         prompt: "a dog walking through a park",
@@ -77,23 +79,27 @@ test("handleVideoGeneration sends the Fal-hosted Grok request and returns the vi
       duration: 8,
       resolution: "720p",
     });
-    assert.equal(result.success, true);
-    assert.equal(result.data.data[0].url, "https://cdn.example/fal-grok-1.mp4");
-    assert.equal(result.data.data[0].format, "mp4");
+    const video = z
+      .object({
+        success: z.literal(true),
+        data: z.object({ data: z.array(z.object({ url: z.string(), format: z.string() })).min(1) }),
+      })
+      .parse(response).data.data[0];
+    assert.equal(video.url, "https://cdn.example/fal-grok-1.mp4");
+    assert.equal(video.format, "mp4");
   } finally {
     globalThis.fetch = originalFetch;
-    globalThis.setTimeout = originalSetTimeout;
   }
 });
 
 test("handleVideoGeneration rejects Fal video requests without credentials", async () => {
-  const result = await handleVideoGeneration({
+  const response: unknown = await handleVideoGeneration({
     body: { model: "fal-ai/xai/grok-imagine-video/text-to-video", prompt: "x" },
     credentials: null,
     log: null,
   });
 
-  assert.equal(result.success, false);
+  const result = failure.parse(response);
   assert.equal(result.status, 401);
   assert.match(result.error, /Fal API key is required/);
 });
@@ -103,7 +109,7 @@ test("handleVideoGeneration rejects malformed Fal video URL payloads", async () 
   globalThis.fetch = async () => jsonResponse({ video: { url: { nested: "not-a-url" } } });
 
   try {
-    const result = await handleVideoGeneration({
+    const response: unknown = await handleVideoGeneration({
       body: {
         model: "fal-ai/xai/grok-imagine-video/text-to-video",
         prompt: "a malformed result",
@@ -112,7 +118,7 @@ test("handleVideoGeneration rejects malformed Fal video URL payloads", async () 
       log: null,
     });
 
-    assert.equal(result.success, false);
+    const result = failure.parse(response);
     assert.equal(result.status, 502);
     // #9982 folded the video path into the provider-neutral mediaGeneration/fal.ts,
     // whose wording is media-kind agnostic ("no media URL").
