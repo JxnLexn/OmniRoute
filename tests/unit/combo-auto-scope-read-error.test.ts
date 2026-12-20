@@ -40,13 +40,14 @@ function boundTarget(provider: string, model: string, connectionId: string) {
 }
 
 test("scoped auto candidates survive a failed connection read and the failure is logged", async () => {
-  const connection = (await providersDb.createProviderConnection({
+  const connection = await providersDb.createProviderConnection({
     provider: "openai",
     authType: "apikey",
     name: "scope-read-error",
     apiKey: ["sk", "scope", "read", "error"].join("-"),
     isActive: true,
-  })) as { id: string };
+  });
+  assert.ok(connection);
   const target = boundTarget("openai", "gpt-4o-mini", connection.id);
 
   core.getDbInstance().exec("DROP TABLE provider_connections");
@@ -57,7 +58,7 @@ test("scoped auto candidates survive a failed connection read and the failure is
   console.warn = (...args: unknown[]) => {
     warnings.push(args.map(String).join(" "));
   };
-  let candidates;
+  let candidates: Awaited<ReturnType<typeof buildAutoCandidates>>;
   try {
     candidates = await buildAutoCandidates([target], "scope-read-error", null, undefined, null, [
       connection.id,
