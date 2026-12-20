@@ -9,9 +9,9 @@ const { pipeWithDisconnect, createStreamController } =
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-async function readStreamText(stream) {
+async function readStreamText(stream: ReadableStream<Uint8Array>) {
   const reader = stream.getReader();
-  const chunks = [];
+  const chunks: Uint8Array[] = [];
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -83,7 +83,7 @@ test("newline in a future reason literal stays one log line", () => {
 });
 
 test("content-stall cutoff reports what the upstream had sent", async () => {
-  const source = new ReadableStream({
+  const source = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(
         encoder.encode(
@@ -93,50 +93,60 @@ test("content-stall cutoff reports what the upstream had sent", async () => {
       );
     },
   });
-  let onErrorEvent = null;
+  const captured: { message?: string } = {};
   const streamController = createStreamController({
     onError(event) {
-      onErrorEvent = event;
+      captured.message = event.message;
       return true;
     },
   });
-  const stream = pipeWithDisconnect(new Response(source), new TransformStream(), streamController, {
-    stallTimeoutMs: 5000,
-    contentStallTimeoutMs: 80,
-  });
+  const stream = pipeWithDisconnect(
+    new Response(source),
+    new TransformStream<Uint8Array, Uint8Array>(),
+    streamController,
+    {
+      stallTimeoutMs: 5000,
+      contentStallTimeoutMs: 80,
+    }
+  );
   await readStreamText(stream);
-  assert.ok(onErrorEvent !== null, "watchdog must fire on lifecycle-only stream");
-  assert.match(onErrorEvent.message, /bytes=\d+/);
-  assert.match(onErrorEvent.message, /events=[1-9]\d*/);
-  assert.match(onErrorEvent.message, /top=.+/);
-  assert.match(onErrorEvent.message, /reasoning_open=(yes|no)/);
-  assert.doesNotMatch(onErrorEvent.message, /lifecycle\/heartbeat events only/);
+  assert.ok(captured.message !== undefined, "watchdog must fire on lifecycle-only stream");
+  assert.match(captured.message, /bytes=\d+/);
+  assert.match(captured.message, /events=[1-9]\d*/);
+  assert.match(captured.message, /top=.+/);
+  assert.match(captured.message, /reasoning_open=(yes|no)/);
+  assert.doesNotMatch(captured.message, /lifecycle\/heartbeat events only/);
 });
 
 test("cutoff on a silent stream uses the empty format", async () => {
-  const source = new ReadableStream({
+  const source = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(encoder.encode(": keep-alive\n\n"));
     },
   });
-  let onErrorEvent = null;
+  const captured: { message?: string } = {};
   const streamController = createStreamController({
     onError(event) {
-      onErrorEvent = event;
+      captured.message = event.message;
       return true;
     },
   });
-  const stream = pipeWithDisconnect(new Response(source), new TransformStream(), streamController, {
-    stallTimeoutMs: 5000,
-    contentStallTimeoutMs: 80,
-  });
+  const stream = pipeWithDisconnect(
+    new Response(source),
+    new TransformStream<Uint8Array, Uint8Array>(),
+    streamController,
+    {
+      stallTimeoutMs: 5000,
+      contentStallTimeoutMs: 80,
+    }
+  );
   await readStreamText(stream);
-  assert.ok(onErrorEvent !== null, "watchdog must fire on a silent stream");
-  assert.match(onErrorEvent.message, /bytes=\d+ events=0 top=none reasoning_open=no/);
+  assert.ok(captured.message !== undefined, "watchdog must fire on a silent stream");
+  assert.match(captured.message, /bytes=\d+ events=0 top=none reasoning_open=no/);
 });
 
 test("stream with real content never trips the content watchdog", async () => {
-  const source = new ReadableStream({
+  const source = new ReadableStream<Uint8Array>({
     async start(controller) {
       controller.enqueue(encoder.encode('data: {"type":"response.in_progress","response":{}}\n\n'));
       await new Promise((r) => setTimeout(r, 30));
@@ -153,10 +163,15 @@ test("stream with real content never trips the content watchdog", async () => {
       return true;
     },
   });
-  const stream = pipeWithDisconnect(new Response(source), new TransformStream(), streamController, {
-    stallTimeoutMs: 5000,
-    contentStallTimeoutMs: 200,
-  });
+  const stream = pipeWithDisconnect(
+    new Response(source),
+    new TransformStream<Uint8Array, Uint8Array>(),
+    streamController,
+    {
+      stallTimeoutMs: 5000,
+      contentStallTimeoutMs: 200,
+    }
+  );
   const text = await readStreamText(stream);
   assert.equal(onErrorCalled, false);
   assert.doesNotMatch(text, /content stall/i);
