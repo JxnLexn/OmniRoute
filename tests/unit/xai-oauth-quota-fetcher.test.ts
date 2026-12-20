@@ -58,7 +58,7 @@ test("fetchXaiOauthQuota calls billing with Bearer token and maps percent used",
   const connectionId = `xao-billing-${Date.now()}`;
   const calls: Array<{ url: string; init?: RequestInit }> = [];
 
-  globalThis.fetch = async (url, init) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
     const urlStr = typeof url === "string" ? url : String(url);
     calls.push({ url: urlStr, init });
     if (urlStr.includes("billing")) {
@@ -71,17 +71,18 @@ test("fetchXaiOauthQuota calls billing with Bearer token and maps percent used",
     accessToken: "xai-oauth-access",
   });
 
-  assert.notEqual(quota, null, "expected non-null quota");
-  assert.equal(quota!.percentUsed, 0.03, "3% used → 0.03 fraction");
-  assert.equal(quota!.used, 3);
-  assert.equal(quota!.total, 100);
-  assert.ok(quota!.resetAt?.includes("2026-07-28"), "resetAt from currentPeriod.end");
-  assert.ok(quota!.windows?.weekly, "weekly window present");
-  assert.equal(quota!.windows!.weekly.percentUsed, 0.03);
+  assert.ok(quota, "expected non-null quota");
+  assert.equal(quota.percentUsed, 0.03, "3% used → 0.03 fraction");
+  assert.equal(quota.used, 3);
+  assert.equal(quota.total, 100);
+  assert.ok(quota.resetAt?.includes("2026-07-28"), "resetAt from currentPeriod.end");
+  assert.ok(quota.windows?.weekly, "weekly window present");
+  assert.equal(quota.windows.weekly.percentUsed, 0.03);
 
   const billingCall = calls.find((c) => c.url.includes("billing"));
   assert.ok(billingCall, "billing call made");
-  const headers = billingCall!.init?.headers as Record<string, string>;
+  const headers = billingCall.init?.headers;
+  assert.ok(headers && !Array.isArray(headers) && !(headers instanceof Headers));
   assert.equal(headers.Authorization, "Bearer xai-oauth-access");
   assert.equal(headers["x-grok-client-mode"], "cli");
 
@@ -101,7 +102,7 @@ test("fetchXaiOauthQuota caches results for 60s", async () => {
   const connectionId = `xao-cache-${Date.now()}`;
   let fetchCount = 0;
 
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     const urlStr = typeof url === "string" ? url : String(url);
     if (urlStr.includes("billing")) {
       fetchCount += 1;
@@ -114,8 +115,10 @@ test("fetchXaiOauthQuota caches results for 60s", async () => {
   assert.equal(fetchCount, 1);
   const q2 = await fetchXaiOauthQuota(connectionId, { accessToken: "tok" });
   assert.equal(fetchCount, 1, "second call uses cache");
-  assert.equal(q1!.percentUsed, q2!.percentUsed);
-  assert.equal(q1!.percentUsed, 0.155);
+  assert.ok(q1, "expected a fresh quota");
+  assert.ok(q2, "expected a cached quota");
+  assert.equal(q1.percentUsed, q2.percentUsed);
+  assert.equal(q1.percentUsed, 0.155);
 
   invalidateXaiOauthQuotaCache(connectionId);
 });
@@ -123,7 +126,7 @@ test("fetchXaiOauthQuota caches results for 60s", async () => {
 test("registerXaiOauthQuotaFetcher registers xai-oauth for preflight", async () => {
   registerXaiOauthQuotaFetcher();
 
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     const urlStr = typeof url === "string" ? url : String(url);
     if (urlStr.includes("billing")) {
       return billingResponse(10);
