@@ -15,13 +15,14 @@ test.afterEach(() => {
 });
 
 function headerValue(init: RequestInit | undefined, name: string): string | undefined {
-  const headers = (init?.headers || {}) as Record<string, string>;
+  const headers = init?.headers;
+  if (!headers || Array.isArray(headers) || headers instanceof Headers) return undefined;
   return headers[name];
 }
 
 test("tinyfish validator probes api.fetch.tinyfish.ai with X-API-Key auth and accepts a 200", async () => {
   const calls: { url: string; init: RequestInit }[] = [];
-  globalThis.fetch = async (url, init = {}) => {
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], init: RequestInit = {}) => {
     calls.push({ url: String(url), init });
     return new Response(JSON.stringify({ results: [{}], errors: [] }), { status: 200 });
   };
