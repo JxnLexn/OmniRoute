@@ -111,18 +111,19 @@ export function falEditEndpoint(value: string): string {
 // These transports are documented by fal's realtime guide, not inferred from category names.
 const DOCUMENTED_REALTIME = new Set(["fal-ai/fast-lcm-diffusion"]);
 
+function realtimePathOverride(value: unknown): string | undefined {
+  if (!value || typeof value !== "object" || !("path" in value)) return undefined;
+  const { path } = value;
+  return typeof path === "string" ? path : undefined;
+}
+
 export function falRealtimePath(definition: {
   endpoint_id: string;
   openapi: Record<string, unknown>;
 }): string | null {
-  const value = definition.openapi["x-fal-realtime"];
-  const override = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
   const path =
-    typeof override.path === "string"
-      ? override.path
-      : DOCUMENTED_REALTIME.has(definition.endpoint_id)
-        ? "/realtime"
-        : null;
+    realtimePathOverride(definition.openapi["x-fal-realtime"]) ??
+    (DOCUMENTED_REALTIME.has(definition.endpoint_id) ? "/realtime" : null);
   if (path === null) return null;
   if (!/^\/[a-zA-Z0-9_/-]+$/.test(path) || path.includes("//")) {
     throw new Error("Invalid documented fal realtime path");
