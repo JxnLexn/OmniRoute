@@ -9,6 +9,7 @@
  *      output_index in the final output array
  */
 
+import { z } from "zod";
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -18,16 +19,17 @@ const { createResponsesApiTransformStream } =
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-async function runTransformStream(chunks) {
+async function runTransformStream(chunks: readonly string[]) {
   const stream = createResponsesApiTransformStream();
   const writer = stream.writable.getWriter();
   const reader = stream.readable.getReader();
 
-  const output = [];
+  const output: string[] = [];
   const readerTask = (async () => {
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
+      assert.ok(value instanceof Uint8Array);
       output.push(decoder.decode(value));
     }
   })();
@@ -41,7 +43,7 @@ async function runTransformStream(chunks) {
   return output.join("");
 }
 
-function parseSseOutput(output) {
+function parseSseOutput(output: string) {
   return output
     .trim()
     .split("\n\n")
@@ -56,11 +58,26 @@ function parseSseOutput(output) {
     });
 }
 
-function getCompleted(output) {
+const completedEventSchema = z.object({
+  response: z.object({
+    output: z.array(
+      z.object({
+        type: z.string(),
+        call_id: z.string().optional(),
+        name: z.string().optional(),
+        content: z.array(z.object({ text: z.string() })).optional(),
+      })
+    ),
+  }),
+});
+
+function getCompleted(output: string) {
   const events = parseSseOutput(output);
   const completedEvent = events.find((e) => e.event === "response.completed");
   assert.ok(completedEvent, "response.completed event must be present");
-  return JSON.parse(completedEvent.data).response;
+  assert.ok(completedEvent.data, "response.completed must include data");
+  const payload: unknown = JSON.parse(completedEvent.data);
+  return completedEventSchema.parse(payload).response;
 }
 
 test("response.completed output is sorted by output_index: function_call at index 0 appears before message at index 2", async () => {
