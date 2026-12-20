@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 import { makeManagementSessionRequest } from "../helpers/managementSession.ts";
 
@@ -26,6 +27,21 @@ const route = await import("../../src/app/api/settings/banked-reset-auto/history
 
 const URL_BASE = "http://localhost/api/settings/banked-reset-auto/history";
 const HOUR_MS = 3_600_000;
+
+const historyResponse = z.looseObject({
+  entries: z.array(
+    z.looseObject({
+      id: z.number().nullable(),
+      timestamp: z.string(),
+      status: z.string().nullable(),
+    })
+  ),
+  counts24h: z.looseObject({ success: z.number(), failed: z.number(), dryRun: z.number() }),
+});
+
+const historyError = z.looseObject({
+  error: z.looseObject({ message: z.string() }),
+});
 
 async function enableManagementAuth() {
   process.env.INITIAL_PASSWORD = "banked-reset-history-password";
@@ -83,11 +99,11 @@ test("history route returns recent redeem rows (newest first) and the 24 h count
 
   const res = await route.GET(await makeManagementSessionRequest(URL_BASE));
   assert.equal(res.status, 200);
-  const body = await res.json();
+  const body = historyResponse.parse(await res.json());
 
   assert.equal(body.entries.length, 4);
   assert.deepEqual(
-    body.entries.map((e: { status: string }) => e.status),
+    body.entries.map((e) => e.status),
     ["success", "failed", "dry-run", "success"]
   );
   assert.deepEqual(body.entries[0], {
@@ -109,7 +125,7 @@ test("history route honours ?limit", async () => {
   for (let i = 0; i < 5; i++) seedRow("success", (i + 1) * 60_000);
   const res = await route.GET(await makeManagementSessionRequest(`${URL_BASE}?limit=2`));
   assert.equal(res.status, 200);
-  const body = await res.json();
+  const body = historyResponse.parse(await res.json());
   assert.equal(body.entries.length, 2);
   assert.equal(body.counts24h.success, 5);
 });
@@ -119,8 +135,7 @@ test("history route rejects an out-of-range or non-numeric limit with a clean 40
   for (const limit of ["0", "201", "abc", "1.5"]) {
     const res = await route.GET(await makeManagementSessionRequest(`${URL_BASE}?limit=${limit}`));
     assert.equal(res.status, 400, `limit=${limit}`);
-    const body = await res.json();
-    assert.equal(typeof body.error.message, "string");
+    const body = historyError.parse(await res.json());
     assert.ok(!body.error.message.includes("at /"), "no stack trace in the error body");
   }
 });
@@ -135,8 +150,7 @@ test("history route failure returns a sanitized 500 without a stack", async () =
   try {
     const res = await route.GET(await makeManagementSessionRequest(URL_BASE));
     assert.equal(res.status, 500);
-    const body = await res.json();
-    assert.equal(typeof body.error.message, "string");
+    const body = historyError.parse(await res.json());
     assert.ok(!body.error.message.includes("at /"), "no stack trace in the error body");
     assert.ok(!JSON.stringify(body).includes("views may not be indexed"), "no raw error text");
   } finally {
