@@ -1,4 +1,5 @@
 import { getDbInstance } from "../db/core";
+import type { CallLogArtifact } from "./callLogArtifacts";
 import type { PendingRequestDetail } from "./usageHistory";
 
 const COMPLETED_DETAIL_TTL_MS = 120_000;
@@ -156,6 +157,48 @@ function isUnset(value: unknown): boolean {
   return value === undefined || value === null;
 }
 
+function fillMissingResponses(
+  updated: PendingRequestDetail,
+  artifact: CallLogArtifact,
+  isSizeLimitOmissionMarker: (value: unknown) => boolean
+): void {
+  const pipeline = artifact.pipeline;
+  // pipeline.* first: it is the translated payload of one specific side.
+  // `responseBody` is a single coarse value handed to both sides, so it
+  // may only fill a side still empty AFTER the pipeline had its turn --
+  // testing emptiness once before the loop let it overwrite the payload
+  // just recovered, showing a provider payload as the client response.
+  if (isUnset(updated.providerResponse) && pipeline?.providerResponse) {
+    updated.providerResponse = pipeline.providerResponse;
+  }
+  if (isUnset(updated.clientResponse) && pipeline?.clientResponse) {
+    updated.clientResponse = pipeline.clientResponse;
+  }
+  // A size-limited artifact stores an omission marker string in place of
+  // the body. It is truthy, so recovering it here overwrites a real
+  // payload with "[omitted: ...]".
+  const responseBody = isSizeLimitOmissionMarker(artifact.responseBody)
+    ? null
+    : artifact.responseBody;
+  if (responseBody) {
+    if (isUnset(updated.providerResponse)) updated.providerResponse = responseBody;
+    if (isUnset(updated.clientResponse)) updated.clientResponse = responseBody;
+  }
+}
+
+function storeEnrichedDetail(updated: PendingRequestDetail): void {
+  const current = completedDetails.get(updated.id);
+  if (current && current.attemptGeneration === updated.attemptGeneration) {
+    // Usage can arrive while the artifact read is awaiting its import.
+    // Keep newer counters instead of restoring the pre-usage snapshot.
+    storeCompletedDetail({
+      ...updated,
+      persistedLogId: current.persistedLogId ?? updated.persistedLogId,
+      tokens: current.tokens ?? updated.tokens,
+    });
+  }
+}
+
 export function maybeEnrichCompletedDetail(updated: PendingRequestDetail, connectionId: string) {
   void (async () => {
     try {
@@ -173,40 +216,9 @@ export function maybeEnrichCompletedDetail(updated: PendingRequestDetail, connec
         const { readCallArtifact, isSizeLimitOmissionMarker } = await import("./callLogArtifacts");
         const art = readCallArtifact(row.artifact_relpath);
         if (art.state !== "ready" || !art.artifact) continue;
-        const pipeline = art.artifact.pipeline as
-          { providerResponse?: unknown; clientResponse?: unknown } | undefined;
-        // pipeline.* first: it is the translated payload of one specific side.
-        // `responseBody` is a single coarse value handed to both sides, so it
-        // may only fill a side still empty AFTER the pipeline had its turn --
-        // testing emptiness once before the loop let it overwrite the payload
-        // just recovered, showing a provider payload as the client response.
-        if (isUnset(updated.providerResponse) && pipeline?.providerResponse) {
-          updated.providerResponse = pipeline.providerResponse;
-        }
-        if (isUnset(updated.clientResponse) && pipeline?.clientResponse) {
-          updated.clientResponse = pipeline.clientResponse;
-        }
-        // A size-limited artifact stores an omission marker string in place of
-        // the body. It is truthy, so recovering it here overwrites a real
-        // payload with "[omitted: ...]".
-        const responseBody = isSizeLimitOmissionMarker(art.artifact.responseBody)
-          ? null
-          : art.artifact.responseBody;
-        if (responseBody) {
-          if (isUnset(updated.providerResponse)) updated.providerResponse = responseBody;
-          if (isUnset(updated.clientResponse)) updated.clientResponse = responseBody;
-        }
+        fillMissingResponses(updated, art.artifact, isSizeLimitOmissionMarker);
         if (updated.providerResponse || updated.clientResponse) {
-          const current = completedDetails.get(updated.id);
-          if (current && current.attemptGeneration === updated.attemptGeneration) {
-            // Usage can arrive while the artifact read is awaiting its import.
-            // Keep newer counters instead of restoring the pre-usage snapshot.
-            storeCompletedDetail({
-              ...updated,
-              persistedLogId: current.persistedLogId ?? updated.persistedLogId,
-              tokens: current.tokens ?? updated.tokens,
-            });
-          }
+          storeEnrichedDetail(updated);
           break;
         }
       }

@@ -107,6 +107,16 @@ test("completed-detail enrichment prefers the pipeline over the body", async (t)
     assert.deepEqual(detail.providerResponse, { from: "older-ready" });
   });
 
+  await t.test("a client-only pipeline leaves the body for the provider", async () => {
+    const clientResponse = { from: "pipeline.client" };
+    seedRow("precedence-client", "conn-client", { clientResponse });
+
+    const detail = await enrich("precedence-client", "conn-client");
+
+    assert.deepEqual(detail.providerResponse, { from: "responseBody" });
+    assert.deepEqual(detail.clientResponse, clientResponse);
+  });
+
   await t.test("a half-filled pipeline keeps its side and the body fills the other", async () => {
     seedRow("precedence-half", "conn-half", { providerResponse: { from: "pipeline.provider" } });
 
@@ -115,4 +125,9 @@ test("completed-detail enrichment prefers the pipeline over the body", async (t)
     assert.deepEqual(detail.providerResponse, { from: "pipeline.provider" });
     assert.deepEqual(detail.clientResponse, { from: "responseBody" });
   });
+});
+
+test.after(() => {
+  core.resetDbInstance();
+  fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
 });
