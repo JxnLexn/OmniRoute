@@ -58,7 +58,7 @@ test.after(async () => {
 
 test("migrations 073-075 create all expected tables and indexes on first init", () => {
   // First initialization: runs all migrations
-  const _db = core.getDbInstance();
+  core.getDbInstance();
 
   const tables = listSqliteMaster("table");
   const indexes = listSqliteMaster("index");
