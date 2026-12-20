@@ -1,3 +1,4 @@
+import { z } from "zod";
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -5,6 +6,45 @@ const { openaiToOpenAIResponsesResponse } =
   await import("../../open-sse/translator/response/openai-responses.ts");
 const { initState } = await import("../../open-sse/translator/index.ts");
 const { FORMATS } = await import("../../open-sse/translator/formats.ts");
+
+test.after(async () => {
+  const { resetDbInstance } = await import("../../src/lib/db/core.ts");
+  resetDbInstance();
+});
+
+interface Chunk {
+  id: string;
+  model: string;
+  choices: {
+    index: number;
+    delta: {
+      content?: string;
+      tool_calls?: { index: number; id: string; function: { name: string; arguments: string } }[];
+    };
+    finish_reason: "stop" | "tool_calls" | null;
+  }[];
+  usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+}
+
+const eventSchema = z.object({
+  event: z.string(),
+  data: z.object({
+    delta: z.string().optional(),
+    text: z.string().optional(),
+    response: z.unknown().optional(),
+  }),
+});
+const completedResponse = z.object({
+  output: z.array(
+    z.object({ type: z.string(), content: z.array(z.object({ text: z.string() })).optional() })
+  ),
+});
+
+function completedOutput(events: z.infer<typeof eventSchema>[]) {
+  const completed = events.find((e) => e.event === "response.completed");
+  assert.ok(completed, "must emit response.completed");
+  return completedResponse.parse(completed.data.response).output;
+}
 
 /**
  * Reproduces the Kimi-K2.6 empty-tool_calls bug.
@@ -22,12 +62,12 @@ const { FORMATS } = await import("../../open-sse/translator/formats.ts");
  * item, `output_text.done` carries the full text, and the final
  * `response.completed.response.output` message contains the full text.
  */
-function collectEvents(chunks) {
+function collectEvents(chunks: readonly Chunk[]) {
   const state = initState(FORMATS.OPENAI_RESPONSES);
-  const events = [];
+  const events: z.infer<typeof eventSchema>[] = [];
   for (const chunk of chunks) {
     const result = openaiToOpenAIResponsesResponse(chunk, state);
-    if (result) events.push(...result);
+    if (result) events.push(...z.array(eventSchema).parse(result));
   }
   return events;
 }
@@ -82,12 +122,11 @@ test("Kimi-K2.6: empty tool_calls:[] on content deltas must NOT close the messag
   assert.equal(textDone[0], " The fix works.", "output_text.done must carry full text");
 
   // The final completed response output must contain the full text
-  const completed = events.find((e) => e.event === "response.completed");
-  assert.ok(completed, "must emit response.completed");
-  const msgItems = completed.data.response.output.filter((o) => o.type === "message");
+  const output = completedOutput(events);
+  const msgItems = output.filter((o) => o.type === "message");
   assert.equal(msgItems.length, 1, "must have exactly one message item");
   assert.equal(
-    msgItems[0].content[0].text,
+    msgItems[0].content?.[0].text,
     " The fix works.",
     "final output message must contain the full text"
   );
@@ -134,13 +173,11 @@ test("Kimi-K2.6: a REAL tool_call (non-empty) still closes the message before th
   ]);
 
   // The content "thinking" must be in the final output as a message
-  const completed = events.find((e) => e.event === "response.completed");
-  const msgItems = completed.data.response.output.filter((o) => o.type === "message");
+  const output = completedOutput(events);
+  const msgItems = output.filter((o) => o.type === "message");
   assert.equal(msgItems.length, 1);
-  assert.equal(msgItems[0].content[0].text, "thinking");
+  assert.equal(msgItems[0].content?.[0].text, "thinking");
   // And a function_call item must exist
-  const fnItems = completed.data.response.output.filter(
-    (o) => o.type === "function_call" || o.type === "custom_tool_call"
-  );
+  const fnItems = output.filter((o) => o.type === "function_call" || o.type === "custom_tool_call");
   assert.ok(fnItems.length >= 1, "must have a function/custom tool call item");
 });
