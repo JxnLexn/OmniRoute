@@ -4,6 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { z } from "zod";
+
+const creditBody = z.object({ enabledCreditTypes: z.array(z.string()).optional() });
+const imageBody = z.object({ userAgent: z.string(), requestType: z.string() });
+
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-ag-identity-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
 process.env.API_KEY_SECRET = "test-antigravity-client-identity";
@@ -37,7 +42,7 @@ test.after(() => {
 
 test("executor token refresh uses the selected CLI identity", async () => {
   seedAntigravityCliVersionCache("1.1.1");
-  globalThis.fetch = async (url, init) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
     assert.match(String(url), /oauth2\.googleapis\.com\/token$/);
     assert.equal(new Headers(init?.headers).get("User-Agent"), antigravityCliUserAgent("1.1.1"));
     return Response.json({
@@ -61,13 +66,17 @@ test("executor token refresh uses the selected CLI identity", async () => {
 });
 
 test("credits retry keeps the selected CLI identity after fingerprint serialization", async () => {
-  const calls: Array<{ body: Record<string, unknown>; headers: Headers }> = [];
+  const calls: Array<{ body: z.infer<typeof creditBody>; headers: Headers }> = [];
   seedAntigravityCliVersionCache("1.1.1");
   setCliCompatProviders(["antigravity"]);
   process.env.ANTIGRAVITY_CREDITS = "retry";
 
-  globalThis.fetch = async (_url, init) => {
-    calls.push({ body: JSON.parse(String(init?.body)), headers: new Headers(init?.headers) });
+  globalThis.fetch = async (_url: RequestInfo | URL, init?: RequestInit) => {
+    assert.ok(typeof init?.body === "string");
+    calls.push({
+      body: creditBody.parse(JSON.parse(init.body)),
+      headers: new Headers(init.headers),
+    });
     if (calls.length === 1) {
       return Response.json(
         { error: { message: "RESOURCE_EXHAUSTED: quota exhausted" } },
@@ -105,10 +114,11 @@ test("credits retry keeps the selected CLI identity after fingerprint serializat
 test("image generation forwards the selected CLI identity and public envelope", async () => {
   seedAntigravityCliVersionCache("1.1.1");
   let capturedHeaders = new Headers();
-  let capturedBody: Record<string, unknown> = {};
-  globalThis.fetch = async (_url, init) => {
+  let capturedBody: z.infer<typeof imageBody> | undefined;
+  globalThis.fetch = async (_url: RequestInfo | URL, init?: RequestInit) => {
     capturedHeaders = new Headers(init?.headers);
-    capturedBody = JSON.parse(String(init?.body));
+    assert.ok(typeof init?.body === "string");
+    capturedBody = imageBody.parse(JSON.parse(init.body));
     return Response.json({
       response: {
         candidates: [
@@ -122,7 +132,7 @@ test("image generation forwards the selected CLI identity and public envelope", 
     });
   };
 
-  const result = await handleImageGeneration({
+  const result: unknown = await handleImageGeneration({
     body: {
       model: "antigravity/gemini-3.1-flash-image",
       prompt: "painted beach",
@@ -136,10 +146,12 @@ test("image generation forwards the selected CLI identity and public envelope", 
     log: null,
   });
 
+  assert.ok(result !== null && typeof result === "object" && "success" in result);
   assert.equal(result.success, true);
   assert.equal(capturedHeaders.get("User-Agent"), antigravityCliUserAgent("1.1.1"));
   assert.equal(capturedHeaders.get("x-client-name"), null);
   assert.equal(capturedHeaders.get("X-Goog-Api-Client"), null);
+  assert.ok(capturedBody);
   assert.equal(capturedBody.userAgent, "antigravity");
   assert.equal(capturedBody.requestType, "image_gen");
 });
