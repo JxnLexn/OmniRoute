@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 
 import {
   toTextCompletionObject,
@@ -8,22 +9,45 @@ import {
   asTextCompletionResponse,
 } from "../../src/app/api/v1/completions/textCompletionTransform.ts";
 
+const textCompletion = z.object({
+  object: z.literal("text_completion"),
+  choices: z.array(
+    z.looseObject({
+      text: z.string(),
+      index: z.number(),
+      finish_reason: z.string().nullable(),
+      logprobs: z.unknown(),
+    })
+  ),
+  usage: z.record(z.string(), z.number()).optional(),
+});
+
+function parseFrame(data: string) {
+  return textCompletion.parse(JSON.parse(data));
+}
+
 // #3571 — /v1/completions (legacy OpenAI Completions API) must return
 // `object: "text_completion"` with `choices[].text`, not the chat shape
 // (`chat.completion(.chunk)` with `choices[].message|delta.content`), which crashes
 // TabbyML's `openai/completion` backend ("missing field `text`").
 
 test("#3571 non-stream: chat.completion → text_completion with choices[].text", () => {
-  const out = toTextCompletionObject({
-    id: "chatcmpl-1",
-    object: "chat.completion",
-    created: 1,
-    model: "ds/deepseek-v4-flash",
-    choices: [
-      { index: 0, message: { role: "assistant", content: "public class Test {}" }, finish_reason: "stop" },
-    ],
-    usage: { prompt_tokens: 3, completion_tokens: 5, total_tokens: 8 },
-  });
+  const out = textCompletion.parse(
+    toTextCompletionObject({
+      id: "chatcmpl-1",
+      object: "chat.completion",
+      created: 1,
+      model: "ds/deepseek-v4-flash",
+      choices: [
+        {
+          index: 0,
+          message: { role: "assistant", content: "public class Test {}" },
+          finish_reason: "stop",
+        },
+      ],
+      usage: { prompt_tokens: 3, completion_tokens: 5, total_tokens: 8 },
+    })
+  );
   assert.equal(out.object, "text_completion");
   assert.equal(out.choices[0].text, "public class Test {}");
   assert.equal(out.choices[0].finish_reason, "stop");
@@ -34,13 +58,15 @@ test("#3571 non-stream: chat.completion → text_completion with choices[].text"
 });
 
 test("#3571 stream chunk: chat.completion.chunk(delta) → text_completion with text", () => {
-  const out = toTextCompletionObject({
-    id: "chatcmpl-2",
-    object: "chat.completion.chunk",
-    created: 2,
-    model: "gpt-5.5",
-    choices: [{ index: 0, delta: { content: "Hi" }, finish_reason: null }],
-  });
+  const out = textCompletion.parse(
+    toTextCompletionObject({
+      id: "chatcmpl-2",
+      object: "chat.completion.chunk",
+      created: 2,
+      model: "gpt-5.5",
+      choices: [{ index: 0, delta: { content: "Hi" }, finish_reason: null }],
+    })
+  );
   assert.equal(out.object, "text_completion");
   assert.equal(out.choices[0].text, "Hi");
   assert.equal(out.choices[0].delta, undefined);
@@ -50,7 +76,7 @@ test("#3571 transformSseData: passes [DONE] and non-JSON through, rewrites chat 
   assert.equal(transformSseData("[DONE]"), "[DONE]");
   assert.equal(transformSseData("  "), "");
   assert.equal(transformSseData("not json"), "not json");
-  const rewritten = JSON.parse(
+  const rewritten = parseFrame(
     transformSseData('{"object":"chat.completion.chunk","choices":[{"delta":{"content":"X"}}]}')
   );
   assert.equal(rewritten.object, "text_completion");
@@ -58,10 +84,12 @@ test("#3571 transformSseData: passes [DONE] and non-JSON through, rewrites chat 
 });
 
 test("#3571 empty delta content → text:'' (never undefined → no 'missing field text')", () => {
-  const out = toTextCompletionObject({
-    object: "chat.completion.chunk",
-    choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-  });
+  const out = textCompletion.parse(
+    toTextCompletionObject({
+      object: "chat.completion.chunk",
+      choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+    })
+  );
   assert.equal(out.choices[0].text, "");
 });
 
@@ -95,7 +123,7 @@ test("#3571 stream transformer end-to-end: chat SSE → text SSE", async () => {
   const dataLines = result
     .split("\n")
     .filter((l) => l.startsWith("data:") && !l.includes("[DONE]"))
-    .map((l) => JSON.parse(l.slice("data:".length).trim()));
+    .map((l) => parseFrame(l.slice("data:".length).trim()));
 
   assert.equal(dataLines.length, 2);
   assert.ok(dataLines.every((o) => o.object === "text_completion"));
@@ -141,7 +169,7 @@ test("#3571/#3821 asTextCompletionResponse drops content-length on the JSON bran
 
   const out = await asTextCompletionResponse(upstream);
   assert.equal(out.headers.get("content-length"), null);
-  const obj = await out.json();
+  const obj = textCompletion.parse(await out.json());
   assert.equal(obj.object, "text_completion");
   assert.equal(obj.choices[0].text, "hi");
 });
