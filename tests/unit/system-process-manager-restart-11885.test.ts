@@ -10,8 +10,8 @@ import { restartRunningServer } from "@/lib/system/processManagerRestart";
 // reading like a completed live update when the running server never restarted.
 
 test("restartRunningServer: uses OmniRoute's own supervisor when both the supervisor and server pids are alive", async () => {
-  const killed = [];
-  const pm2Calls = [];
+  const killed: number[] = [];
+  const pm2Calls: string[][] = [];
   const outcome = await restartRunningServer({
     readPidFile: (service) => (service === "supervisor" ? 111 : service === "server" ? 222 : null),
     isPidRunning: (pid) => pid === 111 || pid === 222,
@@ -27,11 +27,15 @@ test("restartRunningServer: uses OmniRoute's own supervisor when both the superv
   // the supervisor sets its isShuttingDown flag and intentionally skips the respawn
   // (see bin/cli/commands/stop.mjs), which would NOT produce a restart.
   assert.deepEqual(killed, [222]);
-  assert.equal(pm2Calls.length, 0, "must not fall back to pm2 when the own supervisor path succeeds");
+  assert.equal(
+    pm2Calls.length,
+    0,
+    "must not fall back to pm2 when the own supervisor path succeeds"
+  );
 });
 
 test("restartRunningServer: falls back to pm2 when no OmniRoute supervisor is detected", async () => {
-  const pm2Calls = [];
+  const pm2Calls: string[][] = [];
   const outcome = await restartRunningServer({
     readPidFile: () => null,
     isPidRunning: () => false,
@@ -50,7 +54,7 @@ test("restartRunningServer: falls back to pm2 when no OmniRoute supervisor is de
 });
 
 test("restartRunningServer: falls back to pm2 when the supervisor pid is stale", async () => {
-  const pm2Calls = [];
+  const pm2Calls: string[][] = [];
   const outcome = await restartRunningServer({
     readPidFile: (service) => (service === "supervisor" ? 999 : null),
     isPidRunning: () => false,
@@ -63,6 +67,7 @@ test("restartRunningServer: falls back to pm2 when the supervisor pid is stale",
   });
 
   assert.equal(outcome.method, "pm2");
+  assert.deepEqual(pm2Calls, [["restart", "omniroute", "--update-env"]]);
 });
 
 test("restartRunningServer: returns an honest restart-required outcome when neither is available (no silent 'skipped')", async () => {
