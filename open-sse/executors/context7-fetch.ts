@@ -58,6 +58,22 @@ interface Context7FetchOptions {
   credentials: WebFetchCredentials;
 }
 
+function parseLibraryQuery(query: string): { topic?: string; tokens?: number } {
+  let topic: string | undefined;
+  let tokens: number | undefined;
+  if (query) {
+    const qp = new URLSearchParams(query);
+    const rawTopic = qp.get("topic");
+    if (rawTopic) topic = rawTopic.slice(0, 200);
+    const rawTokens = qp.get("tokens");
+    if (rawTokens && /^\d+$/.test(rawTokens)) {
+      tokens = Math.min(Math.max(parseInt(rawTokens, 10), 100), MAX_TOKENS);
+    }
+  }
+
+  return { ...(topic && { topic }), ...(tokens !== undefined && { tokens }) };
+}
+
 /**
  * Extract a Context7 library id ("/owner/repo") plus optional topic/tokens from
  * the accepted input forms. Returns null when the input is not a Context7
@@ -96,19 +112,7 @@ export function parseContext7LibraryUrl(
   if (!isValidContext7LibraryId(`/${libMatch[1]}/${libMatch[2]}`)) return null;
   const libraryId = `/${libMatch[1]}/${libMatch[2]}`;
 
-  let topic: string | undefined;
-  let tokens: number | undefined;
-  if (query) {
-    const qp = new URLSearchParams(query);
-    const rawTopic = qp.get("topic");
-    if (rawTopic) topic = rawTopic.slice(0, 200);
-    const rawTokens = qp.get("tokens");
-    if (rawTokens && /^\d+$/.test(rawTokens)) {
-      tokens = Math.min(Math.max(parseInt(rawTokens, 10), 100), MAX_TOKENS);
-    }
-  }
-
-  return { libraryId, ...(topic && { topic }), ...(tokens !== undefined && { tokens }) };
+  return { libraryId, ...parseLibraryQuery(query) };
 }
 
 /**
