@@ -4,12 +4,17 @@
  */
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
+import type { ModelComboMapping } from "@/domain/persistence/comboRepositories";
+
+type MappingFixture = Required<
+  Pick<ModelComboMapping, "pattern" | "comboName" | "priority" | "enabled">
+>;
 
 // ──────────────────────────────────────────────────────────
 // Inline glob-to-regex (same logic as modelComboMappings.ts)
 // ──────────────────────────────────────────────────────────
 
-function globToRegex(pattern) {
+function globToRegex(pattern: string) {
   const escaped = pattern
     .replace(/[.+^${}()|[\]\\]/g, "\\$&")
     .replace(/\*/g, ".*")
@@ -20,7 +25,7 @@ function globToRegex(pattern) {
 /**
  * Simulate resolveComboForModel logic in-memory.
  */
-function resolveFromMappings(modelStr, mappings) {
+function resolveFromMappings(modelStr: string, mappings: readonly MappingFixture[]): string | null {
   const enabled = mappings.filter((m) => m.enabled).sort((a, b) => b.priority - a.priority);
 
   for (const mapping of enabled) {
