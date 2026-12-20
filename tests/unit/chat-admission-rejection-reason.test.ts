@@ -1,9 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 
-import {
-  structuralRejectionResponse,
-} from "../../src/shared/middleware/chatAdmissionResponses.ts";
+import { structuralRejectionResponse } from "../../src/shared/middleware/chatAdmissionResponses.ts";
+
+const rejectionResponse = z.object({
+  error: z.object({
+    reason: z.string(),
+    type: z.string(),
+    code: z.string(),
+    message: z.string(),
+  }),
+});
 
 // Pins the machine-readable error.reason contract of the chat admission
 // structural rejections (#TS2339 regression guard): buildErrorBody now owns
@@ -14,7 +22,7 @@ test("structuralRejectionResponse 413 carries reason=message_limit classificatio
   assert.equal(res.status, 413);
   assert.ok(!res.headers.has("Retry-After"), "413 is not retryable-by-header");
   return res.text().then((raw) => {
-    const body = JSON.parse(raw);
+    const body = rejectionResponse.parse(JSON.parse(raw));
     assert.equal(body.error.reason, "message_limit");
     assert.equal(body.error.type, "payload_too_large");
     assert.equal(body.error.code, "chat_history_too_large");
@@ -27,7 +35,7 @@ test("structuralRejectionResponse 503 carries reason=structure_limit and Retry-A
   assert.equal(res.status, 503);
   assert.equal(res.headers.get("Retry-After"), "1");
   return res.text().then((raw) => {
-    const body = JSON.parse(raw);
+    const body = rejectionResponse.parse(JSON.parse(raw));
     assert.equal(body.error.reason, "structure_limit");
     assert.equal(body.error.type, "server_error");
     assert.equal(body.error.code, "chat_admission_busy");
