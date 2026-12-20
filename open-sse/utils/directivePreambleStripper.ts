@@ -109,6 +109,9 @@ export const SYSTEM_ECHO_THRESHOLD = 1000;
 
 export function createSystemPreambleStripper(): PreambleStripper {
   const tagNames = ["analysis", "system-reminder", "summary"] as const;
+  type TagName = (typeof tagNames)[number];
+  type Opener = { kind: "tag"; name: TagName } | { kind: "prose" };
+
   const proseHeads = [
     "# Verification Process",
     "# Skill usage",
@@ -120,7 +123,7 @@ export function createSystemPreambleStripper(): PreambleStripper {
   // "leading" (whitespace only) | "head" (matching a known opener) |
   // "block" (inside a suppressed construct; stack holds open tag names).
   let phase: "leading" | "head" | "block" = "leading";
-  let stack: string[] = [];
+  let stack: Array<TagName | "__prose__"> = [];
   let buf = ""; // suppressed, not-yet-decided prefix
   // Opener text already consumed for the construct currently in flight (the
   // `<tag>` itself). Cleared whenever a construct is FINALLY classified as an
@@ -138,7 +141,7 @@ export function createSystemPreambleStripper(): PreambleStripper {
     return m ? m.index : -1;
   };
 
-  const tryOpeners = (s: string): { kind: "tag" | "prose"; name?: string } | null => {
+  const tryOpeners = (s: string): Opener | null => {
     const t = s.trimStart();
     for (const name of tagNames) {
       if (t.startsWith(`<${name}>`)) return { kind: "tag", name };
@@ -182,7 +185,7 @@ export function createSystemPreambleStripper(): PreambleStripper {
             const afterOpen = buf.indexOf(">", tagStart) + 1;
             pendingDrop += buf.slice(0, afterOpen);
             buf = buf.slice(afterOpen);
-            stack.push(open.name!);
+            stack.push(open.name);
             phase = "block";
             continue;
           }
