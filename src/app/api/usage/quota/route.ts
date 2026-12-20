@@ -61,53 +61,55 @@ function buildQuotaEntry(
       ? connection.rateLimitedUntil
       : null;
 
-  let quotaTotal: number | null = null;
-  let quotaUsed = 0;
-  // Stays null (unknown) unless a learned limit, cooldown or queue signal sets it.
-  let percentRemaining: number | null = null;
-  const learned =
-    learnedLimit && typeof learnedLimit === "object" && !Array.isArray(learnedLimit)
-      ? (learnedLimit as Record<string, unknown>)
-      : null;
+  function readLearnedQuota() {
+    const learned =
+      learnedLimit && typeof learnedLimit === "object" && !Array.isArray(learnedLimit)
+        ? (learnedLimit as Record<string, unknown>)
+        : null;
 
-  const learnedLimitValue =
-    learned && typeof learned.limit === "number" && Number.isFinite(learned.limit)
-      ? learned.limit
-      : null;
-  const learnedRemainingValue =
-    learned && typeof learned.remaining === "number" && Number.isFinite(learned.remaining)
-      ? learned.remaining
-      : null;
+    const learnedLimitValue =
+      learned && typeof learned.limit === "number" && Number.isFinite(learned.limit)
+        ? learned.limit
+        : null;
+    const learnedRemainingValue =
+      learned && typeof learned.remaining === "number" && Number.isFinite(learned.remaining)
+        ? learned.remaining
+        : null;
 
-  if (learnedLimitValue !== null && learnedLimitValue > 0) {
-    quotaTotal = learnedLimitValue;
+    if (learnedLimitValue === null || learnedLimitValue <= 0) return null;
     const remaining =
       learnedRemainingValue !== null
         ? Math.min(Math.max(learnedRemainingValue, 0), learnedLimitValue)
         : learnedLimitValue;
-    quotaUsed = learnedLimitValue - remaining;
-    percentRemaining = (remaining / learnedLimitValue) * 100;
-  } else {
-    const resetAtMs = toDateMs(resetAt);
-    if (resetAtMs !== null && resetAtMs > Date.now()) {
-      quotaTotal = 100;
-      quotaUsed = 100;
-      percentRemaining = 0;
-    } else {
-      // Fallback synthetic signal from queue pressure when limit headers are unavailable.
-      const queued = typeof rateStatus.queued === "number" ? rateStatus.queued : 0;
-      const running = typeof rateStatus.running === "number" ? rateStatus.running : 0;
-      const executing = typeof rateStatus.executing === "number" ? rateStatus.executing : 0;
-
-      const syntheticUsage = Math.min(95, queued * 10 + running * 5 + executing * 3);
-      if (syntheticUsage > 0) {
-        quotaTotal = 100;
-        quotaUsed = syntheticUsage;
-        percentRemaining = 100 - syntheticUsage;
-      }
-    }
+    return {
+      quotaTotal: learnedLimitValue,
+      quotaUsed: learnedLimitValue - remaining,
+      percentRemaining: (remaining / learnedLimitValue) * 100,
+    };
   }
 
+  function resolveQuota() {
+    const learnedQuota = readLearnedQuota();
+    if (learnedQuota) return learnedQuota;
+
+    const resetAtMs = toDateMs(resetAt);
+    if (resetAtMs !== null && resetAtMs > Date.now()) {
+      return { quotaTotal: 100, quotaUsed: 100, percentRemaining: 0 };
+    }
+    // Fallback synthetic signal from queue pressure when limit headers are unavailable.
+    const queued = typeof rateStatus.queued === "number" ? rateStatus.queued : 0;
+    const running = typeof rateStatus.running === "number" ? rateStatus.running : 0;
+    const executing = typeof rateStatus.executing === "number" ? rateStatus.executing : 0;
+
+    const syntheticUsage = Math.min(95, queued * 10 + running * 5 + executing * 3);
+    if (syntheticUsage > 0) {
+      return { quotaTotal: 100, quotaUsed: syntheticUsage, percentRemaining: 100 - syntheticUsage };
+    }
+    // No signal means the remaining percentage is unknown.
+    return { quotaTotal: null, quotaUsed: 0, percentRemaining: null };
+  }
+
+  const { quotaTotal, quotaUsed, percentRemaining } = resolveQuota();
   return sanitizeQuotaProvider({
     name,
     provider,

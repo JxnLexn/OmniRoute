@@ -123,3 +123,25 @@ test("#18745 the A2A quota summary does not warn about unknown quotas", async ()
     globalThis.fetch = originalFetch;
   }
 });
+
+test("quota distinguishes an active cooldown from an expired reset without a signal", async () => {
+  const conn = (await providersDb.createProviderConnection({
+    provider: "mistral",
+    authType: "apikey",
+    name: "quota cooldown",
+  })) as { id: string };
+  for (const [resetAt, percentRemaining] of [
+    ["2099-01-01T00:00:00.000Z", 0],
+    ["2000-01-01T00:00:00.000Z", null],
+  ] as const) {
+    await providersDb.updateProviderConnection(conn.id, { rateLimitedUntil: resetAt });
+    const response = await GET(
+      new Request(`http://localhost/api/usage/quota?connectionId=${conn.id}`)
+    );
+    assert.equal(response.status, 200);
+    const { providers } = await response.json();
+    assert.equal(providers[0].resetAt, resetAt);
+    assert.equal(providers[0].percentRemaining, percentRemaining);
+    assert.equal(providers[0].quotaTotal, percentRemaining === null ? null : 100);
+  }
+});
