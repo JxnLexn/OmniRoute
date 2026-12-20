@@ -226,3 +226,25 @@ for (const [label, upstream] of SKIPPED_SYNCS) {
     assert.equal(compliance.getAuditLog({ action: AUDIT_ACTION }).length, 0);
   });
 }
+
+test("#13505 preserves step IDs and order for stale pins around a live model", async () => {
+  await seedConnection([{ id: "live-model" }]);
+  await combosDb.createCombo({
+    name: "ordered-pins-13505",
+    strategy: "priority",
+    models: [
+      { kind: "model", id: "first", providerId: PROVIDER, model: "gone-first" },
+      `${PROVIDER}/live-model`,
+      { kind: "model", id: "last", providerId: PROVIDER, model: "gone-last" },
+    ],
+  });
+
+  const stale = await findStaleComboModelRefs(PROVIDER);
+  assert.deepEqual(
+    stale.map(({ stepId, model }) => [stepId, model]),
+    [
+      ["first", `${PROVIDER}/gone-first`],
+      ["last", `${PROVIDER}/gone-last`],
+    ]
+  );
+});

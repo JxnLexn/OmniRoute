@@ -30,6 +30,29 @@ export function isExplicitModelStep(step: unknown): boolean {
   return step.kind === undefined || step.kind === "model";
 }
 
+function explicitStepId(step: unknown): string | null {
+  return isRecord(step) && typeof step.id === "string" ? step.id : null;
+}
+
+function explicitModelForProvider(step: unknown, providerId: string): string | null {
+  if (!isExplicitModelStep(step)) return null;
+  const model = getComboModelString(step);
+  if (!model) return null;
+  // Either the step's provider or the parsed model prefix can identify the catalog.
+  if (getComboModelProvider(step) === providerId) return model;
+  return parseModel(model).provider === providerId ? model : null;
+}
+
+async function isMissingModel(model: string): Promise<boolean> {
+  try {
+    const info = (await getModelInfo(model)) as { errorType?: string } | null;
+    return info?.errorType === "model_not_found";
+  } catch {
+    // Retired or malformed ids are reported by their own guards, not here.
+    return false;
+  }
+}
+
 /**
  * Return combo steps pinned to a `providerId` model that is missing from the
  * provider's authoritative synced catalog. Fails open: no authoritative
@@ -44,23 +67,12 @@ export async function findStaleComboModelRefs(providerId: string): Promise<Stale
   for (const combo of await getCombos()) {
     if (!Array.isArray(combo.models) || typeof combo.id !== "string") continue;
     for (const step of combo.models as unknown[]) {
-      if (!isExplicitModelStep(step)) continue;
-      const model = getComboModelString(step);
-      if (!model) continue;
-      const stepProvider = getComboModelProvider(step);
-      if (stepProvider !== providerId && parseModel(model).provider !== providerId) continue;
-
-      try {
-        const info = (await getModelInfo(model)) as { errorType?: string } | null;
-        if (info?.errorType !== "model_not_found") continue;
-      } catch {
-        // Retired or malformed ids are reported by their own guards, not here.
-        continue;
-      }
+      const model = explicitModelForProvider(step, providerId);
+      if (!model || !(await isMissingModel(model))) continue;
       stale.push({
         comboId: combo.id,
         comboName: typeof combo.name === "string" ? combo.name : combo.id,
-        stepId: isRecord(step) && typeof step.id === "string" ? step.id : null,
+        stepId: explicitStepId(step),
         model,
       });
     }
