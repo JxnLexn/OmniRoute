@@ -63,7 +63,7 @@ export function withChatAdmission(
     heapPressureCheck?: () => boolean;
   } = {}
 ): RouteHandler {
-  return async function admittedHandler(request: Request, ...args: any[]) {
+  return async function admittedHandler(request: Request, ...args: unknown[]) {
     const sessionId = resolveSessionId(request);
     const admission = await admitChatRequest(request, {
       sessionId,
