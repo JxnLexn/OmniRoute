@@ -9,6 +9,11 @@ test.afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
+function probeHeaders({ headers }: RequestInit) {
+  assert.ok(headers && !Array.isArray(headers) && !(headers instanceof Headers));
+  return headers;
+}
+
 const imageOnlyProviders = {
   "fal-ai": {
     url: "https://api.fal.ai/v1/models?limit=1",
@@ -48,10 +53,10 @@ const expectedValidationError = (status: number) =>
 for (const [provider, config] of Object.entries(imageOnlyProviders)) {
   test(`${provider} API key validator returns valid on 200`, async () => {
     let fetchCalled = false;
-    globalThis.fetch = async (url, init = {}) => {
+    globalThis.fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
       fetchCalled = true;
       assert.equal(String(url), config.url);
-      assert.equal((init.headers as Record<string, string>)[config.header], config.value);
+      assert.equal(probeHeaders(init)[config.header], config.value);
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     };
 
@@ -103,10 +108,10 @@ for (const provider of Object.keys(imageOnlyProviders)) {
 
 test("freepik alias validates through the Magnific Flows endpoint", async () => {
   let fetchCalled = false;
-  globalThis.fetch = async (url, init = {}) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     fetchCalled = true;
     assert.equal(String(url), "https://api.magnific.com/v1/ai/flows");
-    assert.equal((init.headers as Record<string, string>)["x-magnific-api-key"], "legacy-key");
+    assert.equal(probeHeaders(init)["x-magnific-api-key"], "legacy-key");
     return new Response(JSON.stringify({ data: [] }), { status: 200 });
   };
 
