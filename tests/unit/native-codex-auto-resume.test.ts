@@ -499,7 +499,7 @@ describe("Native Codex Safe Auto-Resume", () => {
       },
     });
 
-    const _result = await handleComboChat({
+    await handleComboChat({
       body: phase2Body,
       combo: comboConfig,
       clientManagedResponsesContext: true,
