@@ -20,8 +20,59 @@ const keys = await import("../../src/lib/db/apiKeys.ts");
 const core = await import("../../src/lib/db/core.ts");
 const costs = await import("../../src/domain/costRules.ts");
 const { waitForCallLogSaves } = await import("../../src/lib/usage/callLogs.ts");
+function checkedRoute<Args extends unknown[]>(handler: (...args: Args) => unknown) {
+  return async (...args: Args) => {
+    const response: unknown = await handler(...args);
+    assert.ok(response instanceof Response);
+    return response;
+  };
+}
+
+const submitJob = checkedRoute(run.POST);
+const getJob = checkedRoute(jobs.GET);
+const cancelJob = checkedRoute(jobs.DELETE);
+const sendJobInput = checkedRoute(jobs.POST);
+const listModels = checkedRoute(models.GET);
+const registerModel = checkedRoute(registration.PUT);
+const generateImage = checkedRoute(generations.POST);
+
+function assertRecord(value: unknown): asserts value is Record<string, unknown> {
+  assert.ok(value !== null && typeof value === "object" && !Array.isArray(value));
+}
+
+function parseObject(text: string) {
+  const value: unknown = JSON.parse(text);
+  assertRecord(value);
+  return value;
+}
+
+async function readObject(response: Response) {
+  const value: unknown = await response.json();
+  assertRecord(value);
+  return value;
+}
+
+async function readReceipt(response: Response) {
+  const receipt = await readObject(response);
+  assert.ok(typeof receipt.id === "string");
+  return { ...receipt, id: receipt.id, status: receipt.status };
+}
+
+function expectArray(value: unknown): unknown[] {
+  assert.ok(Array.isArray(value));
+  return value;
+}
+
+async function assertImageUrl(response: Response) {
+  const payload = await readObject(response);
+  const image = expectArray(payload.data)[0];
+  assertRecord(image);
+  assert.equal(image.url, "data:image/png;base64,CAkK");
+  assert.equal(image.b64_json, undefined);
+}
+
 const endpoint = "fal-ai/hunyuan3d-v21";
-const definition = JSON.parse(
+const definition = parseObject(
   readFileSync(new URL("../fixtures/fal/fal-ai_hunyuan3d-v21.json", import.meta.url), "utf8")
 );
 const originalFetch = globalThis.fetch;
@@ -41,6 +92,8 @@ const otherConnection = await providers.createProviderConnection({
   testStatus: "active",
   name: "fal-other-account",
 });
+assert.ok(connection);
+assert.ok(otherConnection);
 const key = await keys.createApiKey("fal test key", "fal-test-machine", ["manage"], {
   allowedConnections: [String(connection.id)],
 });
@@ -57,23 +110,30 @@ const nativeOutput = {
   preview_url: "https://example.com/preview.png",
 };
 const sent: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+function postedBody(url: string) {
+  const posted = sent.find((call) => call.url === url)?.body;
+  assert.ok(posted, `Expected a request body for ${url}`);
+  return posted;
+}
+
 let cancelStatus = "OK";
 test.beforeEach(() => {
   sent.length = 0;
-  globalThis.fetch = async (url, init = {}) => {
+  globalThis.fetch = async (url: unknown, init: RequestInit = {}) => {
     const target = String(url);
     sent.push({
       url: target,
       method: init.method ?? "GET",
-      ...(init.body ? { body: JSON.parse(String(init.body)) } : {}),
+      ...(init.body ? { body: parseObject(String(init.body)) } : {}),
     });
     assert.equal(new Headers(init.headers).get("authorization"), "Key fal-account-one-test-secret");
     if (
       target.startsWith("https://api.fal.ai/") &&
       new URL(target).searchParams.get("endpoint_id")?.startsWith("openai/")
     ) {
-      const selected = new URL(target).searchParams.get("endpoint_id")!;
-      const imageDefinition = JSON.parse(
+      const selected = new URL(target).searchParams.get("endpoint_id");
+      assert.ok(selected);
+      const imageDefinition = parseObject(
         readFileSync(
           new URL(`../fixtures/fal/${selected.replaceAll("/", "_")}.json`, import.meta.url),
           "utf8"
@@ -126,28 +186,28 @@ const body = {
 };
 
 test("native queue reserves once; retries and repeated result GETs never regenerate or rebill", async () => {
-  const response = await run.POST(
+  const response = await submitJob(
     request("run", "POST", body, key.key, { "Idempotency-Key": "same-native-input" })
   );
   assert.equal(response.status, 202, await response.clone().text());
-  const receipt = await response.json();
-  const repeat = await run.POST(
+  const receipt = await readReceipt(response);
+  const repeat = await submitJob(
     request("run", "POST", body, key.key, { "Idempotency-Key": "same-native-input" })
   );
-  assert.equal((await repeat.json()).id, receipt.id);
+  assert.equal((await readObject(repeat)).id, receipt.id);
   for (let i = 0; i < 2; i++) {
-    const result = await jobs.GET(request(`jobs/${receipt.id}?result=true`), {
+    const result = await getJob(request(`jobs/${receipt.id}?result=true`), {
       params: Promise.resolve({ id: receipt.id }),
     });
     assert.equal(result.status, 200, await result.clone().text());
-    const payload = await result.json();
+    const payload = await readObject(result);
     assert.deepEqual(payload.output, nativeOutput);
-    assert.equal(payload.artifacts.length, 3);
+    assert.equal(expectArray(payload.artifacts).length, 3);
     assert.equal(JSON.stringify(payload).includes("test-secret"), false);
   }
   assert.equal(sent.filter((call) => call.method === "POST").length, 1);
   assert.equal(db.loadFalJob(receipt.id)?.accounted, true);
-  const conflict = await run.POST(
+  const conflict = await submitJob(
     request("run", "POST", { ...body, input: { ...body.input, seed: 42 } }, key.key, {
       "Idempotency-Key": "same-native-input",
     })
@@ -186,44 +246,44 @@ test("idempotency ignores object key ordering and preserves ordered references a
 });
 
 test("job ownership, model restrictions and connection scopes survive retrieval and cancellation", async () => {
-  const response = await run.POST(request("run", "POST", body));
-  const receipt = await response.json();
+  const response = await submitJob(request("run", "POST", body));
+  const receipt = await readReceipt(response);
   assert.equal(response.status, 202, JSON.stringify(receipt));
-  const outsider = await jobs.GET(request(`jobs/${receipt.id}`, "GET", undefined, otherKey.key), {
+  const outsider = await getJob(request(`jobs/${receipt.id}`, "GET", undefined, otherKey.key), {
     params: Promise.resolve({ id: receipt.id }),
   });
   assert.equal(outsider.status, 403);
-  const denied = await run.POST(
+  const denied = await submitJob(
     request("run", "POST", { ...body, connection_id: otherConnection.id })
   );
   assert.equal(denied.status, 403);
   cancelStatus = "CANCELLATION_REQUESTED";
-  const cancellation = await jobs.DELETE(request(`jobs/${receipt.id}`, "DELETE"), {
+  const cancellation = await cancelJob(request(`jobs/${receipt.id}`, "DELETE"), {
     params: Promise.resolve({ id: receipt.id }),
   });
   assert.equal(cancellation.status, 202);
-  assert.equal((await cancellation.json()).status, "CANCELLATION_REQUESTED");
+  assert.equal((await readObject(cancellation)).status, "CANCELLATION_REQUESTED");
 });
 
 test("completed jobs remain retrievable when their unknown cost exhausts a limited budget", async () => {
   costs.setBudget(key.id, { dailyLimitUsd: 1, resetInterval: "daily" });
   try {
-    const submitted = await run.POST(
+    const submitted = await submitJob(
       request("run", "POST", body, key.key, { "Idempotency-Key": "budget-recovery" })
     );
     assert.equal(submitted.status, 202, await submitted.clone().text());
-    const receipt = await submitted.json();
+    const receipt = await readReceipt(submitted);
     assert.equal(costs.checkBudget(key.id).allowed, false);
-    const recovered = await run.POST(
+    const recovered = await submitJob(
       request("run", "POST", body, key.key, { "Idempotency-Key": "budget-recovery" })
     );
     assert.equal(recovered.status, 202, await recovered.clone().text());
-    assert.equal((await recovered.json()).id, receipt.id);
-    const result = await jobs.GET(request(`jobs/${receipt.id}?result=true`), {
+    assert.equal((await readObject(recovered)).id, receipt.id);
+    const result = await getJob(request(`jobs/${receipt.id}?result=true`), {
       params: Promise.resolve({ id: receipt.id }),
     });
     assert.equal(result.status, 200, await result.clone().text());
-    const next = await run.POST(
+    const next = await submitJob(
       request("run", "POST", body, key.key, { "Idempotency-Key": "new-after-budget" })
     );
     assert.equal(next.status, 429);
@@ -235,7 +295,7 @@ test("completed jobs remain retrievable when their unknown cost exhausts a limit
 test("uncertain submissions retain a recoverable receipt after the budget fails closed", async () => {
   const fetcher = globalThis.fetch;
   let submissions = 0;
-  globalThis.fetch = async (url, init) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
     if (String(url) === `https://queue.fal.run/${endpoint}` && init?.method === "POST") {
       submissions++;
       throw new TypeError("connection reset after dispatch");
@@ -244,18 +304,18 @@ test("uncertain submissions retain a recoverable receipt after the budget fails 
   };
   costs.setBudget(key.id, { dailyLimitUsd: 1, resetInterval: "daily" });
   try {
-    const first = await run.POST(
+    const first = await submitJob(
       request("run", "POST", body, key.key, { "Idempotency-Key": "uncertain-recovery" })
     );
     assert.equal(first.status, 502);
     const id = first.headers.get("X-Request-ID");
     assert.ok(id);
     assert.equal(costs.checkBudget(key.id).allowed, false);
-    const recovered = await run.POST(
+    const recovered = await submitJob(
       request("run", "POST", body, key.key, { "Idempotency-Key": "uncertain-recovery" })
     );
     assert.equal(recovered.status, 202);
-    const receipt = await recovered.json();
+    const receipt = await readReceipt(recovered);
     assert.equal(receipt.id, id);
     assert.equal(receipt.status, "SUBMISSION_UNKNOWN");
     assert.equal(submissions, 1);
@@ -266,12 +326,12 @@ test("uncertain submissions retain a recoverable receipt after the budget fails 
 });
 
 test("discovery retains cursors and malformed/missing schemas cannot execute", async () => {
-  const response = await models.GET(request("models?q=mesh&category=image-to-3d&cursor=page-two"));
+  const response = await listModels(request("models?q=mesh&category=image-to-3d&cursor=page-two"));
   assert.equal(response.status, 200);
   const url = new URL(sent[0].url);
   assert.equal(url.searchParams.get("cursor"), "page-two");
   assert.equal(url.searchParams.get("category"), "image-to-3d");
-  const missing = await run.POST(
+  const missing = await submitJob(
     request("run", "POST", { endpoint_id: "missing/endpoint", input: {}, transport: "direct" })
   );
   assert.equal(missing.status, 404);
@@ -283,7 +343,7 @@ test("discovery retains cursors and malformed/missing schemas cannot execute", a
 
 test("management registration validates a manual schema and gives it a real native path", async () => {
   const manual = { ...definition, endpoint_id: "new-publisher/private-app" };
-  const registered = await registration.PUT(
+  const registered = await registerModel(
     new Request(`http://localhost/api/providers/${connection.id}/fal`, {
       method: "PUT",
       headers: { Authorization: `Bearer ${key.key}`, "Content-Type": "application/json" },
@@ -292,7 +352,7 @@ test("management registration validates a manual schema and gives it a real nati
     { params: Promise.resolve({ id: String(connection.id) }) }
   );
   assert.equal(registered.status, 200, await registered.clone().text());
-  const result = await run.POST(
+  const result = await submitJob(
     request("run", "POST", {
       ...body,
       endpoint_id: manual.endpoint_id,
@@ -309,7 +369,7 @@ test("management registration validates a manual schema and gives it a real nati
 
 test("manual registration rejects invalid envelopes before discovery or dispatch", async () => {
   for (const value of [null, [], {}, { endpoint_id: endpoint, openapi: [] }]) {
-    const response = await registration.PUT(
+    const response = await registerModel(
       new Request(`http://localhost/api/providers/${connection.id}/fal`, {
         method: "PUT",
         headers: { Authorization: `Bearer ${key.key}`, "Content-Type": "application/json" },
@@ -335,7 +395,7 @@ test("socket input rejects invalid envelopes without spending another inference"
     accounted: true,
   });
   for (const value of [null, [], {}, { input: [] }, { input: {}, extra: true }]) {
-    const response = await jobs.POST(request(`jobs/${id}`, "POST", value), {
+    const response = await sendJobInput(request(`jobs/${id}`, "POST", value), {
       params: Promise.resolve({ id }),
     });
     assert.equal(response.status, 400, await response.clone().text());
@@ -362,15 +422,13 @@ test("image edit JSON preserves quality, custom dimensions, masks, count and sch
     })
   );
   assert.equal(response.status, 200, await response.clone().text());
-  const posted = sent.find(
-    (call) => call.url === "https://fal.run/openai/gpt-image-2.5/sunburst/edit"
-  )!.body!;
+  const posted = postedBody("https://fal.run/openai/gpt-image-2.5/sunburst/edit");
   assert.equal(posted.quality, "max");
   assert.equal(posted.num_images, 2);
   assert.equal(posted.enable_safety_checker, false);
   assert.equal(posted.mask_url, "data:image/png;base64,BAUG");
   assert.deepEqual(posted.image_size, { width: 1536, height: 1024 });
-  assert.equal((posted.image_urls as string[]).length, 12);
+  assert.equal(expectArray(posted.image_urls).length, 12);
 });
 
 test("image edit multipart preserves additional fields and ordered references", async () => {
@@ -394,9 +452,7 @@ test("image edit multipart preserves additional fields and ordered references", 
     })
   );
   assert.equal(response.status, 200, await response.clone().text());
-  const posted = sent.find(
-    (call) => call.url === "https://fal.run/openai/gpt-image-2.5/flare/edit"
-  )!.body!;
+  const posted = postedBody("https://fal.run/openai/gpt-image-2.5/flare/edit");
   assert.equal(posted.quality, "max");
   assert.equal(posted.num_images, 2);
   assert.deepEqual(posted.image_urls, ["data:image/png;base64,AQID", "data:image/png;base64,BAUG"]);
@@ -434,12 +490,8 @@ for (const variant of ["flare", "sunburst"]) {
       })
     );
     assert.equal(response.status, 200, await response.clone().text());
-    const posted = sent.find(
-      (call) => call.url === `https://fal.run/openai/gpt-image-2.5/${variant}/edit`
-    )!.body!;
-    const payload = await response.json();
-    assert.equal(payload.data[0].url, "data:image/png;base64,CAkK");
-    assert.equal(payload.data[0].b64_json, undefined);
+    const posted = postedBody(`https://fal.run/openai/gpt-image-2.5/${variant}/edit`);
+    await assertImageUrl(response);
     assert.equal(posted.num_images, 2);
     assert.equal(posted.output_compression, 75);
     assert.equal(posted.prompt, "123", "numeric-looking text must remain text");
@@ -469,9 +521,7 @@ for (const [count, duration] of [
       )
     );
     assert.equal(response.status, 200, await response.clone().text());
-    const posted = sent.find(
-      (call) => call.url === "https://fal.run/openai/gpt-image-2.6/sunburst/edit"
-    )!.body!;
+    const posted = postedBody("https://fal.run/openai/gpt-image-2.6/sunburst/edit");
     assert.equal(posted.output_format, "gif");
     assert.equal(posted.frame_count, count);
     assert.equal(posted.frame_duration_ms, duration, "provider owns rounding to 10 ms");
@@ -544,9 +594,7 @@ test("image edit multipart GIF preserves typed fal_input overrides", async () =>
     )
   );
   assert.equal(response.status, 200, await response.clone().text());
-  const posted = sent.find(
-    (call) => call.url === "https://fal.run/openai/gpt-image-2.6/sunburst/edit"
-  )!.body!;
+  const posted = postedBody("https://fal.run/openai/gpt-image-2.6/sunburst/edit");
   assert.equal(posted.frame_count, 12);
   assert.equal(posted.frame_duration_ms, 300);
 });
@@ -587,9 +635,7 @@ test("image edit multipart preserves typed fal_input overrides and nullable comp
     })
   );
   assert.equal(response.status, 200, await response.clone().text());
-  const posted = sent.find(
-    (call) => call.url === "https://fal.run/openai/gpt-image-2.5/flare/edit"
-  )!.body!;
+  const posted = postedBody("https://fal.run/openai/gpt-image-2.5/flare/edit");
   assert.equal(posted.num_images, 3);
   assert.equal(posted.output_compression, null);
   assert.deepEqual(posted.image_urls, ["data:image/png;base64,BAUG"]);
@@ -610,7 +656,7 @@ test("image edit multipart does not coerce strings inside fal_input", async () =
 
 for (const variant of ["flare", "sunburst"]) {
   test(`image generation ${variant} route preserves explicit URL response format`, async () => {
-    const response = await generations.POST(
+    const response = await generateImage(
       new Request("http://localhost/api/v1/images/generations", {
         method: "POST",
         headers: { Authorization: `Bearer ${key.key}`, "Content-Type": "application/json" },
@@ -622,9 +668,7 @@ for (const variant of ["flare", "sunburst"]) {
       })
     );
     assert.equal(response.status, 200, await response.clone().text());
-    const payload = await response.json();
-    assert.equal(payload.data[0].url, "data:image/png;base64,CAkK");
-    assert.equal(payload.data[0].b64_json, undefined);
+    await assertImageUrl(response);
     assert.ok(
       sent.some(
         (call) => call.url === `https://fal.run/openai/gpt-image-2.5/${variant}/text-to-image`
