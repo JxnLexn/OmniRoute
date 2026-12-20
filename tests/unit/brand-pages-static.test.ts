@@ -20,7 +20,11 @@ test("standalone pages use the Keak lockup instead of the gradient hub glyph", (
     "src/app/forbidden/page.tsx",
     "src/app/forgot-password/page.tsx",
   ]) {
-    const src = read(p);
+    let src = read(p);
+    if (p === "src/app/maintenance/page.tsx" || p === "src/app/offline/page.tsx") {
+      assert.equal(src.match(/<SystemPageCard\b/g)?.length, 1, p);
+      src += read("src/shared/components/SystemPageCard.tsx");
+    }
     // Exactly one rendered lockup per page: an unused import alone must not pass.
     assert.equal(
       src.match(/<OmniRouteLockup\b/g)?.length ?? 0,
