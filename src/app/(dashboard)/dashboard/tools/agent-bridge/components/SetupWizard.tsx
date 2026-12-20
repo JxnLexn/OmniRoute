@@ -33,6 +33,60 @@ interface DetectedModelsResponse {
   requestCount: number;
 }
 
+function DetectedModelList({
+  loadingModels,
+  detectedModels,
+  selectedModels,
+  toggleModelSelection,
+  agentName,
+}: {
+  loadingModels: boolean;
+  detectedModels: string[];
+  selectedModels: ReadonlySet<string>;
+  toggleModelSelection: (model: string) => void;
+  agentName: string;
+}) {
+  const t = useTranslations("agentBridge");
+  if (loadingModels) {
+    return (
+      <div role="status" className="flex items-center gap-2 text-sm text-text-muted">
+        <Spinner decorative size="sm" />
+        {t("wizardDetectingModels")}
+      </div>
+    );
+  }
+  if (detectedModels.length > 0) {
+    return (
+      <div className="flex flex-col gap-2">
+        <p className="text-sm text-text-muted">
+          {t("wizardDetectedModels", { count: detectedModels.length })}
+        </p>
+        <Card.Section className="flex max-h-[200px] flex-col gap-1 overflow-y-auto">
+          {detectedModels.map((model) => (
+            <Checkbox
+              key={model}
+              checked={selectedModels.has(model)}
+              onChange={() => toggleModelSelection(model)}
+              label={<span className="font-mono text-xs text-text-main">{model}</span>}
+            />
+          ))}
+        </Card.Section>
+        {selectedModels.size > 0 && (
+          <p className="text-xs text-text-muted">
+            {t("wizardSelectedModels", { count: selectedModels.size })}
+          </p>
+        )}
+      </div>
+    );
+  }
+  return (
+    <Card.Section>
+      <p className="text-sm text-text-muted">{t("wizardNoModelsDetected", { agent: agentName })}</p>
+      <p className="mt-2 text-xs text-text-muted">{t("wizardNoModelsHint")}</p>
+    </Card.Section>
+  );
+}
+
 /**
  * 3-step setup wizard for a single agent.
  * Step 1: Verify server + cert
@@ -305,40 +359,13 @@ export function SetupWizard({
               <p className="text-sm font-medium">{t("wizardStep3Success")}</p>
             </div>
 
-            {loadingModels ? (
-              <div role="status" className="flex items-center gap-2 text-sm text-text-muted">
-                <Spinner decorative size="sm" />
-                {t("wizardDetectingModels")}
-              </div>
-            ) : detectedModels.length > 0 ? (
-              <div className="flex flex-col gap-2">
-                <p className="text-sm text-text-muted">
-                  {t("wizardDetectedModels", { count: detectedModels.length })}
-                </p>
-                <Card.Section className="flex max-h-[200px] flex-col gap-1 overflow-y-auto">
-                  {detectedModels.map((model) => (
-                    <Checkbox
-                      key={model}
-                      checked={selectedModels.has(model)}
-                      onChange={() => toggleModelSelection(model)}
-                      label={<span className="font-mono text-xs text-text-main">{model}</span>}
-                    />
-                  ))}
-                </Card.Section>
-                {selectedModels.size > 0 && (
-                  <p className="text-xs text-text-muted">
-                    {t("wizardSelectedModels", { count: selectedModels.size })}
-                  </p>
-                )}
-              </div>
-            ) : (
-              <Card.Section>
-                <p className="text-sm text-text-muted">
-                  {t("wizardNoModelsDetected", { agent: target.name })}
-                </p>
-                <p className="mt-2 text-xs text-text-muted">{t("wizardNoModelsHint")}</p>
-              </Card.Section>
-            )}
+            <DetectedModelList
+              loadingModels={loadingModels}
+              detectedModels={detectedModels}
+              selectedModels={selectedModels}
+              toggleModelSelection={toggleModelSelection}
+              agentName={target.name}
+            />
           </div>
         )}
       </div>

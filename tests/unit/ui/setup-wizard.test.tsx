@@ -64,9 +64,8 @@ describe("SetupWizard", { timeout: 30000 }, () => {
   });
 
   it("renders step 1 (verify) on open", async () => {
-    const { SetupWizard } = await import(
-      "../../../src/app/(dashboard)/dashboard/tools/agent-bridge/components/SetupWizard"
-    );
+    const { SetupWizard } =
+      await import("../../../src/app/(dashboard)/dashboard/tools/agent-bridge/components/SetupWizard");
 
     const container = makeContainer();
     await act(async () => {
@@ -91,9 +90,8 @@ describe("SetupWizard", { timeout: 30000 }, () => {
   }, 30000);
 
   it("navigates to step 2 when Next clicked", async () => {
-    const { SetupWizard } = await import(
-      "../../../src/app/(dashboard)/dashboard/tools/agent-bridge/components/SetupWizard"
-    );
+    const { SetupWizard } =
+      await import("../../../src/app/(dashboard)/dashboard/tools/agent-bridge/components/SetupWizard");
 
     const container = makeContainer();
     await act(async () => {
@@ -124,10 +122,70 @@ describe("SetupWizard", { timeout: 30000 }, () => {
     expect(document.body.innerHTML).toContain("wizardStep2Desc");
   }, 30000);
 
+  it.each([[], ["demo-a", "demo-b"]].map((models) => ({ models })))(
+    "renders detected models for $models",
+    async ({ models }) => {
+      const { SetupWizard } =
+        await import("../../../src/app/(dashboard)/dashboard/tools/agent-bridge/components/SetupWizard");
+      const request = vi.fn().mockResolvedValue({ json: async () => ({ detectedModels: models }) });
+      vi.stubGlobal("fetch", request);
+      const root = createRoot(makeContainer());
+      try {
+        await act(async () => {
+          root.render(
+            <SetupWizard
+              target={mockTarget}
+              agentState={{
+                agent_id: "kiro",
+                dns_enabled: true,
+                cert_trusted: false,
+                setup_completed: false,
+                last_started_at: null,
+                last_error: null,
+              }}
+              serverRunning
+              serverState={mockServerState}
+              currentMappings={[]}
+              onClose={vi.fn()}
+              onDnsToggle={vi.fn()}
+              onMappingsSave={vi.fn()}
+            />
+          );
+        });
+        for (let step = 0; step < 2; step++) {
+          const next = Array.from(document.querySelectorAll("button")).find((b) =>
+            b.textContent?.includes("next")
+          );
+          await act(async () => {
+            next!.click();
+          });
+        }
+        expect(request).toHaveBeenCalledTimes(1);
+        if (!models.length) {
+          expect(document.body.textContent).toContain("wizardNoModelsDetected");
+          expect(document.body.textContent).toContain("wizardNoModelsHint");
+          return;
+        }
+        expect(document.body.textContent).toContain("wizardDetectedModels");
+        expect(document.body.textContent).not.toContain("wizardSelectedModels");
+        const label = Array.from(document.querySelectorAll("span")).find(
+          (el) => el.textContent === models[0]
+        );
+        await act(async () => {
+          label!.click();
+        });
+        expect(document.body.textContent).toContain("wizardSelectedModels");
+        expect(document.body.textContent).toContain("wizardAddModels");
+      } finally {
+        act(() => root.unmount());
+        vi.unstubAllGlobals();
+      }
+    }
+  );
+
   it("calls onDnsToggle when enabling DNS in step 2", async () => {
-    const { SetupWizard } = await import(
-      "../../../src/app/(dashboard)/dashboard/tools/agent-bridge/components/SetupWizard"
-    );
+    const { SetupWizard } =
+      await import("../../../src/app/(dashboard)/dashboard/tools/agent-bridge/components/SetupWizard");
 
     const onDnsToggle = vi.fn().mockResolvedValue(undefined);
     const container = makeContainer();
@@ -175,9 +233,8 @@ describe("SetupWizard", { timeout: 30000 }, () => {
   }, 30000);
 
   it("calls onClose when Cancel clicked on step 1", async () => {
-    const { SetupWizard } = await import(
-      "../../../src/app/(dashboard)/dashboard/tools/agent-bridge/components/SetupWizard"
-    );
+    const { SetupWizard } =
+      await import("../../../src/app/(dashboard)/dashboard/tools/agent-bridge/components/SetupWizard");
 
     const onClose = vi.fn();
     const container = makeContainer();
