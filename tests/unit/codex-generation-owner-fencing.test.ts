@@ -5,26 +5,21 @@ import { createChatPipelineHarness } from "../integration/_chatPipelineHarness.t
 const harness = await createChatPipelineHarness("codex-generation-owner-fencing");
 const providers = await import("../../src/lib/db/providers.ts");
 const originalFetch = globalThis.fetch;
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 const owner = (tag: string) => ({
   accessToken: `synthetic-${tag}`,
   email: `${tag}@example.invalid`,
   providerSpecificData: { workspaceId: `workspace-${tag}`, autoFetchModels: false },
 });
 async function seed() {
-  return providers.createProviderConnection({
+  const connection = await providers.createProviderConnection({
     provider: "codex",
     authType: "oauth",
     testStatus: "active",
     isActive: true,
     ...owner("a"),
   });
+  assert.ok(connection);
+  return connection;
 }
 function invoke(id: string, stream = false) {
   return harness.handleChat(
@@ -52,8 +47,13 @@ function success() {
     usage: { input_tokens: 4, output_tokens: 2, total_tokens: 6 },
   });
 }
-async function unchanged(id: string, before: Record<string, unknown>) {
+async function unchanged(
+  id: string,
+  before: Awaited<ReturnType<typeof providers.getProviderConnectionById>>
+) {
   const after = await providers.getProviderConnectionById(id);
+  assert.ok(before);
+  assert.ok(after);
   for (const key of [
     "accessToken",
     "email",
@@ -64,7 +64,7 @@ async function unchanged(id: string, before: Record<string, unknown>) {
     "rateLimitedUntil",
     "backoffLevel",
   ]) {
-    assert.deepEqual(after?.[key], before[key], key);
+    assert.deepEqual(after[key], before[key], key);
   }
 }
 test.beforeEach(async () => {
@@ -89,10 +89,10 @@ for (const status of [401, 429]) {
   for (const aba of [false, true]) {
     test(`full chat path: late ${status} cannot disable ${aba ? "A-to-B-to-A" : "A-to-B"} credentials`, async () => {
       const connection = await seed();
-      const started = deferred<void>();
-      const release = deferred<Response>();
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<Response>();
       const dispatchedTokens: string[] = [];
-      globalThis.fetch = async (url, init) => {
+      globalThis.fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
         assert.ok(
           String(url).includes("/codex/responses"),
           "only the mocked generation is authorized"
@@ -148,8 +148,8 @@ for (const status of [401, 429]) {
 test("full chat success cannot clear a newer same-owner terminal failure", async () => {
   const connection = await seed();
   await providers.updateProviderConnection(connection.id, { lastError: "old transient error" });
-  const started = deferred<void>();
-  const release = deferred<Response>();
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<Response>();
   globalThis.fetch = async () => {
     started.resolve();
     return release.promise;
@@ -176,7 +176,7 @@ test("full chat success cannot clear a newer same-owner terminal failure", async
 
 test("late streaming failure retains its immutable dispatch owner", async () => {
   const connection = await seed();
-  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
   const encoder = new TextEncoder();
   globalThis.fetch = async () =>
     new Response(
@@ -197,6 +197,7 @@ test("late streaming failure retains its immutable dispatch owner", async () => 
   const consumed = response.text().catch(() => "terminated");
   await providers.updateProviderConnection(connection.id, owner("b"));
   const before = await providers.getProviderConnectionById(connection.id);
+  assert.ok(controller);
   controller.error(new TypeError("terminated"));
   await consumed;
   await harness.callLogsDb.waitForCallLogSaves(10_000);
