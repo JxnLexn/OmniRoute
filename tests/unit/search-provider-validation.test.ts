@@ -51,9 +51,9 @@ test("serper validation still rejects unauthorized keys", async () => {
 
 test("Kimi Code API-key validation uses the messages endpoint for both provider ids", async () => {
   const originalFetch = globalThis.fetch;
-  let calls = [];
+  let calls: Array<{ url: string; method: string; headers: HeadersInit }> = [];
 
-  globalThis.fetch = async (url, init = {}) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     calls.push({
       url: String(url),
       method: init.method || "GET",
@@ -82,8 +82,10 @@ test("Kimi Code API-key validation uses the messages endpoint for both provider 
       // calls[0] is the models probe; calls[1] is the POST to the messages endpoint.
       assert.equal(calls[1].url, "https://api.kimi.com/coding/v1/messages?beta=true");
       assert.equal(calls[1].method, "POST");
-      assert.equal(calls[1].headers["x-api-key"], "sk-kimi-test");
-      assert.equal(calls[1].headers["Anthropic-Version"], "2023-06-01");
+      const { headers } = calls[1];
+      assert.ok(!(headers instanceof Headers) && !Array.isArray(headers));
+      assert.equal(headers["x-api-key"], "sk-kimi-test");
+      assert.equal(headers["Anthropic-Version"], "2023-06-01");
 
       for (const call of calls) {
         assert.equal(call.url.includes("?beta=true/messages"), false);
