@@ -30,6 +30,8 @@ import path from "node:path";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
+import type {} from "../../src/lib/gracefulShutdown.ts";
 
 const isolatedRoot = mkdtempSync(join(tmpdir(), "omniroute-local-backends-drain-"));
 // The Devin bridge refuses a HOME that is not inside a `.sandbox` segment.
@@ -64,10 +66,15 @@ test.after(() => {
 /** An executor result is either a bare Response or the capture object. */
 function responseOf(result: unknown): Response {
   if (result instanceof Response) return result;
-  const captured = (result as { response?: Response }).response;
-  assert.ok(captured, "the executor must resolve to a response");
-  return captured;
+  assert.ok(result && typeof result === "object" && "response" in result);
+  assert.ok(result.response instanceof Response, "the executor must resolve to a response");
+  return result.response;
 }
+
+const failureBody = z.looseObject({
+  status: z.string().optional(),
+  error: z.looseObject({ code: z.string(), type: z.string().optional() }),
+});
 
 /** The status the runtime derives from an upstream failure payload. */
 function runtimeVisibleStatus(body: unknown): number {
@@ -83,7 +90,8 @@ function sseFailurePayload(sseText: string): unknown {
     if (lines[index]?.trim() !== "event: response.failed") continue;
     const dataLine = lines.slice(index + 1).find((line) => line.startsWith("data:"));
     assert.ok(dataLine, "response.failed must carry a data frame");
-    const frame = JSON.parse(dataLine.slice("data:".length)) as { response?: unknown };
+    const frame: unknown = JSON.parse(dataLine.slice("data:".length));
+    assert.ok(frame && typeof frame === "object" && "response" in frame);
     assert.ok(frame.response, "response.failed must carry the response object");
     return frame.response;
   }
@@ -111,14 +119,14 @@ async function runAppServerTurn(stream: boolean) {
     body: { input: "hello there" },
     stream,
     credentials: { providerSpecificData: { ...APP_SERVER_PSD } },
-  } as never);
+  });
 }
 
 test("codex app-server: a failure outside a drain keeps its own 502", async () => {
   setDraining(false);
   const response = responseOf(await runAppServerTurn(false));
   assert.equal(response.status, 200, await response.clone().text());
-  const body = JSON.parse(await response.text());
+  const body = failureBody.parse(await response.json());
   assert.equal(body.status, "failed");
   assert.equal(body.error.code, "codex_app_server_turn_failed");
   // The runtime reads this as a 5xx — the state-writing path we are closing.
@@ -129,7 +137,7 @@ test("codex app-server: while draining the failed turn is answered 499", async (
   setDraining(true);
   const response = responseOf(await runAppServerTurn(false));
   assert.equal(response.status, 499, await response.clone().text());
-  const body = JSON.parse(await response.text());
+  const body = failureBody.parse(await response.json());
   assert.equal(body.error.type, "client_disconnected");
   assert.equal(body.error.code, "client_disconnected");
 });
@@ -200,14 +208,14 @@ async function runChatGptWebTurnWith(chromeExecutablePath: string, stream: boole
     },
     clientHeaders: { "user-agent": "codex_cli_rs/1.0" },
     clientResponseFormat: FORMATS.OPENAI_RESPONSES,
-  } as never);
+  });
 }
 
 test("chatgpt web codex: a failure outside a drain keeps its own 502", async () => {
   setDraining(false);
   const response = responseOf(await runChatGptWebTurn(false));
   assert.equal(response.status, 200, await response.clone().text());
-  const body = JSON.parse(await response.text());
+  const body = failureBody.parse(await response.json());
   assert.equal(body.status, "failed");
   assert.equal(runtimeVisibleStatus(body), 502);
 });
@@ -216,7 +224,7 @@ test("chatgpt web codex: while draining the failed turn is answered 499", async 
   setDraining(true);
   const response = responseOf(await runChatGptWebTurn(false));
   assert.equal(response.status, 499, await response.clone().text());
-  const body = JSON.parse(await response.text());
+  const body = failureBody.parse(await response.json());
   assert.equal(body.error.type, "client_disconnected");
   assert.equal(body.error.code, "client_disconnected");
 });
@@ -258,7 +266,7 @@ test("devin cli agentic: a failure outside a drain keeps its own 502", async () 
   setDraining(false);
   const response = responseOf(await runDevinTurn());
   assert.equal(response.status, 502, await response.clone().text());
-  const body = JSON.parse(await response.text());
+  const body = failureBody.parse(await response.json());
   assert.equal(body.error.code, "acp_early_exit");
 });
 
@@ -266,7 +274,7 @@ test("devin cli agentic: while draining the failed turn is answered 499", async 
   setDraining(true);
   const response = responseOf(await runDevinTurn());
   assert.equal(response.status, 499, await response.clone().text());
-  const body = JSON.parse(await response.text());
+  const body = failureBody.parse(await response.json());
   assert.equal(body.error.type, "client_disconnected");
   assert.equal(body.error.code, "client_disconnected");
 });
@@ -275,6 +283,6 @@ test("devin cli agentic: a 4xx of the request keeps its own status while drainin
   setDraining(true);
   const response = responseOf(await runDevinTurn("not-a-devin-model"));
   assert.equal(response.status, 400, await response.clone().text());
-  const body = JSON.parse(await response.text());
+  const body = failureBody.parse(await response.json());
   assert.equal(body.error.code, "unknown_devin_model");
 });
