@@ -41,12 +41,9 @@ test("ollama-local model names parse with the provider prefix", () => {
 
 test("ollama-local routes the default host without credentials", async () => {
   const originalFetch = globalThis.fetch;
-  let captured: { url: string; body: Record<string, unknown> } | null = null;
-  globalThis.fetch = async (url, options = {}) => {
-    captured = {
-      url: String(url),
-      body: JSON.parse(String(options.body || "{}")) as Record<string, unknown>,
-    };
+  const last: { request?: { url: string; options: RequestInit } } = {};
+  globalThis.fetch = async (url: RequestInfo | URL, options: RequestInit = {}) => {
+    last.request = { url: String(url), options };
     return new Response(
       JSON.stringify({
         data: [{ object: "embedding", embedding: [0.1, 0.2], index: 0 }],
@@ -64,7 +61,6 @@ test("ollama-local routes the default host without credentials", async () => {
         encoding_format: "float",
       },
       credentials: null,
-      log: null,
     });
 
     assert.equal(result.success, true);
@@ -72,9 +68,12 @@ test("ollama-local routes the default host without credentials", async () => {
     globalThis.fetch = originalFetch;
   }
 
+  const captured = last.request;
   assert.ok(captured);
   assert.equal(captured.url, "http://localhost:11434/v1/embeddings");
-  assert.deepEqual(captured.body, {
+  assert.ok(typeof captured.options.body === "string", "expected a JSON embedding request");
+  const body: unknown = JSON.parse(captured.options.body);
+  assert.deepEqual(body, {
     model: "nomic-embed-text",
     input: "hello world",
     encoding_format: "float",
@@ -84,7 +83,7 @@ test("ollama-local routes the default host without credentials", async () => {
 test("ollama-local preserves a custom resolved host and strips trailing slashes", async () => {
   const originalFetch = globalThis.fetch;
   let capturedUrl: string | null = null;
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     capturedUrl = String(url);
     return new Response(
       JSON.stringify({
@@ -109,7 +108,6 @@ test("ollama-local preserves a custom resolved host and strips trailing slashes"
       credentials: {
         providerSpecificData: { baseUrl: "http://192.168.1.100:11434///" },
       },
-      log: null,
     });
 
     assert.equal(result.success, true);
@@ -128,7 +126,7 @@ test("ollama-local strips a pathological run of trailing slashes without ReDoS (
   // `stripTrailingSlashes` helper (open-sse/utils/urlSanitize.ts) instead.
   const originalFetch = globalThis.fetch;
   let capturedUrl: string | null = null;
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     capturedUrl = String(url);
     return new Response(
       JSON.stringify({
@@ -156,7 +154,6 @@ test("ollama-local strips a pathological run of trailing slashes without ReDoS (
       credentials: {
         providerSpecificData: { baseUrl: adversarialBaseUrl },
       },
-      log: null,
     });
     const elapsed = performance.now() - start;
 
@@ -181,12 +178,9 @@ test("ollama-local service hydrates the configured connection host without requi
   });
 
   const originalFetch = globalThis.fetch;
-  let captured: { url: string; headers: Record<string, string> } | null = null;
-  globalThis.fetch = async (url, options = {}) => {
-    captured = {
-      url: String(url),
-      headers: (options.headers as Record<string, string>) || {},
-    };
+  const last: { request?: { url: string; options: RequestInit } } = {};
+  globalThis.fetch = async (url: RequestInfo | URL, options: RequestInit = {}) => {
+    last.request = { url: String(url), options };
     return new Response(
       JSON.stringify({
         data: [{ object: "embedding", embedding: [0.5, 0.6], index: 0 }],
@@ -206,7 +200,8 @@ test("ollama-local service hydrates the configured connection host without requi
     globalThis.fetch = originalFetch;
   }
 
+  const captured = last.request;
   assert.ok(captured);
   assert.equal(captured.url, "http://10.10.0.181:11434/v1/embeddings");
-  assert.equal(captured.headers.Authorization, undefined);
+  assert.equal(new Headers(captured.options.headers).has("Authorization"), false);
 });
