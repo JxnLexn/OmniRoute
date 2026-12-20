@@ -39,6 +39,7 @@ function createLog() {
     warn: record("warn"),
     error: record("error"),
     debug: record("debug"),
+    request: record("request"),
     entries,
   };
 }
@@ -97,7 +98,7 @@ test("returns 400 when combo is not found", async () => {
     log
   );
   assert.equal(response.status, 400);
-  const body = await response.json();
+  const body: unknown = await response.json();
   const bodyStr = JSON.stringify(body);
   assert.ok(!bodyStr.includes("at "), "Error response does not leak stack traces");
 });
@@ -119,7 +120,7 @@ test("returns 400 when combo has no image-capable targets", async () => {
     log
   );
   assert.equal(response.status, 400);
-  const body = await response.json();
+  const body: unknown = await response.json();
   const bodyStr = JSON.stringify(body);
   assert.ok(bodyStr.includes("No images-capable targets"), "Tells user no image targets");
   assert.ok(!bodyStr.includes("at "), "Error response does not leak stack traces");
@@ -162,7 +163,7 @@ test("cannot resolve credentials for a combo with image models but no provider c
   );
   // Should fail because no provider connection for "openai" exists
   assert.equal(response.status, 400);
-  const body = await response.json();
+  const body: unknown = await response.json();
   const bodyStr = JSON.stringify(body);
   assert.ok(!bodyStr.includes("at "), "Error response does not leak stack traces");
 });
@@ -191,7 +192,7 @@ test("correctly filters models: only image-registry models pass, chat-only model
   // Should get 400 because no credentials exist, but the filtering
   // should have removed gpt-4o from consideration
   assert.equal(response.status, 400);
-  const body = await response.json();
+  const body: unknown = await response.json();
   // The error should mention credentials, not "No images-capable targets"
   // because gpt-image-2 and gpt-image-1.5 ARE image-capable
   const bodyStr = JSON.stringify(body);
@@ -219,7 +220,7 @@ test("non-combo bare model names pass through model resolution unchanged", async
   );
   // Should get 400 since "some-random-name" is not a combo
   assert.equal(response.status, 400);
-  const body = await response.json();
+  const body: unknown = await response.json();
   const bodyStr = JSON.stringify(body);
   assert.ok(
     bodyStr.includes("not found") || bodyStr.includes("not a valid"),
@@ -243,7 +244,7 @@ test("provider/model format (with slash) is not treated as a combo name", async 
     log
   );
   assert.equal(response.status, 400);
-  const body = await response.json();
+  const body: unknown = await response.json();
   const bodyStr = JSON.stringify(body);
   assert.ok(bodyStr.includes("not found") || bodyStr.includes("not a valid"), "Not a combo name");
 });
@@ -276,7 +277,7 @@ test("all error responses from executeImageCombo sanitize stack traces", async (
       log
     );
     assert.ok(response.status >= 400, `Scenario "${scenario.name}" returns error status`);
-    const body = await response.json();
+    const body: unknown = await response.json();
     const bodyStr = JSON.stringify(body);
     assert.ok(
       !bodyStr.includes("at ") || !bodyStr.includes("/src/"),
@@ -288,6 +289,21 @@ test("all error responses from executeImageCombo sanitize stack traces", async (
 // ---------------------------------------------------------------------------
 // Success path — public response shape (#12268)
 // ---------------------------------------------------------------------------
+
+function assertRecord(value: unknown): asserts value is Record<string, unknown> {
+  assert.ok(value !== null && typeof value === "object" && !Array.isArray(value));
+}
+
+function imageData(value: unknown): unknown[] {
+  assert.ok(Array.isArray(value));
+  return value;
+}
+
+function firstImage(data: unknown[]) {
+  const image = data[0];
+  assertRecord(image);
+  return image;
+}
 
 function buildCodexSSE(items: Array<Record<string, unknown>>): string {
   const frames = items.map((item) => JSON.stringify({ type: "response.output_item.done", item }));
@@ -338,14 +354,16 @@ test("combo success keeps the OpenAI {created, data} wrapper and Codex defaults 
       log
     );
     assert.equal(response.status, 200);
-    const body = await response.json();
+    const body: unknown = await response.json();
     assert.ok(!Array.isArray(body), "combo path must not return a bare array");
+    assertRecord(body);
     assert.equal(typeof body.created, "number");
-    assert.ok(Array.isArray(body.data));
-    assert.equal(body.data.length, 1);
-    assert.equal(body.data[0].b64_json, "aVZCT1J3MEtHZ28=");
-    assert.equal(body.data[0].url, undefined);
-    assert.equal(body.data[0].revised_prompt, "a green tree icon");
+    const data = imageData(body.data);
+    assert.equal(data.length, 1);
+    const image = firstImage(data);
+    assert.equal(image.b64_json, "aVZCT1J3MEtHZ28=");
+    assert.equal(image.url, undefined);
+    assert.equal(image.revised_prompt, "a green tree icon");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -367,10 +385,13 @@ test("combo keeps cx/gpt-6.1-sol as an image target (#18687)", async () => {
     models: ["cx/gpt-6.1-sol"],
   });
 
-  const upstreamModels: unknown[] = [];
+  const upstreamModels: string[] = [];
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (_url, init) => {
-    upstreamModels.push(JSON.parse(String(init?.body ?? "{}")).model);
+  globalThis.fetch = async (_url: unknown, init?: RequestInit) => {
+    const request: unknown = JSON.parse(String(init?.body ?? "{}"));
+    assertRecord(request);
+    assert.ok(typeof request.model === "string");
+    upstreamModels.push(request.model);
     return new Response(
       buildCodexSSE([
         { type: "image_generation_call", id: "ig_sol", status: "completed", result: "c29s" },
@@ -388,8 +409,10 @@ test("combo keeps cx/gpt-6.1-sol as an image target (#18687)", async () => {
       createLog()
     );
     assert.equal(response.status, 200);
-    const body = await response.json();
-    assert.equal(body.data[0].b64_json, "c29s");
+    const body: unknown = await response.json();
+    assertRecord(body);
+    const image = firstImage(imageData(body.data));
+    assert.equal(image.b64_json, "c29s");
     assert.deepEqual(upstreamModels, ["gpt-6.1-sol"]);
   } finally {
     globalThis.fetch = originalFetch;
