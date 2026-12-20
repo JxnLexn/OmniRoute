@@ -32,12 +32,15 @@ import {
 test("rateLimitManager/headers — parseResetTime: nullish → null", () => {
   assert.equal(parseResetTime(""), null);
   assert.equal(parseResetTime(null), null);
+  assert.equal(parseResetTime(undefined), null);
+  assert.equal(parseResetTime("    "), null);
   assert.equal(parseResetTime("not-a-duration"), null);
 });
 
 test("rateLimitManager/headers — parseResetTime: duration strings → ms", () => {
   assert.equal(parseResetTime("30s"), 30_000);
   assert.equal(parseResetTime("500ms"), 500);
+  assert.equal(parseResetTime(" 1s250.5ms "), 1251);
   assert.equal(parseResetTime("1m30s"), 90_000);
 });
 
@@ -64,7 +67,7 @@ test("rateLimitManager/headers — parseResetTime: RFC 3339 timestamp → ms unt
     inThirtySeconds.toISOString().replace(/\.\d{3}Z$/, "Z"),
   ]) {
     const ms = parseResetTime(value);
-    assert.ok(ms > 28_000 && ms <= 30_000, `${value} → ${ms}`);
+    assert.ok(ms !== null && ms > 28_000 && ms <= 30_000, `${value} → ${ms}`);
   }
   assert.equal(parseResetTime(new Date(Date.now() - 5_000).toISOString()), 0);
 });
@@ -77,7 +80,7 @@ test("rateLimitManager/headers — parseResetTime: fractional seconds in a durat
 
 test("rateLimitManager/headers — parseResetTime: Unix timestamp → ms until then", () => {
   const ms = parseResetTime(String(Math.floor(Date.now() / 1000) + 60));
-  assert.ok(ms > 58_000 && ms <= 60_000, String(ms));
+  assert.ok(ms !== null && ms > 58_000 && ms <= 60_000, String(ms));
 });
 
 test("rateLimitManager/headers — toPlainHeaders normalizes to a string record", () => {
@@ -106,6 +109,8 @@ test.after(async () => {
     /* ignore */
   }
   host.stopRateLimitWatchdog?.();
+  const { resetDbInstance } = await import("../../src/lib/db/core.ts");
+  resetDbInstance();
 });
 
 test("rateLimitManager.ts public API surface (17 names)", () => {
@@ -127,7 +132,7 @@ test("rateLimitManager.ts public API surface (17 names)", () => {
     "updateFromHeaders",
     "updateFromResponseBody",
     "withRateLimit",
-  ];
+  ] as const;
   const missing = expected.filter((n) => typeof host[n] !== "function");
   assert.deepEqual(missing, [], `missing public exports: ${missing.join(", ")}`);
 });

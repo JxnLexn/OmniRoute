@@ -38,7 +38,7 @@ export const ANTHROPIC_HEADERS = {
  * Parse a reset time string into milliseconds.
  * Formats: "1s", "1m", "1h", "1ms", "2m59.56s", "60", ISO date, Unix timestamp
  */
-export function parseResetTime(value) {
+export function parseResetTime(value?: string | null): number | null {
   const text = value?.trim();
   if (!text) return null;
 
@@ -49,8 +49,8 @@ export function parseResetTime(value) {
   if (durationMatch) {
     const [, h, m, s, ms] = durationMatch;
     return Math.round(
-      (parseInt(h || 0) * 3600 + parseInt(m || 0) * 60 + parseFloat(s || 0)) * 1000 +
-        parseFloat(ms || 0)
+      (parseInt(h || "0") * 3600 + parseInt(m || "0") * 60 + parseFloat(s || "0")) * 1000 +
+        parseFloat(ms || "0")
     );
   }
 
