@@ -35,6 +35,7 @@ import {
 import { toSafeMcpErrorMessage } from "../errorMessage.ts";
 import { omniRouteFetch } from "../internalFetch.ts";
 import { normalizeQuotaResponse } from "../../../src/shared/contracts/quota.ts";
+import { jsonToolResult, toolErrorResult } from "./jsonToolResult.ts";
 
 export async function handleGetHealth() {
   const start = Date.now();
@@ -125,11 +126,11 @@ export async function handleGetHealth() {
     };
 
     await logToolCall("omniroute_get_health", {}, result, Date.now() - start, true);
-    return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+    return jsonToolResult(result);
   } catch (err) {
     const msg = toSafeMcpErrorMessage(err);
     await logToolCall("omniroute_get_health", {}, null, Date.now() - start, false, msg);
-    return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
+    return toolErrorResult(msg);
   }
 }
 
@@ -167,11 +168,11 @@ export async function handleListCombos(args: { includeMetrics?: boolean }) {
     };
 
     await logToolCall("omniroute_list_combos", args, result, Date.now() - start, true);
-    return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+    return jsonToolResult(result);
   } catch (err) {
     const msg = toSafeMcpErrorMessage(err);
     await logToolCall("omniroute_list_combos", args, null, Date.now() - start, false, msg);
-    return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
+    return toolErrorResult(msg);
   }
 }
 
@@ -182,11 +183,11 @@ export async function handleGetComboMetrics(args: { comboId: string }) {
       `/api/combos/metrics?comboId=${encodeURIComponent(args.comboId)}`
     );
     await logToolCall("omniroute_get_combo_metrics", args, result, Date.now() - start, true);
-    return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+    return jsonToolResult(result);
   } catch (err) {
     const msg = toSafeMcpErrorMessage(err);
     await logToolCall("omniroute_get_combo_metrics", args, null, Date.now() - start, false, msg);
-    return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
+    return toolErrorResult(msg);
   }
 }
 
@@ -198,11 +199,11 @@ export async function handleSwitchCombo(args: { comboId: string; active: boolean
       body: JSON.stringify({ isActive: args.active }),
     });
     await logToolCall("omniroute_switch_combo", args, result, Date.now() - start, true);
-    return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+    return jsonToolResult(result);
   } catch (err) {
     const msg = toSafeMcpErrorMessage(err);
     await logToolCall("omniroute_switch_combo", args, null, Date.now() - start, false, msg);
-    return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
+    return toolErrorResult(msg);
   }
 }
 
@@ -219,11 +220,11 @@ export async function handleCreateCombo(args: {
       body: JSON.stringify(args),
     });
     await logToolCall("omniroute_create_combo", args, result, Date.now() - start, true);
-    return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+    return jsonToolResult(result);
   } catch (err) {
     const msg = toSafeMcpErrorMessage(err);
     await logToolCall("omniroute_create_combo", args, null, Date.now() - start, false, msg);
-    return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
+    return toolErrorResult(msg);
   }
 }
 
@@ -240,10 +241,10 @@ export async function handleCheckQuota(args: { provider?: string; connectionId?:
     });
 
     await logToolCall("omniroute_check_quota", args, result, Date.now() - start, true);
-    return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+    return jsonToolResult(result);
   } catch (err) {
     const msg = toSafeMcpErrorMessage(err);
     await logToolCall("omniroute_check_quota", args, null, Date.now() - start, false, msg);
-    return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
+    return toolErrorResult(msg);
   }
 }

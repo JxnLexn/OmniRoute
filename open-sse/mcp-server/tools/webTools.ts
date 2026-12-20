@@ -20,6 +20,7 @@ import { toSafeMcpErrorMessage } from "../errorMessage.ts";
 import { mcpFetchTimeoutSignal } from "../fetchTimeout.ts";
 import { omniRouteFetch } from "../internalFetch.ts";
 import type { WebFetchProviderId } from "../../config/webFetchProviders.ts";
+import { jsonToolResult, toolErrorResult } from "./jsonToolResult.ts";
 
 export async function handleWebSearch(args: {
   query: string;
@@ -42,11 +43,11 @@ export async function handleWebSearch(args: {
       signal: mcpFetchTimeoutSignal("upstream"),
     });
     await logToolCall("omniroute_web_search", args, result, Date.now() - start, true);
-    return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+    return jsonToolResult(result);
   } catch (err) {
     const msg = toSafeMcpErrorMessage(err);
     await logToolCall("omniroute_web_search", args, null, Date.now() - start, false, msg);
-    return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
+    return toolErrorResult(msg);
   }
 }
 
@@ -68,11 +69,11 @@ export async function handleXSearch(args: {
       signal: AbortSignal.timeout(120000),
     });
     await logToolCall("omniroute_x_search", args, result, Date.now() - start, true);
-    return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+    return jsonToolResult(result);
   } catch (err) {
     const msg = toSafeMcpErrorMessage(err);
     await logToolCall("omniroute_x_search", args, null, Date.now() - start, false, msg);
-    return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
+    return toolErrorResult(msg);
   }
 }
 
@@ -101,10 +102,10 @@ export async function handleWebFetch(args: {
       signal: mcpFetchTimeoutSignal("upstream"),
     });
     await logToolCall("omniroute_web_fetch", args, result, Date.now() - start, true);
-    return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+    return jsonToolResult(result);
   } catch (err) {
     const msg = toSafeMcpErrorMessage(err);
     await logToolCall("omniroute_web_fetch", args, null, Date.now() - start, false, msg);
-    return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
+    return toolErrorResult(msg);
   }
 }
