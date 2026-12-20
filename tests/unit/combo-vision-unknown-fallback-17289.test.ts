@@ -198,6 +198,11 @@ test("#17289 rotateWithinVisionTiers rotates the confirmed prefix, then the unkn
     [1, 0, 3, 2],
     "start inside the unknown tier still leads with confirmed"
   );
+  assert.deepEqual(
+    order(4, 5, 2),
+    [0, 1, 4, 2, 3],
+    "unequal tiers: start at the last unknown target and wrap within the tail"
+  );
   assert.deepEqual(order(1, 2, 1), [0, 1], "one confirmed target is always first");
 });
 
