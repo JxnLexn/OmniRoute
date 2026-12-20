@@ -45,10 +45,20 @@ test("aggressivenessOf ranks are internally consistent with described engine sev
   // Structural/reversible engines (session-dedup, ccr) must rank below the prose-rewriting
   // tier (caveman/aggressive/ultra).
   assert.ok(aggressivenessOf("ccr") < aggressivenessOf("caveman"));
-  assert.ok(aggressivenessOf("session-dedup") < aggressivenessOf("ccr") || aggressivenessOf("session-dedup") <= aggressivenessOf("ccr"));
+  assert.ok(
+    aggressivenessOf("session-dedup") < aggressivenessOf("ccr") ||
+      aggressivenessOf("session-dedup") <= aggressivenessOf("ccr")
+  );
   // Semantic-pruning engines (llmlingua, llm) must rank at/above "aggressive" and below/at "ultra".
   assert.ok(aggressivenessOf("llmlingua") >= aggressivenessOf("aggressive"));
   assert.ok(aggressivenessOf("llmlingua") <= aggressivenessOf("ultra"));
   assert.ok(aggressivenessOf("llm") >= aggressivenessOf("llmlingua"));
   assert.ok(aggressivenessOf("llm") <= aggressivenessOf("ultra"));
+});
+
+test("an unmapped engine ranks as off and uses the generic reduction estimate", () => {
+  const unknown = "unregistered-test-engine";
+  assert.equal(aggressivenessOf(unknown), 0);
+  assert.equal(aggressivenessOf(unknown), aggressivenessOf("off"));
+  assert.equal(expectedReductionFactor(unknown), 0.9);
 });
