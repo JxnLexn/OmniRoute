@@ -1,3 +1,4 @@
+import { z } from "zod";
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -7,7 +8,7 @@ import { getRegistryEntry } from "../../open-sse/config/providerRegistry.ts";
 
 const textEncoder = new TextEncoder();
 
-function crc32(buf) {
+function crc32(buf: Uint8Array) {
   const table = new Uint32Array(256);
   for (let i = 0; i < 256; i++) {
     let c = i;
@@ -24,7 +25,7 @@ function crc32(buf) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function concatArrays(...arrays) {
+function concatArrays(...arrays: Uint8Array[]) {
   const total = arrays.reduce((sum, array) => sum + array.length, 0);
   const result = new Uint8Array(total);
   let offset = 0;
@@ -35,7 +36,7 @@ function concatArrays(...arrays) {
   return result;
 }
 
-function encodeHeader(name, value) {
+function encodeHeader(name: string, value: string) {
   const nameBytes = textEncoder.encode(name);
   const valueBytes = textEncoder.encode(value);
   const header = new Uint8Array(1 + nameBytes.length + 1 + 2 + valueBytes.length);
@@ -50,7 +51,7 @@ function encodeHeader(name, value) {
   return header;
 }
 
-function buildEventFrame(eventType, payload) {
+function buildEventFrame(eventType: string, payload: Record<string, unknown> | string | null) {
   const headers = encodeHeader(":event-type", eventType);
   const payloadBytes =
     payload === null
@@ -70,13 +71,13 @@ function buildEventFrame(eventType, payload) {
   return frame;
 }
 
-function buildEventStreamResponse(frames) {
+function buildEventStreamResponse(frames: Uint8Array[]) {
   return buildEventStreamResponseFromChunks(frames);
 }
 
-function buildEventStreamResponseFromChunks(chunks) {
+function buildEventStreamResponseFromChunks(chunks: Uint8Array[]) {
   return new Response(
-    new ReadableStream({
+    new ReadableStream<Uint8Array>({
       start(controller) {
         for (const chunk of chunks) {
           controller.enqueue(chunk);
@@ -91,13 +92,53 @@ function buildEventStreamResponseFromChunks(chunks) {
   );
 }
 
-function parseSSEJsonChunks(text) {
+const streamChunk = z.looseObject({
+  object: z.string(),
+  choices: z.array(
+    z.looseObject({
+      finish_reason: z.string().nullish(),
+      delta: z.looseObject({
+        role: z.string().optional(),
+        content: z.string().nullish(),
+        reasoning_content: z.string().optional(),
+        tool_calls: z
+          .array(
+            z.looseObject({
+              index: z.number(),
+              function: z.looseObject({ arguments: z.string().optional() }).optional(),
+            })
+          )
+          .optional(),
+      }),
+    })
+  ),
+  usage: z
+    .looseObject({
+      prompt_tokens: z.number(),
+      completion_tokens: z.number(),
+      total_tokens: z.number(),
+      cache_read_input_tokens: z.number().optional(),
+      cache_creation_input_tokens: z.number().optional(),
+      provider_credits: z.number().optional(),
+      cost_in_usd_ticks: z.number().optional(),
+    })
+    .optional(),
+});
+type StreamChunk = z.infer<typeof streamChunk>;
+
+function finishChunk(chunks: StreamChunk[]) {
+  const finish = chunks.find((chunk) => chunk.choices[0]?.finish_reason);
+  assert.ok(finish?.usage, "expected a finish chunk with usage");
+  return { ...finish, usage: finish.usage };
+}
+
+function parseSSEJsonChunks(text: string) {
   return text
     .split("\n")
     .filter((line) => line.startsWith("data: "))
     .map((line) => line.slice(6).trim())
     .filter((payload) => payload && payload !== "[DONE]")
-    .map((payload) => JSON.parse(payload));
+    .map((payload) => streamChunk.parse(JSON.parse(payload)));
 }
 
 test("KiroExecutor.transformEventStreamToSSE emits an early role-only start chunk that satisfies stream readiness", async () => {
@@ -142,6 +183,7 @@ test("KiroExecutor.buildHeaders includes Kiro-specific auth and metadata", () =>
   const executor = new KiroExecutor();
   const headers = executor.buildHeaders({ accessToken: "kiro-token" }, true);
 
+  assert.ok("Authorization" in headers);
   assert.equal(headers.Authorization, "Bearer kiro-token");
   assert.equal(headers["anthropic-beta"], "prompt-caching-2024-07-31");
   assert.equal(headers["x-amzn-bedrock-cache-control"], "enable");
@@ -155,7 +197,9 @@ test("KiroExecutor.buildHeaders marks long-lived Kiro API keys", () => {
     true
   );
 
+  assert.ok("Authorization" in headers);
   assert.equal(headers.Authorization, "Bearer kiro-api-key");
+  assert.ok("tokentype" in headers);
   assert.equal(headers.tokentype, "API_KEY");
 });
 
@@ -173,11 +217,11 @@ test("KiroExecutor.transformRequest removes the top-level model field", () => {
   };
 
   const result = executor.transformRequest("kiro-model", body, true, {});
+  assert.ok(result && typeof result === "object" && "conversationState" in result);
   assert.equal("model" in result, false);
-  const kiroResult = result as unknown as {
-    conversationState: { currentMessage: { userInputMessage: { modelId: string } } };
-  };
-  assert.equal(kiroResult.conversationState.currentMessage.userInputMessage.modelId, "kiro-model");
+  assert.partialDeepStrictEqual(result.conversationState, {
+    currentMessage: { userInputMessage: { modelId: "kiro-model" } },
+  });
 });
 
 test("KiroExecutor.transformRequest forwards additionalModelRequestFields (thinking) to AWS", () => {
@@ -194,13 +238,11 @@ test("KiroExecutor.transformRequest forwards additionalModelRequestFields (think
     },
   };
 
-  const result = executor.transformRequest("kiro-model", body, true, {}) as unknown as Record<
-    string,
-    unknown
-  >;
+  const result = executor.transformRequest("kiro-model", body, true, {});
   // The thinking control must survive the strict allowlist — otherwise graded
   // reasoning never reaches CodeWhisperer (the field the openai-to-kiro
   // translator builds would be silently dropped).
+  assert.ok(result && typeof result === "object" && "additionalModelRequestFields" in result);
   assert.deepEqual(result.additionalModelRequestFields, {
     output_config: { effort: "high" },
     thinking: { type: "adaptive", display: "summarized" },
@@ -256,7 +298,7 @@ test("KiroExecutor normalizes Bedrock cache-token fields from a metricsEvent", a
 
   const transformed = executor.transformEventStreamToSSE(response, "kiro-model");
   const chunks = parseSSEJsonChunks(await transformed.text());
-  const finish = chunks.find((chunk) => chunk.choices?.[0]?.finish_reason);
+  const finish = finishChunk(chunks);
 
   assert.deepEqual(finish.usage, {
     prompt_tokens: 7,
@@ -285,7 +327,7 @@ test("KiroExecutor does not invent cache tokens for the live API-key event shape
 
   const transformed = executor.transformEventStreamToSSE(response, "kiro-model");
   const chunks = parseSSEJsonChunks(await transformed.text());
-  const finish = chunks.find((chunk) => chunk.choices?.[0]?.finish_reason);
+  const finish = finishChunk(chunks);
 
   assert.equal(finish.usage.cache_read_input_tokens, undefined);
   assert.equal(finish.usage.cache_creation_input_tokens, undefined);
@@ -312,7 +354,7 @@ test("KiroExecutor reads usage and cache tokens from a metadataEvent frame", asy
 
   const transformed = executor.transformEventStreamToSSE(response, "kiro-model");
   const chunks = parseSSEJsonChunks(await transformed.text());
-  const finish = chunks.find((chunk) => chunk.choices?.[0]?.finish_reason);
+  const finish = finishChunk(chunks);
 
   assert.deepEqual(finish.usage, {
     prompt_tokens: 12,
@@ -338,7 +380,7 @@ test("KiroExecutor keeps cache tokens that arrive without input/output totals", 
 
   const transformed = executor.transformEventStreamToSSE(response, "kiro-model");
   const chunks = parseSSEJsonChunks(await transformed.text());
-  const finish = chunks.find((chunk) => chunk.choices?.[0]?.finish_reason);
+  const finish = finishChunk(chunks);
 
   assert.deepEqual(finish.usage, {
     prompt_tokens: 19999,
@@ -366,7 +408,7 @@ test("KiroExecutor accepts snake_case cache token spellings", async () => {
 
   const transformed = executor.transformEventStreamToSSE(response, "kiro-model");
   const chunks = parseSSEJsonChunks(await transformed.text());
-  const finish = chunks.find((chunk) => chunk.choices?.[0]?.finish_reason);
+  const finish = finishChunk(chunks);
 
   assert.deepEqual(finish.usage, {
     prompt_tokens: 5,
@@ -385,7 +427,7 @@ test("KiroExecutor accepts snake_case cache token spellings", async () => {
 // token-limit counters.
 test("KiroExecutor scales the usage estimate by the model's own context window", async () => {
   const executor = new KiroExecutor();
-  const estimateFor = async (model) => {
+  const estimateFor = async (model: string) => {
     const response = buildEventStreamResponse([
       buildEventFrame("assistantResponseEvent", { content: "x".repeat(400) }),
       buildEventFrame("contextUsageEvent", { contextUsagePercentage: 10 }),
@@ -393,7 +435,7 @@ test("KiroExecutor scales the usage estimate by the model's own context window",
     const chunks = parseSSEJsonChunks(
       await executor.transformEventStreamToSSE(response, model).text()
     );
-    return chunks.find((chunk) => chunk.choices?.[0]?.finish_reason).usage;
+    return finishChunk(chunks).usage;
   };
 
   // 10% of 200000, with the 100-token completion carved out of the total.
@@ -439,7 +481,7 @@ test("KiroExecutor carves the completion estimate out of the reported total", as
   const chunks = parseSSEJsonChunks(
     await executor.transformEventStreamToSSE(response, "claude-sonnet-4.5").text()
   );
-  const usage = chunks.find((chunk) => chunk.choices?.[0]?.finish_reason).usage;
+  const usage = finishChunk(chunks).usage;
 
   // 5% of 200000 is 10000 and must stay the total, not become 10000 + 200.
   assert.equal(usage.total_tokens, 10000);
@@ -458,7 +500,7 @@ test("KiroExecutor still reports a completion estimate without a context percent
   const chunks = parseSSEJsonChunks(
     await executor.transformEventStreamToSSE(response, "claude-sonnet-4.5").text()
   );
-  const usage = chunks.find((chunk) => chunk.choices?.[0]?.finish_reason).usage;
+  const usage = finishChunk(chunks).usage;
 
   assert.equal(usage.prompt_tokens, 0);
   assert.equal(usage.completion_tokens, 100);
@@ -561,9 +603,9 @@ test("KiroExecutor.execute returns upstream errors directly and transforms succe
   const executor = new KiroExecutor();
   const originalFetch = globalThis.fetch;
   const rawResponse = new Response("ok", { status: 200 });
-  let transformed = null;
+  const transformations: { response: Response; model: string }[] = [];
   executor.transformEventStreamToSSE = (response, model) => {
-    transformed = { response, model };
+    transformations.push({ response, model });
     return new Response("data: [DONE]\n\n", {
       status: 200,
       headers: { "Content-Type": "text/event-stream" },
@@ -593,6 +635,8 @@ test("KiroExecutor.execute returns upstream errors directly and transforms succe
     });
 
     assert.equal(successResult.response.status, 200);
+    const [transformed] = transformations;
+    assert.ok(transformed);
     assert.equal(transformed.response, rawResponse);
     assert.equal(transformed.model, "kiro-model");
   } finally {
@@ -603,7 +647,7 @@ test("KiroExecutor.execute returns upstream errors directly and transforms succe
 test("KiroExecutor.refreshCredentials handles missing and AWS-style refresh tokens", async () => {
   const executor = new KiroExecutor();
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: string | URL | Request) => {
     assert.match(String(url), /oidc\.us-east-1\.amazonaws\.com\/token$/);
     return new Response(
       JSON.stringify({
@@ -677,9 +721,7 @@ test("Kiro bills summed credits across metrics frames and requires metering in s
       buildEventStreamResponse(frames),
       "kiro-model"
     );
-    const finish = parseSSEJsonChunks(await response.text()).find(
-      (chunk) => chunk.choices?.[0]?.finish_reason
-    );
+    const finish = finishChunk(parseSSEJsonChunks(await response.text()));
     // 0.5 credits × $0.02 = $0.01 = 1e8 USD ticks; the reported tokens are kept.
     assert.equal(finish.usage.provider_credits, 0.5);
     assert.equal(finish.usage.cost_in_usd_ticks, 100_000_000);
@@ -689,9 +731,7 @@ test("Kiro bills summed credits across metrics frames and requires metering in s
       buildEventStreamResponse([frames[1]]),
       "kiro-model"
     );
-    const metered = parseSSEJsonChunks(await creditOnly.text()).find(
-      (chunk) => chunk.choices?.[0]?.finish_reason
-    );
+    const metered = finishChunk(parseSSEJsonChunks(await creditOnly.text()));
     assert.equal(metered.usage.prompt_tokens, 0);
     assert.equal(metered.usage.provider_credits, 0.2);
 
@@ -717,7 +757,7 @@ test("Kiro preserves required write arguments across string fragments and bills 
   const model = "gpt-5.6-luna";
   const args = { path: "diagnostic.txt", content: "Hello, UTF-8 ✓", i: "validate" };
   const serialized = JSON.stringify(args);
-  const frames = [];
+  const frames: Uint8Array[] = [];
   for (let offset = 0; offset < serialized.length; offset += 3) {
     frames.push(
       buildEventFrame("toolUseEvent", {
@@ -736,18 +776,19 @@ test("Kiro preserves required write arguments across string fragments and bills 
   const calls = chunks.flatMap((chunk) => chunk.choices?.[0]?.delta?.tool_calls ?? []);
   assert.deepEqual(JSON.parse(calls.map((call) => call.function?.arguments ?? "").join("")), args);
 
-  const usage = chunks.find((chunk) => chunk.choices?.[0]?.finish_reason)?.usage;
+  const usage = finishChunk(chunks)?.usage;
   const entry = getRegistryEntry("kiro");
   const contextLength =
     entry?.models?.find((m) => m.id === model)?.contextLength || entry?.defaultContextLength;
+  assert.ok(contextLength);
   assert.equal(usage.total_tokens, Math.floor((10 * contextLength) / 100));
   // 0.25 credits × default $0.02 = $0.005 = 5e7 USD ticks.
   assert.equal(usage.provider_credits, 0.25);
   assert.equal(usage.cost_in_usd_ticks, 50_000_000);
 });
 
-function reassembleToolArguments(chunks) {
-  const perIndex = new Map();
+function reassembleToolArguments(chunks: StreamChunk[]) {
+  const perIndex = new Map<number, string>();
   for (const chunk of chunks) {
     for (const call of chunk.choices?.[0]?.delta?.tool_calls ?? []) {
       perIndex.set(call.index, (perIndex.get(call.index) ?? "") + (call.function?.arguments ?? ""));
@@ -776,7 +817,7 @@ test("Kiro streams {} arguments for a tool call that carries no input (#18718)",
 
   assert.equal(args.get(0), "{}");
   assert.equal(args.get(1), "{}");
-  assert.deepEqual(JSON.parse(args.get(2)), { path: "/tmp/a" });
+  assert.deepEqual(JSON.parse(args.get(2) ?? ""), { path: "/tmp/a" });
 
   // The fill lands before the finish chunk, not after it.
   const finishAt = chunks.findIndex((chunk) => chunk.choices?.[0]?.finish_reason);
@@ -802,7 +843,7 @@ test("Kiro does not append {} to tool_call wrapper arguments", async () => {
   const args = reassembleToolArguments(chunks);
 
   assert.equal(args.size, 1);
-  assert.deepEqual(JSON.parse(args.get(0)), {
+  assert.deepEqual(JSON.parse(args.get(0) ?? ""), {
     name: "mcp_search",
     arguments: { query: "router" },
   });
