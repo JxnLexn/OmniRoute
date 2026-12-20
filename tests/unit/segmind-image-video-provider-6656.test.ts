@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 
 // #6656 — Segmind image+video provider.
 // Segmind exposes 200+ hosted models under a single `POST /v1/{model}` REST
@@ -10,24 +11,47 @@ import assert from "node:assert/strict";
 // the dedicated handlers (mocked fetch, no live key required), and the
 // error path staying sanitized (no raw stack/message leakage).
 
-const { IMAGE_PROVIDERS, getImageProvider } = await import("../../open-sse/config/imageRegistry.ts");
-const { VIDEO_PROVIDERS, getVideoProvider } = await import("../../open-sse/config/videoRegistry.ts");
+const { IMAGE_PROVIDERS, getImageProvider } =
+  await import("../../open-sse/config/imageRegistry.ts");
+const { VIDEO_PROVIDERS, getVideoProvider } =
+  await import("../../open-sse/config/videoRegistry.ts");
 const { handleImageGeneration } = await import("../../open-sse/handlers/imageGeneration.ts");
 const { handleVideoGeneration } = await import("../../open-sse/handlers/videoGeneration.ts");
 const { APIKEY_PROVIDERS } = await import("../../src/shared/constants/providers/apikey/index.ts");
-const { IMAGE_ONLY_PROVIDER_IDS, VIDEO_PROVIDER_IDS } = await import(
-  "../../src/shared/constants/providers.ts"
-);
+const { IMAGE_ONLY_PROVIDER_IDS, VIDEO_PROVIDER_IDS } =
+  await import("../../src/shared/constants/providers.ts");
+
+const fields = z.record(z.string(), z.unknown());
+const mediaResponse = z.object({
+  success: z.literal(true),
+  data: z.object({ data: z.array(fields).min(1) }),
+});
+const errorResponse = z.object({
+  success: z.literal(false),
+  status: z.number(),
+  error: z.string(),
+});
+
+function captureRequest(url: Parameters<typeof fetch>[0], options: RequestInit = {}) {
+  return {
+    url: String(url),
+    headers: new Headers(options.headers),
+    body: fields.parse(JSON.parse(String(options.body))),
+  };
+}
 
 test("segmind connection-metadata entry is registered with the expected shape", () => {
-  const entry = (APIKEY_PROVIDERS as Record<string, { id: string; website: string }>).segmind;
+  const entry = APIKEY_PROVIDERS.segmind;
   assert.ok(entry, "expected an APIKEY_PROVIDERS entry for segmind");
   assert.equal(entry.id, "segmind");
   assert.equal(entry.website, "https://segmind.com");
 });
 
 test("segmind is registered in both IMAGE_ONLY_PROVIDER_IDS and VIDEO_PROVIDER_IDS", () => {
-  assert.ok(IMAGE_ONLY_PROVIDER_IDS.has("segmind"), "segmind must appear in IMAGE_ONLY_PROVIDER_IDS");
+  assert.ok(
+    IMAGE_ONLY_PROVIDER_IDS.has("segmind"),
+    "segmind must appear in IMAGE_ONLY_PROVIDER_IDS"
+  );
   assert.ok(VIDEO_PROVIDER_IDS.has("segmind"), "segmind must appear in VIDEO_PROVIDER_IDS");
 });
 
@@ -72,14 +96,10 @@ test("segmind image/video registries do not share model ids by accident", () => 
 
 test("handleImageGeneration posts to Segmind with x-api-key and returns a data: URL image", async () => {
   const originalFetch = globalThis.fetch;
-  let requestCapture;
+  let requestCapture: ReturnType<typeof captureRequest> | undefined;
 
-  globalThis.fetch = async (url, options = {}) => {
-    requestCapture = {
-      url: String(url),
-      headers: options.headers,
-      body: JSON.parse(String(options.body || "{}")),
-    };
+  globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+    requestCapture = captureRequest(...args);
     return new Response(new Uint8Array([1, 2, 3, 4]), {
       status: 200,
       headers: { "content-type": "image/jpeg" },
@@ -87,7 +107,7 @@ test("handleImageGeneration posts to Segmind with x-api-key and returns a data: 
   };
 
   try {
-    const result = await handleImageGeneration({
+    const result: unknown = await handleImageGeneration({
       body: {
         model: "segmind/flux-schnell",
         prompt: "a bengal tiger in an astronaut suit",
@@ -97,13 +117,14 @@ test("handleImageGeneration posts to Segmind with x-api-key and returns a data: 
       log: null,
     });
 
-    assert.equal(result.success, true);
+    const [media] = mediaResponse.parse(result).data.data;
+    assert.ok(requestCapture);
     assert.equal(requestCapture.url, "https://api.segmind.com/v1/flux-schnell");
-    assert.equal(requestCapture.headers["x-api-key"], "segmind-key");
+    assert.equal(requestCapture.headers.get("x-api-key"), "segmind-key");
     assert.equal(requestCapture.body.prompt, "a bengal tiger in an astronaut suit");
     assert.equal(requestCapture.body.width, 1024);
     assert.equal(requestCapture.body.height, 1024);
-    assert.ok(String(result.data.data[0].url).startsWith("data:image/jpeg;base64,"));
+    assert.ok(typeof media.url === "string" && media.url.startsWith("data:image/jpeg;base64,"));
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -119,7 +140,7 @@ test("handleImageGeneration returns b64_json when response_format=b64_json is re
     });
 
   try {
-    const result = await handleImageGeneration({
+    const result: unknown = await handleImageGeneration({
       body: {
         model: "segmind/flux-schnell",
         prompt: "test",
@@ -129,9 +150,9 @@ test("handleImageGeneration returns b64_json when response_format=b64_json is re
       log: null,
     });
 
-    assert.equal(result.success, true);
-    assert.ok(typeof result.data.data[0].b64_json === "string" && result.data.data[0].b64_json.length > 0);
-    assert.equal(result.data.data[0].url, undefined);
+    const [media] = mediaResponse.parse(result).data.data;
+    assert.ok(typeof media.b64_json === "string" && media.b64_json.length > 0);
+    assert.equal(media.url, undefined);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -147,16 +168,16 @@ test("handleImageGeneration sanitizes Segmind upstream error bodies (no raw stac
     );
 
   try {
-    const result = await handleImageGeneration({
+    const result: unknown = await handleImageGeneration({
       body: { model: "segmind/flux-schnell", prompt: "test" },
       credentials: { apiKey: "segmind-key" },
       log: null,
     });
 
-    assert.equal(result.success, false);
-    assert.equal(result.status, 500);
-    assert.ok(!result.error.includes("/home/runner"), "error must not leak raw absolute paths");
-    assert.ok(!result.error.includes("at foo"), "error must not leak raw stack frames (2nd line)");
+    const failure = errorResponse.parse(result);
+    assert.equal(failure.status, 500);
+    assert.ok(!failure.error.includes("/home/runner"), "error must not leak raw absolute paths");
+    assert.ok(!failure.error.includes("at foo"), "error must not leak raw stack frames (2nd line)");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -164,14 +185,10 @@ test("handleImageGeneration sanitizes Segmind upstream error bodies (no raw stac
 
 test("handleVideoGeneration posts to Segmind with x-api-key and returns an mp4 b64_json payload", async () => {
   const originalFetch = globalThis.fetch;
-  let requestCapture;
+  let requestCapture: ReturnType<typeof captureRequest> | undefined;
 
-  globalThis.fetch = async (url, options = {}) => {
-    requestCapture = {
-      url: String(url),
-      headers: options.headers,
-      body: JSON.parse(String(options.body || "{}")),
-    };
+  globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+    requestCapture = captureRequest(...args);
     return new Response(new Uint8Array([5, 6, 7, 8]), {
       status: 200,
       headers: { "content-type": "video/mp4" },
@@ -179,7 +196,7 @@ test("handleVideoGeneration posts to Segmind with x-api-key and returns an mp4 b
   };
 
   try {
-    const result = await handleVideoGeneration({
+    const result: unknown = await handleVideoGeneration({
       body: {
         model: "segmind/wan2.1-t2v",
         prompt: "a smiling woman walking in London at night",
@@ -189,13 +206,14 @@ test("handleVideoGeneration posts to Segmind with x-api-key and returns an mp4 b
       log: null,
     });
 
-    assert.equal(result.success, true);
+    const [media] = mediaResponse.parse(result).data.data;
+    assert.ok(requestCapture);
     assert.equal(requestCapture.url, "https://api.segmind.com/v1/wan2.1-t2v");
-    assert.equal(requestCapture.headers["x-api-key"], "segmind-key");
+    assert.equal(requestCapture.headers.get("x-api-key"), "segmind-key");
     assert.equal(requestCapture.body.prompt, "a smiling woman walking in London at night");
     assert.equal(requestCapture.body.aspect_ratio, "16:9");
-    assert.equal(result.data.data[0].format, "mp4");
-    assert.ok(typeof result.data.data[0].b64_json === "string" && result.data.data[0].b64_json.length > 0);
+    assert.equal(media.format, "mp4");
+    assert.ok(typeof media.b64_json === "string" && media.b64_json.length > 0);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -205,21 +223,21 @@ test("handleVideoGeneration sanitizes Segmind upstream error bodies (no raw stac
   const originalFetch = globalThis.fetch;
 
   globalThis.fetch = async () =>
-    new Response("Traceback (most recent call last):\n  File \"/srv/app/handler.py\", line 10", {
+    new Response('Traceback (most recent call last):\n  File "/srv/app/handler.py", line 10', {
       status: 502,
       headers: { "content-type": "text/plain" },
     });
 
   try {
-    const result = await handleVideoGeneration({
+    const result: unknown = await handleVideoGeneration({
       body: { model: "segmind/wan2.1-t2v", prompt: "test" },
       credentials: { apiKey: "segmind-key" },
       log: null,
     });
 
-    assert.equal(result.success, false);
-    assert.equal(result.status, 502);
-    assert.ok(!result.error.includes("/srv/app"), "error must not leak raw absolute paths");
+    const failure = errorResponse.parse(result);
+    assert.equal(failure.status, 502);
+    assert.ok(!failure.error.includes("/srv/app"), "error must not leak raw absolute paths");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -235,17 +253,17 @@ test("handleImageGeneration surfaces network errors through sanitizeErrorMessage
   };
 
   try {
-    const result = await handleImageGeneration({
+    const result: unknown = await handleImageGeneration({
       body: { model: "segmind/flux-schnell", prompt: "test" },
       credentials: { apiKey: "segmind-key" },
       log: null,
     });
 
-    assert.equal(result.success, false);
-    assert.equal(result.status, 502);
-    assert.ok(!result.error.includes("/home/runner"), "must not leak raw absolute source path");
+    const failure = errorResponse.parse(result);
+    assert.equal(failure.status, 502);
+    assert.ok(!failure.error.includes("/home/runner"), "must not leak raw absolute source path");
     assert.ok(
-      !result.error.includes("TCPConnectWrap"),
+      !failure.error.includes("TCPConnectWrap"),
       "must not leak the raw stack frame (2nd line)"
     );
   } finally {
