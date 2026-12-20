@@ -14,7 +14,7 @@ const core = await import("../../src/lib/db/core.ts");
 const providersDb = await import("../../src/lib/db/providers.ts");
 const resilienceSettings = await import("../../src/lib/resilience/settings.ts");
 const rateLimitManager = await import("../../open-sse/services/rateLimitManager.ts");
-const { POST: toggleRateLimitRoute } = await import("../../src/app/api/rate-limits/route.ts");
+const { GET, POST: toggleRateLimitRoute } = await import("../../src/app/api/rate-limits/route.ts");
 const { updateProviderConnectionSchema } =
   await import("../../src/shared/validation/schemas/provider.ts");
 
@@ -40,6 +40,7 @@ test("rateLimitProtection: false does not opt active API-key connection out of a
     apiKey: "sk-false-key",
     isActive: true,
   });
+  assert.ok(explicitFalseConn);
   // Explicitly persist rateLimitProtection = false in database
   await providersDb.updateProviderConnection(explicitFalseConn.id, {
     rateLimitProtection: false,
@@ -82,6 +83,7 @@ test("rateLimitProtection: true explicitly protects connection even when autoEna
     apiKey: "sk-true-key",
     isActive: true,
   });
+  assert.ok(explicitTrueConn);
   await providersDb.updateProviderConnection(explicitTrueConn.id, {
     rateLimitProtection: true,
   });
@@ -109,6 +111,7 @@ test("POST /api/rate-limits toggles rateLimitProtection in DB and in-memory mana
     apiKey: "sk-ant-test",
     isActive: true,
   });
+  assert.ok(conn);
 
   // 1. Enable via POST /api/rate-limits
   const enableReq = new Request("http://localhost/api/rate-limits", {
@@ -124,6 +127,19 @@ test("POST /api/rate-limits toggles rateLimitProtection in DB and in-memory mana
   let fetched = await providersDb.getProviderConnectionById(conn.id);
   assert.equal(fetched?.rateLimitProtection, true);
   assert.equal(rateLimitManager.isRateLimitEnabled(conn.id), true);
+
+  const status = await GET();
+  assert.equal(status.status, 200);
+  assert.partialDeepStrictEqual(await status.json(), {
+    connections: [
+      {
+        connectionId: conn.id,
+        provider: "anthropic",
+        name: "Anthropic Test",
+        rateLimitProtection: true,
+      },
+    ],
+  });
 
   // 2. Disable via POST /api/rate-limits
   const disableReq = new Request("http://localhost/api/rate-limits", {
@@ -148,5 +164,26 @@ test("PUT /api/providers/[id] validation schema strips/ignores rateLimitProtecti
   });
   assert.equal(parsed.success, true);
   // rateLimitProtection must not be accepted as a valid update field
-  assert.equal("rateLimitProtection" in (parsed.data as Record<string, unknown>), false);
+  assert.equal("rateLimitProtection" in parsed.data, false);
+});
+
+test("POST /api/rate-limits rejects malformed JSON, blank IDs and non-boolean toggles", async () => {
+  for (const [body, field] of [
+    ["{", "body"],
+    [JSON.stringify({ connectionId: "  ", enabled: true }), "connectionId"],
+    [JSON.stringify({ connectionId: "invalid-toggle", enabled: "false" }), "enabled"],
+  ] as const) {
+    const response = await toggleRateLimitRoute(
+      new Request("http://localhost/api/rate-limits", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+      })
+    );
+    assert.equal(response.status, 400);
+    assert.partialDeepStrictEqual(await response.json(), {
+      error: { message: "Invalid request", details: [{ field }] },
+    });
+  }
+  assert.equal(rateLimitManager.isRateLimitEnabled("invalid-toggle"), false);
 });

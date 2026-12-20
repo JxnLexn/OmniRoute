@@ -15,8 +15,8 @@ import { isValidationFailure, validateBody } from "@/shared/validation/helpers";
 
 type JsonRecord = Record<string, unknown>;
 
-function asRecord(value: unknown): JsonRecord {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonRecord) : {};
+function isRecord(value: unknown): value is JsonRecord {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 /**
@@ -32,7 +32,7 @@ export async function GET() {
   try {
     const connections = await getProviderConnections();
     const statuses = connections.map((connRaw) => {
-      const conn = asRecord(connRaw);
+      const conn: JsonRecord = isRecord(connRaw) ? connRaw : {};
       const connectionId = typeof conn.id === "string" ? conn.id : "";
       const provider = typeof conn.provider === "string" ? conn.provider : "unknown";
       const name =
@@ -58,7 +58,7 @@ export async function GET() {
       lockouts,
       cacheStats,
     });
-  } catch (error) {
+  } catch (error: unknown) {
     console.error("[API ERROR] /api/rate-limits GET:", error);
     return NextResponse.json({ error: "Failed to get rate limit status" }, { status: 500 });
   }
@@ -68,8 +68,8 @@ export async function GET() {
  * POST /api/rate-limits — Toggle rate limit protection for a connection
  * Body: { connectionId: string, enabled: boolean }
  */
-export async function POST(request) {
-  let rawBody;
+export async function POST(request: Request) {
+  let rawBody: unknown;
   try {
     rawBody = await request.json();
   } catch {
@@ -104,7 +104,7 @@ export async function POST(request) {
     });
 
     return NextResponse.json({ success: true, connectionId, enabled: !!enabled });
-  } catch (error) {
+  } catch (error: unknown) {
     console.error("[API ERROR] /api/rate-limits POST:", error);
     return NextResponse.json({ error: "Failed to toggle rate limit" }, { status: 500 });
   }
