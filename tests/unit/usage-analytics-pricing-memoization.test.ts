@@ -50,6 +50,16 @@ function seedHistory(provider: string, model: string, count: number, serviceTier
   tx();
 }
 
+async function readTotalCost(response: Response): Promise<number> {
+  assert.equal(response.status, 200);
+  const body: unknown = await response.json();
+  assert.ok(body && typeof body === "object" && "summary" in body);
+  const { summary } = body;
+  assert.ok(summary && typeof summary === "object" && "totalCost" in summary);
+  assert.ok(typeof summary.totalCost === "number");
+  return summary.totalCost;
+}
+
 function makeRequest(url: string) {
   return new Request(url, { method: "GET" });
 }
@@ -96,18 +106,16 @@ test("10000 rows over 5 models resolve pricing once per pair with identical amou
   const misses = { count: 0 };
   const response = await analyticsRoute.GET(
     makeRequest("http://localhost/api/usage/analytics?memo=t1"),
-    { misses } as never
+    { misses }
   );
-  const body = await response.json();
-  assert.equal(response.status, 200);
+  const totalCost = await readTotalCost(response);
   assert.equal(misses.count, 5);
-  assert.ok(body.summary.totalCost > 0);
+  assert.ok(totalCost > 0);
 
   const reference = await analyticsRoute.GET(
     makeRequest("http://localhost/api/usage/analytics?memo=t1ref")
   );
-  const referenceBody = await reference.json();
-  assert.equal(referenceBody.summary.totalCost, body.summary.totalCost);
+  assert.equal(await readTotalCost(reference), totalCost);
 });
 
 test("model without pricing costs zero with and without memoization", async () => {
@@ -116,11 +124,10 @@ test("model without pricing costs zero with and without memoization", async () =
   const misses = { count: 0 };
   const response = await analyticsRoute.GET(
     makeRequest("http://localhost/api/usage/analytics?memo=t2"),
-    { misses } as never
+    { misses }
   );
-  const body = await response.json();
-  assert.equal(response.status, 200);
-  assert.equal(body.summary.totalCost, 0);
+  const totalCost = await readTotalCost(response);
+  assert.equal(totalCost, 0);
   assert.equal(misses.count, 1);
 });
 
@@ -134,12 +141,11 @@ test("same model under two providers resolves two price grids", async () => {
   const misses = { count: 0 };
   const response = await analyticsRoute.GET(
     makeRequest("http://localhost/api/usage/analytics?memo=t3"),
-    { misses } as never
+    { misses }
   );
-  const body = await response.json();
-  assert.equal(response.status, 200);
+  const totalCost = await readTotalCost(response);
   assert.equal(misses.count, 2);
-  assert.ok(body.summary.totalCost > 0);
+  assert.ok(totalCost > 0);
 });
 
 test("priority service tier keeps the same amount with and without memoization", async () => {
@@ -148,15 +154,13 @@ test("priority service tier keeps the same amount with and without memoization",
   const misses = { count: 0 };
   const response = await analyticsRoute.GET(
     makeRequest("http://localhost/api/usage/analytics?memo=t4"),
-    { misses } as never
+    { misses }
   );
-  const body = await response.json();
-  assert.equal(response.status, 200);
-  assert.ok(body.summary.totalCost > 0);
+  const totalCost = await readTotalCost(response);
+  assert.ok(totalCost > 0);
 
   const reference = await analyticsRoute.GET(
     makeRequest("http://localhost/api/usage/analytics?memo=t4ref")
   );
-  const referenceBody = await reference.json();
-  assert.equal(referenceBody.summary.totalCost, body.summary.totalCost);
+  assert.equal(await readTotalCost(reference), totalCost);
 });
