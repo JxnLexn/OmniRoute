@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-v1-provider-models-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -21,6 +22,17 @@ const providerNodesDb = await import("../../src/lib/db/providers/nodes.ts");
 const serviceModelsDb = await import("../../src/lib/db/serviceModels.ts");
 const catalog = await import("../../src/app/api/v1/models/catalog.ts");
 const routeModule = await import("../../src/app/api/v1/providers/[provider]/models/route.ts");
+
+const providerError = z.object({
+  error: z.object({ code: z.string(), message: z.string() }),
+});
+
+const catalogEntry = z.object({ id: z.string(), owned_by: z.string() });
+const catalogList = z.object({ data: z.array(catalogEntry) });
+const providerList = z.object({
+  object: z.literal("list"),
+  data: z.array(catalogEntry.extend({ parent: z.string().nullable() })),
+});
 
 function makeRequest(provider: string) {
   return new Request(`http://localhost/api/v1/providers/${encodeURIComponent(provider)}/models`);
@@ -47,9 +59,9 @@ test.after(() => {
 test("GET /v1/providers/:provider/models returns 400 for completely unknown provider", async () => {
   const res = await callGET("utterly-unknown-provider-xyz");
   assert.equal(res.status, 400);
-  const body = await res.json();
-  assert.equal(body.error?.code, "invalid_provider");
-  assert.ok(body.error?.message?.includes("utterly-unknown-provider-xyz"));
+  const body = providerError.parse(await res.json());
+  assert.equal(body.error.code, "invalid_provider");
+  assert.ok(body.error.message.includes("utterly-unknown-provider-xyz"));
 });
 
 test("GET /v1/providers/:provider/models accepts openai-compatible connection ID format", async () => {
@@ -59,9 +71,9 @@ test("GET /v1/providers/:provider/models accepts openai-compatible connection ID
   // The catalog may return 200 with empty data or non-200 for other reasons,
   // but it must NOT return the "Unknown provider" 400 error.
   if (res.status === 400) {
-    const body = await res.json();
+    const body = providerError.parse(await res.json());
     assert.notEqual(
-      body.error?.code,
+      body.error.code,
       "invalid_provider",
       "openai-compatible-chat-* IDs must bypass the unknown-provider 400 gate"
     );
@@ -74,8 +86,8 @@ test("GET /v1/providers/:provider/models accepts anthropic-compatible connection
   const connectionId = "anthropic-compatible-deadbeef-0000-0000-0000-000000000000";
   const res = await callGET(connectionId);
   if (res.status === 400) {
-    const body = await res.json();
-    assert.notEqual(body.error?.code, "invalid_provider");
+    const body = providerError.parse(await res.json());
+    assert.notEqual(body.error.code, "invalid_provider");
   }
 });
 
@@ -83,8 +95,8 @@ test("GET /v1/providers/:provider/models accepts anthropic-compatible-cc connect
   const connectionId = "anthropic-compatible-cc-deadbeef-0000-0000-0000-000000000000";
   const res = await callGET(connectionId);
   if (res.status === 400) {
-    const body = await res.json();
-    assert.notEqual(body.error?.code, "invalid_provider");
+    const body = providerError.parse(await res.json());
+    assert.notEqual(body.error.code, "invalid_provider");
   }
 });
 
@@ -92,8 +104,8 @@ test("GET /v1/providers/:provider/models accepts openai-compatible-responses con
   const connectionId = "openai-compatible-responses-deadbeef-0000-0000-0000-000000000000";
   const res = await callGET(connectionId);
   if (res.status === 400) {
-    const body = await res.json();
-    assert.notEqual(body.error?.code, "invalid_provider");
+    const body = providerError.parse(await res.json());
+    assert.notEqual(body.error.code, "invalid_provider");
   }
 });
 
@@ -107,12 +119,11 @@ test("GET /v1/providers/:provider/models returns synced embedded service models"
   ]);
 
   const res = await callGET("cliproxyapi");
-  const body = await res.json();
-
   assert.equal(res.status, 200);
+  const body = providerList.parse(await res.json());
   assert.equal(body.object, "list");
   assert.deepEqual(
-    body.data.map((model: { id: string }) => model.id),
+    body.data.map((model) => model.id),
     ["cli/gpt-5"]
   );
   assert.equal(body.data[0].owned_by, "cliproxyapi");
@@ -140,6 +151,7 @@ test("#13829: compatible provider IDs return synced models owned by their public
     isActive: true,
     testStatus: "active",
   });
+  assert.ok(connection, "Expected the compatible provider connection to be created");
   await modelsDb.replaceSyncedAvailableModelsForConnection(providerId, String(connection.id), [
     { id: modelId, name: modelId, source: "imported" },
   ]);
@@ -147,16 +159,15 @@ test("#13829: compatible provider IDs return synced models owned by their public
   const catalogResponse = await catalog.getUnifiedModelsResponse(
     new Request("http://localhost/api/v1/models")
   );
-  const catalogBody = (await catalogResponse.json()) as { data: Array<Record<string, unknown>> };
+  const catalogBody = catalogList.parse(await catalogResponse.json());
   const catalogModel = catalogBody.data.find((model) => model.id === `${prefix}/${modelId}`);
   assert.equal(catalogModel?.owned_by, prefix);
 
   const res = await callGET(providerId);
-  const body = await res.json();
-
   assert.equal(res.status, 200);
+  const body = providerList.parse(await res.json());
   assert.deepEqual(
-    body.data.map((model: { id: string }) => model.id),
+    body.data.map((model) => model.id),
     [modelId]
   );
   assert.equal(body.data[0].owned_by, prefix);
@@ -167,6 +178,6 @@ test("GET /v1/providers/:provider/models rejects non-matching connection-like st
   // Looks like a connection ID but with wrong prefix
   const res = await callGET("custom-compatible-chat-a1b2c3d4-e5f6-7890-abcd-ef1234567890");
   assert.equal(res.status, 400);
-  const body = await res.json();
-  assert.equal(body.error?.code, "invalid_provider");
+  const body = providerError.parse(await res.json());
+  assert.equal(body.error.code, "invalid_provider");
 });
