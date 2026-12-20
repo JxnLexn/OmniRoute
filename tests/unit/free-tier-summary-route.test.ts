@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
 import { FREE_CATALOG_CURATED_AT } from "@omniroute/open-sse/config/freeModelCatalog.data.ts";
 import { computeFreeModelTotals } from "@omniroute/open-sse/config/freeModelCatalog.ts";
 
@@ -11,14 +12,41 @@ import { computeFreeModelTotals } from "@omniroute/open-sse/config/freeModelCata
 // route must return exactly what the catalog function computes.
 const STEADY = computeFreeModelTotals().steadyRecurringTokens;
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "omniroute-freetier-route-"));
+const originalDataDir = process.env.DATA_DIR;
+const testDataDir = mkdtempSync(join(tmpdir(), "omniroute-freetier-route-"));
 
+process.env.DATA_DIR = testDataDir;
+const { resetDbInstance } = await import("../../src/lib/db/core.ts");
 const { GET } = await import("../../src/app/api/free-tier/summary/route.ts");
 
-test("GET /api/free-tier/summary returns per-model totals and headline", async () => {
-  const res = await GET(new Request("http://localhost/api/free-tier/summary"));
+test.after(() => {
+  resetDbInstance();
+  if (originalDataDir === undefined) delete process.env.DATA_DIR;
+  else process.env.DATA_DIR = originalDataDir;
+  rmSync(testDataDir, { recursive: true, force: true });
+});
+
+const summarySchema = z.looseObject({
+  steadyRecurringTokens: z.number(),
+  firstMonthRealisticTokens: z.number(),
+  perModel: z.array(z.looseObject({ monthlyTokens: z.number() })),
+  headline: z.string(),
+  usedThisMonth: z.number().nullable(),
+  remaining: z.number().nullable(),
+  uncappedProviders: z.array(z.string()),
+  boostMonthlyTokens: z.number(),
+  modelCount: z.number(),
+  catalogUpdatedAt: z.string(),
+});
+
+async function readSummary(query = "") {
+  const res = await GET(new Request(`http://localhost/api/free-tier/summary${query}`));
   assert.equal(res.status, 200);
-  const body = await res.json();
+  return summarySchema.parse(await res.json());
+}
+
+test("GET /api/free-tier/summary returns per-model totals and headline", async () => {
+  const body = await readSummary();
   // Per-model catalog fields (supersedes per-provider documentedMonthlyTokens/providerCount/byProvider)
   assert.equal(body.steadyRecurringTokens, STEADY);
   assert.ok(body.firstMonthRealisticTokens >= body.steadyRecurringTokens);
@@ -28,20 +56,17 @@ test("GET /api/free-tier/summary returns per-model totals and headline", async (
 });
 
 test("summary returns per-model totals, used-this-month and remaining", async () => {
-  const res = await GET(new Request("http://localhost/api/free-tier/summary"));
-  assert.equal(res.status, 200);
-  const body = await res.json();
+  const body = await readSummary();
   assert.equal(body.steadyRecurringTokens, STEADY);
   assert.ok(body.firstMonthRealisticTokens >= body.steadyRecurringTokens);
   assert.ok(Array.isArray(body.perModel) && body.perModel.length >= 400);
-  assert.equal(typeof body.usedThisMonth, "number");
+  assert.ok(typeof body.usedThisMonth === "number");
   assert.equal(body.remaining, Math.max(0, body.steadyRecurringTokens - body.usedThisMonth));
   assert.ok(!JSON.stringify(body).includes("at /")); // no stack-trace leak
 });
 
 test("summary surfaces the uncapped providers and the deposit-unlock boost", async () => {
-  const res = await GET(new Request("http://localhost/api/free-tier/summary"));
-  const body = await res.json();
+  const body = await readSummary();
   assert.ok(Array.isArray(body.uncappedProviders) && body.uncappedProviders.length >= 3);
   assert.equal(typeof body.boostMonthlyTokens, "number");
   assert.ok(body.boostMonthlyTokens >= 24_000_000);
@@ -50,17 +75,14 @@ test("summary surfaces the uncapped providers and the deposit-unlock boost", asy
 });
 
 test("GET /api/free-tier/summary excludeTosAvoid filters models", async () => {
-  const res = await GET(new Request("http://localhost/api/free-tier/summary?excludeTosAvoid=1"));
-  assert.equal(res.status, 200);
-  const body = await res.json();
+  const body = await readSummary("?excludeTosAvoid=1");
   // With tos-avoid excluded, modelCount must still be positive
   assert.ok(body.modelCount >= 1);
-  assert.equal(typeof body.usedThisMonth, "number");
+  assert.ok(typeof body.usedThisMonth === "number");
 });
 
 test("summary reports the catalog curation date, not a build timestamp", async () => {
-  const res = await GET(new Request("http://localhost/api/free-tier/summary"));
-  const body = await res.json();
+  const body = await readSummary();
 
   // Must be the hand-maintained constant, never a file mtime: a standalone
   // build rewrites timestamps on deploy, which would advertise a stale catalog
