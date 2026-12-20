@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-aimlapi-discovery-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -37,8 +38,9 @@ test("provider models route unwraps the live AI/ML API catalog envelope (#13667)
     testStatus: "active",
     providerSpecificData: { autoFetchModels: true },
   });
+  assert.ok(connection);
   let calledUrl = "";
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     calledUrl = String(url);
     return Response.json({
       object: "list",
@@ -58,7 +60,9 @@ test("provider models route unwraps the live AI/ML API catalog envelope (#13667)
     new Request(`http://localhost/api/providers/${connection.id}/models`),
     { params: { id: connection.id } }
   );
-  const body = (await response.json()) as { source: string; models: Array<{ id: string }> };
+  const body = z
+    .object({ source: z.string(), models: z.array(z.object({ id: z.string() })) })
+    .parse(await response.json());
 
   // RED before the fix: `Array.isArray(data)` was false for the envelope, so every
   // row was discarded and the route fell back to the static seed.
