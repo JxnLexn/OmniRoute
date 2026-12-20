@@ -86,13 +86,12 @@ export const CONOL_FALLBACK_MODEL_PRESETS: ConolModelPreset[] = [
 
 function modelName(id: string): string {
   return id
-    .split("/")
-    .pop()!
+    .slice(id.lastIndexOf("/") + 1)
     .split("-")
     .map((part) => {
       const lower = part.toLowerCase();
       if (["gpt", "ai", "glm"].includes(lower)) return lower.toUpperCase();
-      return part.length ? part[0]!.toUpperCase() + part.slice(1) : part;
+      return part.length ? part.charAt(0).toUpperCase() + part.slice(1) : part;
     })
     .join(" ");
 }
@@ -112,13 +111,17 @@ function readString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function toEfforts(value: unknown): ConolEffort[] | null {
-  if (!Array.isArray(value)) return null;
-  const efforts = value
-    .map((entry) => readString(entry).toLowerCase())
-    .filter((entry): entry is ConolEffort =>
-      (CONOL_EFFORT_ORDER as readonly string[]).includes(entry)
-    );
+  if (!isUnknownArray(value)) return null;
+  const efforts = value.map((entry) => readString(entry).toLowerCase());
   // Normalize to the canonical weakest→strongest order and de-duplicate.
   return CONOL_EFFORT_ORDER.filter((effort) => efforts.includes(effort));
 }
@@ -128,21 +131,20 @@ function toModel(value: unknown): ConolModel | null {
     const id = value.trim();
     return id ? { id, name: modelName(id) } : null;
   }
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const item = value as Record<string, unknown>;
+  if (!isRecord(value)) return null;
   const id =
-    readString(item.id) ||
-    readString(item.modelId) ||
-    readString(item.value) ||
-    readString(item.name);
+    readString(value.id) ||
+    readString(value.modelId) ||
+    readString(value.value) ||
+    readString(value.name);
   if (!id) return null;
-  const inputModalities = Array.isArray(item.inputModalities)
-    ? item.inputModalities.filter((modality): modality is string => typeof modality === "string")
+  const inputModalities = isUnknownArray(value.inputModalities)
+    ? value.inputModalities.filter((modality): modality is string => typeof modality === "string")
     : null;
-  const efforts = toEfforts(item.efforts);
+  const efforts = toEfforts(value.efforts);
   return {
     id,
-    name: readString(item.displayName) || readString(item.name) || modelName(id),
+    name: readString(value.displayName) || readString(value.name) || modelName(id),
     ...(inputModalities
       ? { supportsVision: inputModalities.some((modality) => modality.toLowerCase() === "image") }
       : {}),
@@ -151,12 +153,11 @@ function toModel(value: unknown): ConolModel | null {
 }
 
 function toModelPreset(value: unknown): ConolModelPreset | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const item = value as Record<string, unknown>;
-  const id = readString(item.id);
+  if (!isRecord(value)) return null;
+  const id = readString(value.id);
   if (!id) return null;
-  const text = readString(item.text);
-  const multimodal = readString(item.multimodal);
+  const text = readString(value.text);
+  const multimodal = readString(value.multimodal);
   return { id, ...(text ? { text } : {}), ...(multimodal ? { multimodal } : {}) };
 }
 
@@ -181,7 +182,7 @@ export function clampConolEffort(
   for (const effort of ladder) {
     if (CONOL_EFFORT_ORDER.indexOf(effort) <= requestedRank) below = effort;
   }
-  return below ?? ladder[0]!;
+  return below ?? ladder[0] ?? null;
 }
 
 /** Effort ladder for a model id, using discovery data when available. */
@@ -195,34 +196,19 @@ export function conolEffortsForModel(
 }
 
 export function parseConolAgentServers(payload: unknown): ConolModelDiscovery {
-  const root = Array.isArray(payload)
-    ? payload
-    : payload && typeof payload === "object"
-      ? ((payload as Record<string, unknown>).agentServers ??
-        (payload as Record<string, unknown>).servers ??
-        [])
-      : [];
-  const servers = Array.isArray(root) ? root : [];
-  const server = servers.find(
-    (value) => value && typeof value === "object" && !Array.isArray(value)
-  ) as Record<string, unknown> | undefined;
-  const capabilities =
-    server?.capabilities &&
-    typeof server.capabilities === "object" &&
-    !Array.isArray(server.capabilities)
-      ? (server.capabilities as Record<string, unknown>)
-      : null;
-  const agents = Array.isArray(capabilities?.agents) ? capabilities.agents : [];
+  const root = isRecord(payload) ? (payload.agentServers ?? payload.servers) : payload;
+  const server = isUnknownArray(root) ? root.find(isRecord) : undefined;
+  const capabilities = isRecord(server?.capabilities) ? server.capabilities : null;
+  const agents = isUnknownArray(capabilities?.agents) ? capabilities.agents : [];
   const defaultAgent = readString(capabilities?.defaultAgent);
-  const agent = (agents.find((value) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-    return readString((value as Record<string, unknown>).name) === defaultAgent;
-  }) ?? agents[0]) as Record<string, unknown> | undefined;
+  const selected =
+    agents.find((value) => isRecord(value) && readString(value.name) === defaultAgent) ?? agents[0];
+  const agent = isRecord(selected) ? selected : undefined;
 
   const seen = new Set<string>();
-  const rawModels = Array.isArray(agent?.models)
+  const rawModels = isUnknownArray(agent?.models)
     ? agent.models
-    : Array.isArray(server?.models)
+    : isUnknownArray(server?.models)
       ? server.models
       : [];
   const models = rawModels.map(toModel).filter((model): model is ConolModel => {
@@ -231,7 +217,7 @@ export function parseConolAgentServers(payload: unknown): ConolModelDiscovery {
     return true;
   });
 
-  const rawPresets = Array.isArray(agent?.modelPresets) ? agent.modelPresets : [];
+  const rawPresets = isUnknownArray(agent?.modelPresets) ? agent.modelPresets : [];
   const seenPresets = new Set<string>();
   const modelPresets = rawPresets
     .map(toModelPreset)
@@ -267,11 +253,11 @@ export function resolveConolModelSelection(value: unknown): {
   else if (model.startsWith("cnl/")) model = model.slice("cnl/".length);
   model ||= "claude-sonnet-5";
 
-  const effortMatch = model.match(/-(xhigh|high|medium|low|minimal)$/);
-  if (!effortMatch) return { model, effort: CONOL_DEFAULT_EFFORT, effortExplicit: false };
+  const effort = CONOL_EFFORT_ORDER.find((level) => model.endsWith("-" + level));
+  if (!effort) return { model, effort: CONOL_DEFAULT_EFFORT, effortExplicit: false };
   return {
-    model: model.slice(0, -effortMatch[0].length),
-    effort: effortMatch[1] as ConolEffort,
+    model: model.slice(0, -(effort.length + 1)),
+    effort,
     effortExplicit: true,
   };
 }
