@@ -222,15 +222,202 @@ function buildQuotaMonitorConnectionIndex(
   return monitoredByProvider;
 }
 
-function buildIssuesForCombo(
+type ComboTargets = NonNullable<ComboHealthMetrics["targetHealth"]>;
+
+function appendTargetIssues(
+  issues: ComboAutopilotIssue[],
   combo: ComboHealthMetrics,
-  forecast: ComboForecastMetrics | undefined,
+  target: ComboTargets[number],
+  includeActions: boolean
+): void {
+  if (target.requests >= 3 && target.successRate < 80) {
+    issues.push(
+      issue(
+        combo,
+        "target_low_success_rate",
+        target.successRate < 50 ? "critical" : "warning",
+        "Target success rate is degraded",
+        "Run a focused combo test and consider changing order, weight, or credentials.",
+        { successRate: target.successRate, requests: target.requests },
+        includeActions,
+        ["run_combo_test", "open_combo_editor"],
+        target
+      )
+    );
+  }
+
+  if (target.lastStatus === "error") {
+    issues.push(
+      issue(
+        combo,
+        "target_last_error",
+        "warning",
+        "Target failed on its latest request",
+        "Check provider/account health before sending more traffic to this target.",
+        { lastStatus: target.lastStatus, lastUsedAt: target.lastUsedAt },
+        includeActions,
+        ["open_provider_health_autopilot", "run_combo_test"],
+        target
+      )
+    );
+  }
+
+  if (target.quotaIsExhausted) {
+    issues.push(
+      issue(
+        combo,
+        "target_quota_exhausted",
+        "critical",
+        "Target quota is exhausted",
+        "Move traffic away from this target or rotate credentials until quota resets.",
+        { quotaScope: target.quotaScope, quotaRemainingPct: target.quotaRemainingPct },
+        includeActions,
+        ["review_quota_limits", "open_combo_editor"],
+        target
+      )
+    );
+  } else if (typeof target.quotaRemainingPct === "number" && target.quotaRemainingPct < 15) {
+    issues.push(
+      issue(
+        combo,
+        "target_low_quota",
+        target.quotaRemainingPct < 5 ? "critical" : "warning",
+        "Target quota is running low",
+        "Review provider quota and rebalance traffic before the target is exhausted.",
+        { quotaScope: target.quotaScope, quotaRemainingPct: target.quotaRemainingPct },
+        includeActions,
+        ["review_quota_limits", "open_combo_editor"],
+        target
+      )
+    );
+  }
+}
+
+function appendProviderIssues(
+  issues: ComboAutopilotIssue[],
+  combo: ComboHealthMetrics,
+  target: ComboTargets[number],
   providerIssues: ProviderIssueView[],
+  includeActions: boolean
+): void {
+  for (const providerIssue of providerIssues) {
+    if (!providerIssueMatchesTarget(providerIssue, target)) continue;
+    const eligibleConnectionIds = (target as TargetEligibilityView).eligibleConnectionIds;
+    const issueConnectionId = providerIssue.target?.connectionId;
+    const affectedConnectionIds = new Set(providerIssue.providerAffectedConnectionIds ?? []);
+    const hasUnpinnedFallbackCapacity = Boolean(
+      !target.connectionId &&
+      issueConnectionId &&
+      Array.isArray(eligibleConnectionIds) &&
+      eligibleConnectionIds.length > 0 &&
+      (!eligibleConnectionIds.includes(issueConnectionId) ||
+        eligibleConnectionIds.some((connectionId) => !affectedConnectionIds.has(connectionId)))
+    );
+    const providerSeverity = hasUnpinnedFallbackCapacity
+      ? "info"
+      : (providerIssue.severity ?? "warning");
+    issues.push(
+      issue(
+        combo,
+        "provider_health_issue",
+        providerSeverity,
+        providerIssue.title ?? "Provider health issue affects combo target",
+        providerIssue.recommendation ?? "Review provider health autopilot details.",
+        {
+          ...providerIssueEvidence(providerIssue),
+          hasUnpinnedFallbackCapacity,
+          eligibilityProven: Array.isArray(eligibleConnectionIds),
+          eligibleConnectionIds: eligibleConnectionIds ?? null,
+        },
+        includeActions,
+        ["open_provider_health_autopilot", "open_combo_editor"],
+        target
+      )
+    );
+  }
+}
+
+function forecastMonitorCoverage(
+  forecast: ComboForecastMetrics,
+  targets: ComboTargets,
+  quotaMonitorConnectionsByProvider: Map<string, Set<string>>
+) {
+  const worstTarget = forecast.targets.find(
+    (target) => target.executionKey === forecast.quotaRisk.worstTargetExecutionKey
+  );
+  const healthTarget = worstTarget
+    ? targets.find((target) => target.executionKey === worstTarget.executionKey)
+    : undefined;
+  const eligibleConnectionIds = healthTarget
+    ? (healthTarget as TargetEligibilityView).eligibleConnectionIds
+    : undefined;
+  const relevantConnectionIds = worstTarget?.connectionId
+    ? [worstTarget.connectionId]
+    : Array.isArray(eligibleConnectionIds)
+      ? eligibleConnectionIds
+      : null;
+  const monitoredConnectionIds = worstTarget
+    ? quotaMonitorConnectionsByProvider.get(worstTarget.provider)
+    : undefined;
+  const hasQuotaMonitorCoverage = Boolean(
+    relevantConnectionIds &&
+    relevantConnectionIds.length > 0 &&
+    monitoredConnectionIds &&
+    relevantConnectionIds.every((connectionId) => monitoredConnectionIds.has(connectionId))
+  );
+  return { worstTarget, relevantConnectionIds, monitoredConnectionIds, hasQuotaMonitorCoverage };
+}
+
+function quotaRiskIssue(
+  combo: ComboHealthMetrics,
+  forecast: ComboForecastMetrics,
+  targets: ComboTargets,
   quotaMonitorConnectionsByProvider: Map<string, Set<string>>,
+  includeActions: boolean
+): ComboAutopilotIssue {
+  const hasDataQualityGap = hasForecastDataQualityGap(forecast);
+  const { worstTarget, relevantConnectionIds, monitoredConnectionIds, hasQuotaMonitorCoverage } =
+    forecastMonitorCoverage(forecast, targets, quotaMonitorConnectionsByProvider);
+  const diagnosticOnly =
+    !hasQuotaMonitorCoverage ||
+    forecast.confidence === "no_data" ||
+    forecast.confidence === "low" ||
+    forecast.dataQuality.quotaCoverage === "none";
+  return issue(
+    combo,
+    "forecast_quota_risk",
+    diagnosticOnly ? "info" : forecast.quotaRisk.level === "critical" ? "critical" : "warning",
+    "Forecast predicts quota pressure",
+    "Rebalance targets or review quotas before the forecast horizon is reached.",
+    {
+      risk: forecast.quotaRisk.level,
+      projectedWorstRemainingPct: forecast.quotaRisk.projectedWorstRemainingPct,
+      timeToExhaustDays: forecast.quotaRisk.timeToExhaustDays,
+      confidence: forecast.confidence,
+      quotaCoverage: forecast.dataQuality.quotaCoverage,
+      worstTargetExecutionKey: forecast.quotaRisk.worstTargetExecutionKey,
+      worstTargetProvider: worstTarget?.provider ?? null,
+      worstTargetRelevantConnectionIds: relevantConnectionIds,
+      monitoredConnectionIds: monitoredConnectionIds
+        ? Array.from(monitoredConnectionIds).sort()
+        : [],
+      quotaMonitorCoverageAmbiguous:
+        !worstTarget || !relevantConnectionIds || relevantConnectionIds.length === 0,
+      hasDataQualityGap,
+      hasQuotaMonitorCoverage,
+      diagnosticOnly,
+    },
+    includeActions,
+    ["review_quota_limits", "open_combo_editor"]
+  );
+}
+
+function buildPerformanceIssues(
+  combo: ComboHealthMetrics,
+  targets: ComboTargets,
   includeActions: boolean
 ): ComboAutopilotIssue[] {
   const issues: ComboAutopilotIssue[] = [];
-  const targets = combo.targetHealth ?? [];
 
   if (targets.length === 0) {
     issues.push(
@@ -296,167 +483,27 @@ function buildIssuesForCombo(
     );
   }
 
+  return issues;
+}
+
+function buildIssuesForCombo(
+  combo: ComboHealthMetrics,
+  forecast: ComboForecastMetrics | undefined,
+  providerIssues: ProviderIssueView[],
+  quotaMonitorConnectionsByProvider: Map<string, Set<string>>,
+  includeActions: boolean
+): ComboAutopilotIssue[] {
+  const targets = combo.targetHealth ?? [];
+  const issues = buildPerformanceIssues(combo, targets, includeActions);
   for (const target of targets) {
-    if (target.requests >= 3 && target.successRate < 80) {
-      issues.push(
-        issue(
-          combo,
-          "target_low_success_rate",
-          target.successRate < 50 ? "critical" : "warning",
-          "Target success rate is degraded",
-          "Run a focused combo test and consider changing order, weight, or credentials.",
-          { successRate: target.successRate, requests: target.requests },
-          includeActions,
-          ["run_combo_test", "open_combo_editor"],
-          target
-        )
-      );
-    }
-
-    if (target.lastStatus === "error") {
-      issues.push(
-        issue(
-          combo,
-          "target_last_error",
-          "warning",
-          "Target failed on its latest request",
-          "Check provider/account health before sending more traffic to this target.",
-          { lastStatus: target.lastStatus, lastUsedAt: target.lastUsedAt },
-          includeActions,
-          ["open_provider_health_autopilot", "run_combo_test"],
-          target
-        )
-      );
-    }
-
-    if (target.quotaIsExhausted) {
-      issues.push(
-        issue(
-          combo,
-          "target_quota_exhausted",
-          "critical",
-          "Target quota is exhausted",
-          "Move traffic away from this target or rotate credentials until quota resets.",
-          { quotaScope: target.quotaScope, quotaRemainingPct: target.quotaRemainingPct },
-          includeActions,
-          ["review_quota_limits", "open_combo_editor"],
-          target
-        )
-      );
-    } else if (typeof target.quotaRemainingPct === "number" && target.quotaRemainingPct < 15) {
-      issues.push(
-        issue(
-          combo,
-          "target_low_quota",
-          target.quotaRemainingPct < 5 ? "critical" : "warning",
-          "Target quota is running low",
-          "Review provider quota and rebalance traffic before the target is exhausted.",
-          { quotaScope: target.quotaScope, quotaRemainingPct: target.quotaRemainingPct },
-          includeActions,
-          ["review_quota_limits", "open_combo_editor"],
-          target
-        )
-      );
-    }
-
-    for (const providerIssue of providerIssues) {
-      if (!providerIssueMatchesTarget(providerIssue, target)) continue;
-      const eligibleConnectionIds = (target as TargetEligibilityView).eligibleConnectionIds;
-      const issueConnectionId = providerIssue.target?.connectionId;
-      const affectedConnectionIds = new Set(providerIssue.providerAffectedConnectionIds ?? []);
-      const hasUnpinnedFallbackCapacity = Boolean(
-        !target.connectionId &&
-        issueConnectionId &&
-        Array.isArray(eligibleConnectionIds) &&
-        eligibleConnectionIds.length > 0 &&
-        (!eligibleConnectionIds.includes(issueConnectionId) ||
-          eligibleConnectionIds.some((connectionId) => !affectedConnectionIds.has(connectionId)))
-      );
-      const providerSeverity = hasUnpinnedFallbackCapacity
-        ? "info"
-        : (providerIssue.severity ?? "warning");
-      issues.push(
-        issue(
-          combo,
-          "provider_health_issue",
-          providerSeverity,
-          providerIssue.title ?? "Provider health issue affects combo target",
-          providerIssue.recommendation ?? "Review provider health autopilot details.",
-          {
-            ...providerIssueEvidence(providerIssue),
-            hasUnpinnedFallbackCapacity,
-            eligibilityProven: Array.isArray(eligibleConnectionIds),
-            eligibleConnectionIds: eligibleConnectionIds ?? null,
-          },
-          includeActions,
-          ["open_provider_health_autopilot", "open_combo_editor"],
-          target
-        )
-      );
-    }
+    appendTargetIssues(issues, combo, target, includeActions);
+    appendProviderIssues(issues, combo, target, providerIssues, includeActions);
   }
-
   if (forecast && riskRank(forecast.quotaRisk.level) >= riskRank("medium")) {
-    const hasDataQualityGap = hasForecastDataQualityGap(forecast);
-    const worstTarget = forecast.targets.find(
-      (target) => target.executionKey === forecast.quotaRisk.worstTargetExecutionKey
-    );
-    const healthTarget = worstTarget
-      ? targets.find((target) => target.executionKey === worstTarget.executionKey)
-      : undefined;
-    const eligibleConnectionIds = healthTarget
-      ? (healthTarget as TargetEligibilityView).eligibleConnectionIds
-      : undefined;
-    const relevantConnectionIds = worstTarget?.connectionId
-      ? [worstTarget.connectionId]
-      : Array.isArray(eligibleConnectionIds)
-        ? eligibleConnectionIds
-        : null;
-    const monitoredConnectionIds = worstTarget
-      ? quotaMonitorConnectionsByProvider.get(worstTarget.provider)
-      : undefined;
-    const hasQuotaMonitorCoverage = Boolean(
-      relevantConnectionIds &&
-      relevantConnectionIds.length > 0 &&
-      monitoredConnectionIds &&
-      relevantConnectionIds.every((connectionId) => monitoredConnectionIds.has(connectionId))
-    );
-    const diagnosticOnly =
-      !hasQuotaMonitorCoverage ||
-      forecast.confidence === "no_data" ||
-      forecast.confidence === "low" ||
-      forecast.dataQuality.quotaCoverage === "none";
     issues.push(
-      issue(
-        combo,
-        "forecast_quota_risk",
-        diagnosticOnly ? "info" : forecast.quotaRisk.level === "critical" ? "critical" : "warning",
-        "Forecast predicts quota pressure",
-        "Rebalance targets or review quotas before the forecast horizon is reached.",
-        {
-          risk: forecast.quotaRisk.level,
-          projectedWorstRemainingPct: forecast.quotaRisk.projectedWorstRemainingPct,
-          timeToExhaustDays: forecast.quotaRisk.timeToExhaustDays,
-          confidence: forecast.confidence,
-          quotaCoverage: forecast.dataQuality.quotaCoverage,
-          worstTargetExecutionKey: forecast.quotaRisk.worstTargetExecutionKey,
-          worstTargetProvider: worstTarget?.provider ?? null,
-          worstTargetRelevantConnectionIds: relevantConnectionIds,
-          monitoredConnectionIds: monitoredConnectionIds
-            ? Array.from(monitoredConnectionIds).sort()
-            : [],
-          quotaMonitorCoverageAmbiguous:
-            !worstTarget || !relevantConnectionIds || relevantConnectionIds.length === 0,
-          hasDataQualityGap,
-          hasQuotaMonitorCoverage,
-          diagnosticOnly,
-        },
-        includeActions,
-        ["review_quota_limits", "open_combo_editor"]
-      )
+      quotaRiskIssue(combo, forecast, targets, quotaMonitorConnectionsByProvider, includeActions)
     );
   }
-
   if (forecast) {
     const hasDataQualityGap = hasForecastDataQualityGap(forecast);
 

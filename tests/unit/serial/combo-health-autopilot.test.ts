@@ -130,6 +130,23 @@ test("combo health autopilot reports degraded combo issues and manual actions", 
   assert.equal(report.combos[0].state, "down");
   assert.ok(report.combos[0].score < 100);
 
+  const orderedKinds = [
+    "combo_low_success_rate",
+    "target_low_success_rate",
+    "target_low_quota",
+    "target_last_error",
+  ];
+  assert.deepEqual(
+    report.combos[0].issues
+      .filter(({ kind }) => orderedKinds.includes(kind))
+      .map(({ kind, severity }) => [kind, severity]),
+    [
+      ["combo_low_success_rate", "critical"],
+      ["target_low_success_rate", "critical"],
+      ["target_low_quota", "critical"],
+      ["target_last_error", "warning"],
+    ]
+  );
   const issueKinds = new Set(report.combos[0].issues.map((issue) => issue.kind));
   assert.equal(issueKinds.has("combo_low_success_rate"), true);
   assert.equal(issueKinds.has("target_low_success_rate"), true);
