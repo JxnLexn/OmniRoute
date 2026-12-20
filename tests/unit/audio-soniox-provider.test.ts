@@ -1,5 +1,7 @@
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
+
+import { z } from "zod";
 
 const { handleAudioTranscription } = await import("../../open-sse/handlers/audioTranscription.ts");
 const { handleAudioSpeech } = await import("../../open-sse/handlers/audioSpeech.ts");
@@ -8,14 +10,23 @@ const { AUDIO_TRANSCRIPTION_PROVIDERS, AUDIO_SPEECH_PROVIDERS } =
 const { validateSonioxProvider } =
   await import("../../src/lib/providers/validation/audioMiscProviders.ts");
 
-type FetchInit = { method?: string; headers?: Record<string, string>; body?: unknown };
-type ErrorPayload = { error: { message: string } };
+const errorPayload = z.object({ error: z.object({ message: z.string() }) });
+const requestHeaders = z.record(z.string(), z.string());
+
+function jsonBody(body: RequestInit["body"]) {
+  assert.ok(typeof body === "string");
+  return z.record(z.string(), z.unknown()).parse(JSON.parse(body));
+}
 
 function buildFile(contents: string, name: string, type: string) {
   return new File([Buffer.from(contents)], name, { type });
 }
 
-function immediateTimeout(callback, _ms, ...args) {
+function immediateTimeout<Args extends unknown[]>(
+  callback: (...args: Args) => void,
+  _ms?: number,
+  ...args: Args
+) {
   if (typeof callback === "function") callback(...args);
   return 0;
 }
@@ -51,25 +62,25 @@ test("Soniox is registered for transcription and speech", () => {
 
 test("handleAudioTranscription uploads, creates, polls and reads the Soniox transcript", async () => {
   const originalFetch = globalThis.fetch;
-  const originalSetTimeout = globalThis.setTimeout;
   const calls: { url: string; method: string }[] = [];
   let uploadBody = "";
 
-  globalThis.setTimeout = immediateTimeout;
-  globalThis.fetch = async (url, options: FetchInit = {}) => {
+  const timer = mock.method(globalThis, "setTimeout", immediateTimeout);
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
     const stringUrl = String(url);
     calls.push({ url: stringUrl, method: options?.method || "GET" });
 
     if (stringUrl === "https://api.soniox.com/v1/files") {
       assert.ok(options.body instanceof Uint8Array);
-      assert.match(options.headers["Content-Type"], /^multipart\/form-data; boundary=/);
-      assert.equal(options.headers.Authorization, "Bearer soniox-key");
+      const headers = requestHeaders.parse(options.headers);
+      assert.match(headers["Content-Type"], /^multipart\/form-data; boundary=/);
+      assert.equal(headers.Authorization, "Bearer soniox-key");
       uploadBody = new TextDecoder().decode(options.body);
       return Response.json({ id: "file-1" });
     }
 
     if (stringUrl === "https://api.soniox.com/v1/transcriptions") {
-      assert.deepEqual(JSON.parse(String(options.body || "{}")), {
+      assert.deepEqual(jsonBody(options.body), {
         model: "stt-async-v5",
         file_id: "file-1",
         enable_language_identification: true,
@@ -108,16 +119,15 @@ test("handleAudioTranscription uploads, creates, polls and reads the Soniox tran
     );
   } finally {
     globalThis.fetch = originalFetch;
-    globalThis.setTimeout = originalSetTimeout;
+    timer.mock.restore();
   }
 });
 
 test("handleAudioTranscription joins Soniox tokens when the transcript has no text field", async () => {
   const originalFetch = globalThis.fetch;
-  const originalSetTimeout = globalThis.setTimeout;
 
-  globalThis.setTimeout = immediateTimeout;
-  globalThis.fetch = async (url) => {
+  const timer = mock.method(globalThis, "setTimeout", immediateTimeout);
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0]) => {
     const stringUrl = String(url);
     if (stringUrl === "https://api.soniox.com/v1/files") return Response.json({ id: "file-1" });
     if (stringUrl === "https://api.soniox.com/v1/transcriptions")
@@ -136,7 +146,7 @@ test("handleAudioTranscription joins Soniox tokens when the transcript has no te
     assert.deepEqual(await response.json(), { text: "one two" });
   } finally {
     globalThis.fetch = originalFetch;
-    globalThis.setTimeout = originalSetTimeout;
+    timer.mock.restore();
   }
 });
 
@@ -154,7 +164,7 @@ test("handleAudioTranscription surfaces a failed Soniox upload without leaking i
       formData: transcriptionFormData(),
       credentials: { apiKey: "soniox-key" },
     });
-    const payload = (await response.json()) as ErrorPayload;
+    const payload = errorPayload.parse(await response.json());
 
     assert.equal(response.status, 401);
     assert.equal(payload.error.message, "invalid api key");
@@ -165,10 +175,9 @@ test("handleAudioTranscription surfaces a failed Soniox upload without leaking i
 
 test("handleAudioTranscription reports a Soniox job that ends in error", async () => {
   const originalFetch = globalThis.fetch;
-  const originalSetTimeout = globalThis.setTimeout;
 
-  globalThis.setTimeout = immediateTimeout;
-  globalThis.fetch = async (url) => {
+  const timer = mock.method(globalThis, "setTimeout", immediateTimeout);
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0]) => {
     const stringUrl = String(url);
     if (stringUrl === "https://api.soniox.com/v1/files") return Response.json({ id: "file-1" });
     if (stringUrl === "https://api.soniox.com/v1/transcriptions")
@@ -181,25 +190,26 @@ test("handleAudioTranscription reports a Soniox job that ends in error", async (
       formData: transcriptionFormData(),
       credentials: { apiKey: "soniox-key" },
     });
-    const payload = (await response.json()) as ErrorPayload;
+    const payload = errorPayload.parse(await response.json());
 
     assert.equal(response.status, 500);
     assert.equal(payload.error.message, "unsupported audio");
   } finally {
     globalThis.fetch = originalFetch;
-    globalThis.setTimeout = originalSetTimeout;
+    timer.mock.restore();
   }
 });
 
 test("handleAudioSpeech maps the OpenAI speech body to Soniox and passes audio through", async () => {
   const originalFetch = globalThis.fetch;
-  let captured: { url: string; headers: Record<string, string>; body: Record<string, unknown> };
+  let captured:
+    { url: string; headers: Record<string, string>; body: Record<string, unknown> } | undefined;
 
-  globalThis.fetch = async (url, options: FetchInit = {}) => {
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
     captured = {
       url: String(url),
-      headers: options.headers,
-      body: JSON.parse(String(options.body || "{}")),
+      headers: requestHeaders.parse(options.headers),
+      body: jsonBody(options.body),
     };
     return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
   };
@@ -215,6 +225,7 @@ test("handleAudioSpeech maps the OpenAI speech body to Soniox and passes audio t
       credentials: { apiKey: "soniox-key" },
     });
 
+    assert.ok(captured);
     assert.equal(captured.url, "https://tts-rt.soniox.com/tts");
     assert.equal(captured.headers.Authorization, "Bearer soniox-key");
     assert.equal(captured.body.model, "tts-rt-v1");
@@ -235,8 +246,8 @@ test("handleAudioSpeech forwards a Soniox voice and language as given", async ()
   const originalFetch = globalThis.fetch;
   let captured: Record<string, unknown> = {};
 
-  globalThis.fetch = async (_url, options: FetchInit = {}) => {
-    captured = JSON.parse(String(options.body || "{}"));
+  globalThis.fetch = async (_url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
+    captured = jsonBody(options.body);
     return new Response(new Uint8Array([1]), { status: 200 });
   };
 
@@ -260,8 +271,8 @@ test("handleAudioSpeech fills the required Soniox voice and language when omitte
   const originalFetch = globalThis.fetch;
   let captured: Record<string, unknown> = {};
 
-  globalThis.fetch = async (_url, options: FetchInit = {}) => {
-    captured = JSON.parse(String(options.body || "{}"));
+  globalThis.fetch = async (_url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
+    captured = jsonBody(options.body);
     return new Response(new Uint8Array([1]), { status: 200 });
   };
 
@@ -293,7 +304,7 @@ test("handleAudioSpeech surfaces sanitized Soniox upstream errors", async () => 
       body: { model: "soniox/tts-rt-v1", input: "hello" },
       credentials: { apiKey: "soniox-key" },
     });
-    const payload = (await response.json()) as ErrorPayload;
+    const payload = errorPayload.parse(await response.json());
 
     assert.equal(response.status, 400);
     assert.equal(payload.error.message, "unknown voice");
@@ -308,9 +319,9 @@ test("validateSonioxProvider accepts a working key and rejects an unauthorized o
   let capturedHeaders: Record<string, string> = {};
   let status = 200;
 
-  globalThis.fetch = async (url, options: FetchInit = {}) => {
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
     capturedUrl = String(url);
-    capturedHeaders = options.headers;
+    capturedHeaders = requestHeaders.parse(options.headers);
     return new Response("{}", { status, headers: { "content-type": "application/json" } });
   };
 
