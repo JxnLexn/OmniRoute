@@ -36,6 +36,20 @@ function enableBifrost(backend: "bifrost" | "auto" = "bifrost") {
   process.env.BIFROST_TIMEOUT_MS = "5000";
 }
 
+async function loadChatPost(testCase: string) {
+  const route: unknown = await import(
+    `../../../../src/app/api/v1/chat/completions/route.ts?testCase=${Date.now()}-${testCase}`
+  );
+  assert.ok(route && typeof route === "object" && "POST" in route);
+  const { POST } = route;
+  assert.ok(typeof POST === "function");
+  return async (request: Request) => {
+    const response: unknown = await POST(request);
+    assert.ok(response instanceof Response);
+    return response;
+  };
+}
+
 function chatRequest(headers: Record<string, string> = {}) {
   return new Request("http://localhost:20128/v1/chat/completions", {
     method: "POST",
@@ -54,7 +68,7 @@ test("POST /v1/chat/completions: forwards to bifrost when active and eligible", 
   process.env.BIFROST_TIMEOUT_MS = "5000";
 
   let capturedTargetUrl = "";
-  globalThis.fetch = async (url, _init) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     capturedTargetUrl = String(url);
     return new Response(JSON.stringify({ id: "chatcmpl-fastpath-123", choices: [] }), {
       status: 200,
@@ -62,9 +76,7 @@ test("POST /v1/chat/completions: forwards to bifrost when active and eligible", 
     });
   };
 
-  const { POST } = await import(
-    `../../../../src/app/api/v1/chat/completions/route.ts?testCase=${Date.now()}-1`
-  );
+  const POST = await loadChatPost("1");
 
   const req = new Request("http://localhost:20128/v1/chat/completions", {
     method: "POST",
@@ -83,7 +95,8 @@ test("POST /v1/chat/completions: forwards to bifrost when active and eligible", 
   assert.equal(res.headers.get("X-Routed-By"), "bifrost");
   assert.equal(capturedTargetUrl, "http://127.0.0.1:8080/v1/chat/completions");
 
-  const json = await res.json();
+  const json: unknown = await res.json();
+  assert.ok(json && typeof json === "object" && "id" in json);
   assert.equal(json.id, "chatcmpl-fastpath-123");
 
   restore();
@@ -102,9 +115,7 @@ test("POST /v1/chat/completions: falls back to native pipeline on bifrost 502 er
     });
   };
 
-  const { POST } = await import(
-    `../../../../src/app/api/v1/chat/completions/route.ts?testCase=${Date.now()}-2`
-  );
+  const POST = await loadChatPost("2");
 
   const req = new Request("http://localhost:20128/v1/chat/completions", {
     method: "POST",
@@ -119,8 +130,9 @@ test("POST /v1/chat/completions: falls back to native pipeline on bifrost 502 er
 
   const res = await POST(req);
   // Should fallback to handleChat and attach fallback headers
-  assert.ok(res.headers.get("X-Routing-Fallback"));
-  assert.match(res.headers.get("X-Routing-Fallback")!, /bifrost/);
+  const fallback = res.headers.get("X-Routing-Fallback");
+  assert.ok(fallback);
+  assert.match(fallback, /bifrost/);
 
   restore();
 });
@@ -131,14 +143,12 @@ test("POST /v1/chat/completions: a deactivated API key is rejected before the si
   await apiKeysDb.updateApiKeyPermissions(created.id, { isActive: false });
 
   const bifrostCalls: string[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     bifrostCalls.push(String(url));
     return new Response(JSON.stringify({ id: "must-not-be-served" }), { status: 200 });
   };
 
-  const { POST } = await import(
-    `../../../../src/app/api/v1/chat/completions/route.ts?testCase=${Date.now()}-policy-1`
-  );
+  const POST = await loadChatPost("policy-1");
   const res = await POST(chatRequest({ Authorization: `Bearer ${created.key}` }));
 
   assert.ok([401, 403].includes(res.status), `expected 401/403, got ${res.status}`);
@@ -156,14 +166,12 @@ test("POST /v1/chat/completions: a key whose allowedModels excludes the model ne
   await apiKeysDb.updateApiKeyPermissions(created.id, { allowedModels: ["anthropic/claude-x"] });
 
   const bifrostCalls: string[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     bifrostCalls.push(String(url));
     return new Response(JSON.stringify({ id: "must-not-be-served" }), { status: 200 });
   };
 
-  const { POST } = await import(
-    `../../../../src/app/api/v1/chat/completions/route.ts?testCase=${Date.now()}-policy-2`
-  );
+  const POST = await loadChatPost("policy-2");
   const res = await POST(chatRequest({ Authorization: `Bearer ${created.key}` }));
 
   assert.ok(res.status >= 400 && res.status < 500, `expected 4xx, got ${res.status}`);
@@ -181,9 +189,7 @@ test("POST /v1/chat/completions: an active, permitted API key is still served by
       headers: { "Content-Type": "application/json" },
     });
 
-  const { POST } = await import(
-    `../../../../src/app/api/v1/chat/completions/route.ts?testCase=${Date.now()}-policy-3`
-  );
+  const POST = await loadChatPost("policy-3");
   const res = await POST(chatRequest({ Authorization: `Bearer ${created.key}` }));
 
   assert.equal(res.status, 200);
@@ -194,14 +200,12 @@ test("POST /v1/chat/completions: X-Route-Model is left to the native pipeline, n
   enableBifrost("bifrost");
 
   const bifrostCalls: string[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     bifrostCalls.push(String(url));
     return new Response(JSON.stringify({ id: "x" }), { status: 200 });
   };
 
-  const { POST } = await import(
-    `../../../../src/app/api/v1/chat/completions/route.ts?testCase=${Date.now()}-policy-4`
-  );
+  const POST = await loadChatPost("policy-4");
   const res = await POST(chatRequest({ "x-route-model": "openai/gpt-4o-mini" }));
 
   assert.equal(
