@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { z } from "zod";
+
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-usage-sanity-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
 
@@ -12,10 +14,20 @@ const { createSSEStream } = await import("../../open-sse/utils/stream.ts");
 const { sanitizeProviderUsageForRequest } = await import("../../open-sse/utils/usageTracking.ts");
 const { FORMATS } = await import("../../open-sse/translator/formats.ts");
 
+const tokenCounts = z.object({ prompt_tokens: z.number(), completion_tokens: z.number() });
+const openaiUsage = tokenCounts.extend({
+  prompt_tokens_details: z.object({ cached_tokens: z.unknown().optional() }),
+  usage_evidence: z.object({ cacheRead: z.object({ source: z.string() }) }),
+  total_tokens: z.number(),
+});
+
 const textEncoder = new TextEncoder();
 
-async function readTransformed(chunks, options) {
-  const source = new ReadableStream({
+async function readTransformed(
+  chunks: readonly string[],
+  options: Parameters<typeof createSSEStream>[0]
+) {
+  const source = new ReadableStream<Uint8Array>({
     start(controller) {
       for (const chunk of chunks) {
         controller.enqueue(textEncoder.encode(chunk));
@@ -31,7 +43,7 @@ function parseSsePayloads(text: string): Array<Record<string, unknown>> {
   return text
     .split("\n")
     .filter((line) => line.startsWith("data: ") && line.slice(6).trim() !== "[DONE]")
-    .map((line) => JSON.parse(line.slice(6)));
+    .map((line) => z.record(z.string(), z.unknown()).parse(JSON.parse(line.slice(6))));
 }
 
 test.after(() => {
@@ -53,7 +65,7 @@ test("native Claude passthrough repairs impossible AgentRouter cache usage befor
       },
     })),
   };
-  let onCompletePayload = null;
+  let onCompletePayload: unknown;
 
   const text = await readTransformed(
     [
@@ -102,19 +114,25 @@ test("native Claude passthrough repairs impossible AgentRouter cache usage befor
       model: "claude-opus-4-8",
       body,
       clientResponseFormat: FORMATS.CLAUDE,
-      onComplete: (payload) => {
+      onComplete: (payload: unknown) => {
         onCompletePayload = payload;
       },
     }
   );
 
   const payloads = parseSsePayloads(text);
-  const start = payloads.find((payload) => payload.type === "message_start") as {
-    message: { usage: Record<string, number> };
-  };
+  const start = payloads.find((payload) => payload.type === "message_start");
   assert.ok(start, "message_start must still be forwarded");
 
-  const usage = start.message.usage;
+  const { usage } = z
+    .object({
+      usage: z.object({
+        input_tokens: z.number().optional(),
+        cache_creation_input_tokens: z.number().optional(),
+        cache_read_input_tokens: z.number().optional(),
+      }),
+    })
+    .parse(start.message);
   const clientVisibleInput =
     (usage.input_tokens || 0) +
     (usage.cache_creation_input_tokens || 0) +
@@ -128,7 +146,7 @@ test("native Claude passthrough repairs impossible AgentRouter cache usage befor
   assert.equal(usage.cache_read_input_tokens || 0, 0);
 
   assert.ok(onCompletePayload, "stream completion callback must run");
-  const completedUsage = (onCompletePayload as { usage: Record<string, number> }).usage;
+  const completedUsage = z.object({ usage: tokenCounts }).parse(onCompletePayload).usage;
   assert.ok(
     completedUsage.prompt_tokens <= requestBytes * 2 + 8192,
     "internal usage/logging must use the repaired count too"
@@ -165,7 +183,9 @@ test("impossible input usage is repaired for OpenAI, Responses, and Gemini shape
     body,
     FORMATS.OPENAI
   );
+  assert.ok(openai && typeof openai.prompt_tokens === "number");
   assert.ok(openai.prompt_tokens < 300_000);
+  assert.ok(openai.prompt_tokens_details);
   assert.equal(openai.prompt_tokens_details.cached_tokens, undefined);
   assert.equal(openai.usage_evidence?.cacheRead.source, "unknown");
   assert.equal(openai.total_tokens, openai.prompt_tokens + 7);
@@ -180,7 +200,9 @@ test("impossible input usage is repaired for OpenAI, Responses, and Gemini shape
     body,
     FORMATS.OPENAI_RESPONSES
   );
+  assert.ok(responses && typeof responses.input_tokens === "number");
   assert.ok(responses.input_tokens < 300_000);
+  assert.ok(responses.input_tokens_details);
   assert.equal(responses.input_tokens_details.cached_tokens, undefined);
   assert.equal(responses.usage_evidence?.cacheRead.source, "unknown");
   assert.equal(responses.total_tokens, responses.input_tokens + 8);
@@ -196,6 +218,7 @@ test("impossible input usage is repaired for OpenAI, Responses, and Gemini shape
     body,
     FORMATS.GEMINI
   );
+  assert.ok(gemini && typeof gemini.promptTokenCount === "number");
   assert.ok(gemini.promptTokenCount < 300_000);
   assert.equal(gemini.cachedContentTokenCount, undefined);
   assert.equal(gemini.usage_evidence?.cacheRead.source, "unknown");
@@ -259,15 +282,9 @@ test("final usage frame without a trailing newline is still sanitized", async ()
   const providerPayload = payloads.find((payload) => payload.id === "chatcmpl_tail");
   assert.ok(providerPayload, "the provider's final usage frame must be forwarded");
   assert.equal(usagePayloads[0], providerPayload);
-  const usage = providerPayload.usage as Record<string, unknown>;
-  assert.ok((usage.prompt_tokens as number) < 300_000);
-  assert.equal((usage.prompt_tokens_details as Record<string, unknown>).cached_tokens, undefined);
-  assert.equal(
-    (usage.usage_evidence as { cacheRead: { source: string } }).cacheRead.source,
-    "unknown"
-  );
-  assert.equal(
-    usage.total_tokens,
-    (usage.prompt_tokens as number) + (usage.completion_tokens as number)
-  );
+  const usage = openaiUsage.parse(providerPayload.usage);
+  assert.ok(usage.prompt_tokens < 300_000);
+  assert.equal(usage.prompt_tokens_details.cached_tokens, undefined);
+  assert.equal(usage.usage_evidence.cacheRead.source, "unknown");
+  assert.equal(usage.total_tokens, usage.prompt_tokens + usage.completion_tokens);
 });
