@@ -1,9 +1,37 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 
 const { handleAudioTranscription } = await import("../../open-sse/handlers/audioTranscription.ts");
 
-function buildFile(contents, name, type) {
+// Keep extra keys so the test can detect leaked multipart field names.
+const transcriptionBody = z.looseObject({
+  model: z.string(),
+  input_audio: z.object({ format: z.string(), data: z.string() }),
+  language: z.string().optional(),
+  temperature: z.number().optional(),
+  timestamp_granularities: z.array(z.string()).optional(),
+});
+
+function captureRequest(reply: string) {
+  let capturedUrl = "";
+  let capturedInit: RequestInit | undefined;
+  globalThis.fetch = async (url: unknown, init?: RequestInit) => {
+    capturedUrl = String(url);
+    capturedInit = init;
+    return Response.json({ text: reply });
+  };
+  return () => {
+    assert.ok(typeof capturedInit?.body === "string", "expected a JSON transcription request");
+    return {
+      url: capturedUrl,
+      headers: new Headers(capturedInit.headers),
+      body: transcriptionBody.parse(JSON.parse(capturedInit.body)),
+    };
+  };
+}
+
+function buildFile(contents: number[], name: string, type: string) {
   return new File([Buffer.from(contents)], name, { type });
 }
 
@@ -33,13 +61,7 @@ test("OpenRouter transcription registry accepts every supported nested model id"
 
 test("OpenRouter transcription converts multipart audio to dedicated STT input_audio", async () => {
   const originalFetch = globalThis.fetch;
-  let capturedUrl = "";
-  let capturedInit;
-  globalThis.fetch = async (url, init) => {
-    capturedUrl = String(url);
-    capturedInit = init;
-    return Response.json({ text: "hello from MAI" });
-  };
+  const readRequest = captureRequest("hello from MAI");
 
   try {
     const form = new FormData();
@@ -54,11 +76,10 @@ test("OpenRouter transcription converts multipart audio to dedicated STT input_a
 
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { text: "hello from MAI" });
-    assert.equal(capturedUrl, "https://openrouter.ai/api/v1/audio/transcriptions");
-    const headers = capturedInit?.headers as Record<string, string>;
-    assert.equal(headers.Authorization, "Bearer or-test-key");
-    assert.equal(headers["Content-Type"], "application/json");
-    const body = JSON.parse(String(capturedInit?.body));
+    const { url, headers, body } = readRequest();
+    assert.equal(url, "https://openrouter.ai/api/v1/audio/transcriptions");
+    assert.equal(headers.get("Authorization"), "Bearer or-test-key");
+    assert.equal(headers.get("Content-Type"), "application/json");
     assert.equal(body.model, "microsoft/mai-transcribe-1.5");
     assert.equal(body.input_audio.format, "flac");
     assert.equal(body.input_audio.data, "AQID");
@@ -70,11 +91,7 @@ test("OpenRouter transcription converts multipart audio to dedicated STT input_a
 
 test("OpenRouter transcription sends a string temperature as a JSON number", async () => {
   const originalFetch = globalThis.fetch;
-  let capturedInit;
-  globalThis.fetch = async (_url, init) => {
-    capturedInit = init;
-    return Response.json({ text: "ok" });
-  };
+  const readRequest = captureRequest("ok");
 
   try {
     const form = new FormData();
@@ -88,7 +105,7 @@ test("OpenRouter transcription sends a string temperature as a JSON number", asy
     });
 
     assert.equal(response.status, 200);
-    const body = JSON.parse(String(capturedInit?.body));
+    const { body } = readRequest();
     assert.strictEqual(body.temperature, 0.2);
     assert.strictEqual(typeof body.temperature, "number");
   } finally {
@@ -98,11 +115,7 @@ test("OpenRouter transcription sends a string temperature as a JSON number", asy
 
 test("OpenRouter transcription forwards timestamp_granularities[] as a JSON array", async () => {
   const originalFetch = globalThis.fetch;
-  let capturedInit;
-  globalThis.fetch = async (_url, init) => {
-    capturedInit = init;
-    return Response.json({ text: "ok" });
-  };
+  const readRequest = captureRequest("ok");
 
   try {
     const form = new FormData();
@@ -117,7 +130,7 @@ test("OpenRouter transcription forwards timestamp_granularities[] as a JSON arra
     });
 
     assert.equal(response.status, 200);
-    const body = JSON.parse(String(capturedInit?.body));
+    const { body } = readRequest();
     assert.ok(Array.isArray(body.timestamp_granularities));
     assert.deepEqual(body.timestamp_granularities, ["word", "segment"]);
     // The bracketed multipart field name must not leak into the JSON payload.
@@ -129,11 +142,7 @@ test("OpenRouter transcription forwards timestamp_granularities[] as a JSON arra
 
 test("OpenRouter transcription strips codec params from the MIME type when resolving format", async () => {
   const originalFetch = globalThis.fetch;
-  let capturedInit;
-  globalThis.fetch = async (_url, init) => {
-    capturedInit = init;
-    return Response.json({ text: "ok" });
-  };
+  const readRequest = captureRequest("ok");
 
   try {
     const form = new FormData();
@@ -148,7 +157,7 @@ test("OpenRouter transcription strips codec params from the MIME type when resol
     });
 
     assert.equal(response.status, 200);
-    const body = JSON.parse(String(capturedInit?.body));
+    const { body } = readRequest();
     assert.equal(body.input_audio.format, "webm");
   } finally {
     globalThis.fetch = originalFetch;
@@ -160,13 +169,7 @@ test("OpenRouter transcription routes a fully-qualified openrouter/<provider>/<m
   // before submitting. Confirm the handler resolves that shape to the
   // OpenRouter STT endpoint with the nested model id preserved.
   const originalFetch = globalThis.fetch;
-  let capturedUrl = "";
-  let capturedInit;
-  globalThis.fetch = async (url, init) => {
-    capturedUrl = String(url);
-    capturedInit = init;
-    return Response.json({ text: "routed" });
-  };
+  const readRequest = captureRequest("routed");
 
   try {
     const form = new FormData();
@@ -179,10 +182,9 @@ test("OpenRouter transcription routes a fully-qualified openrouter/<provider>/<m
     });
 
     assert.equal(response.status, 200);
-    assert.equal(capturedUrl, "https://openrouter.ai/api/v1/audio/transcriptions");
-    const headers = capturedInit?.headers as Record<string, string>;
-    assert.equal(headers["Content-Type"], "application/json");
-    const body = JSON.parse(String(capturedInit?.body));
+    const { url, headers, body } = readRequest();
+    assert.equal(url, "https://openrouter.ai/api/v1/audio/transcriptions");
+    assert.equal(headers.get("Content-Type"), "application/json");
     assert.equal(body.model, "deepgram/nova-3");
   } finally {
     globalThis.fetch = originalFetch;
