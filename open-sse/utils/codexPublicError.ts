@@ -111,11 +111,12 @@ export function projectCodexPublicError(input: CodexPublicErrorInput): CodexPubl
   }
   const status =
     typeof input.status === "number" && Number.isInteger(input.status) ? input.status : 502;
-  const fallback = defaultPublicClassification(status);
-  const rule =
-    typeof input.code === "string" ? CODEX_PUBLIC_ERROR_RULES.get(input.code) : undefined;
-  if (!rule || !rule.allowsStatus(status)) {
-    return { message: CODEX_PUBLIC_ERROR_MESSAGE, ...fallback };
+  const code = input.code;
+  if (typeof code === "string") {
+    const rule = CODEX_PUBLIC_ERROR_RULES.get(code);
+    if (rule?.allowsStatus(status)) {
+      return { message: CODEX_PUBLIC_ERROR_MESSAGE, type: rule.type, code };
+    }
   }
-  return { message: CODEX_PUBLIC_ERROR_MESSAGE, type: rule.type, code: input.code as string };
+  return { message: CODEX_PUBLIC_ERROR_MESSAGE, ...defaultPublicClassification(status) };
 }
