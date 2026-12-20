@@ -18,11 +18,14 @@ process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "omniroute-images-anon-8085-")
 // OmniRoute API key.
 const { handleImageGeneration } = await import("../../open-sse/handlers/imageGeneration.ts");
 
+const { resetDbInstance } = await import("../../src/lib/db/core.ts");
+test.after(() => resetDbInstance());
+
 test("#8085 keyless Pollinations image request includes anonymous fingerprint headers (User-Agent) instead of going out bare", async () => {
   const originalFetch = globalThis.fetch;
-  let captured;
+  let captured: { url: string; headers: HeadersInit } | undefined;
 
-  globalThis.fetch = async (url, options = {}) => {
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
     captured = {
       url: String(url),
       headers: options.headers || {},
@@ -35,7 +38,7 @@ test("#8085 keyless Pollinations image request includes anonymous fingerprint he
   };
 
   try {
-    const result = await handleImageGeneration({
+    const result: unknown = await handleImageGeneration({
       body: {
         model: "pollinations/flux",
         prompt: "a cat",
@@ -45,6 +48,7 @@ test("#8085 keyless Pollinations image request includes anonymous fingerprint he
       log: null,
     });
 
+    assert.ok(result && typeof result === "object" && "success" in result);
     assert.equal(result.success, true);
     assert.ok(captured, "fetch should have been called");
     assert.equal(captured.url, "https://gen.pollinations.ai/v1/images/generations");
@@ -53,6 +57,7 @@ test("#8085 keyless Pollinations image request includes anonymous fingerprint he
     // anonymous fallback must inject fingerprint headers (mirroring the chat
     // executor's isAnonymous branch) so the upstream doesn't see a bare,
     // headerless request and reject it with a real 401.
+    assert.ok(!Array.isArray(captured.headers) && !(captured.headers instanceof Headers));
     assert.equal(captured.headers.Authorization, undefined);
     assert.ok(
       captured.headers["User-Agent"],
