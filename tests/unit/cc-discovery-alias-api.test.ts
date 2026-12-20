@@ -3,6 +3,13 @@ import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
+import { z } from "zod";
+
+const override = z.enum(["on", "off"]);
+const aliasSettings = z.object({
+  provider: override.nullable(),
+  models: z.record(z.string(), override),
+});
 
 // Set DATA_DIR to a temp dir before any imports that touch the DB.
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-test-cc-alias-api-"));
@@ -30,8 +37,13 @@ function putRequest(body: unknown): Request {
   });
 }
 
-function getRequest(): Request {
-  return new Request("http://localhost/api/providers/anthropic/cc-alias", { method: "GET" });
+async function getAliasSettings(provider: string) {
+  const request = new Request(`http://localhost/api/providers/${provider}/cc-alias`, {
+    method: "GET",
+  });
+  const response = await route.GET(request, makeParams(provider));
+  assert.equal(response.status, 200);
+  return aliasSettings.parse(await response.json());
 }
 
 describe("PUT/GET /api/providers/[id]/cc-alias", () => {
@@ -51,12 +63,10 @@ describe("PUT/GET /api/providers/[id]/cc-alias", () => {
       makeParams("anthropic")
     );
     assert.equal(putRes.status, 200);
-    const putBody = await putRes.json();
+    const putBody: unknown = await putRes.json();
     assert.deepEqual(putBody, { success: true });
 
-    const getRes = await route.GET(getRequest(), makeParams("anthropic"));
-    assert.equal(getRes.status, 200);
-    const getBody = await getRes.json();
+    const getBody = await getAliasSettings("anthropic");
     assert.equal(getBody.provider, "on");
     assert.deepEqual(getBody.models, {});
   });
@@ -68,14 +78,12 @@ describe("PUT/GET /api/providers/[id]/cc-alias", () => {
     );
     assert.equal(putRes.status, 200);
 
-    const getRes = await route.GET(getRequest(), makeParams("anthropic"));
-    const getBody = await getRes.json();
+    const getBody = await getAliasSettings("anthropic");
     assert.equal(getBody.provider, null);
     assert.deepEqual(getBody.models, { "claude-opus-4": "off" });
 
     // A model override under a different provider must not leak in.
-    const otherRes = await route.GET(getRequest(), makeParams("openai"));
-    const otherBody = await otherRes.json();
+    const otherBody = await getAliasSettings("openai");
     assert.deepEqual(otherBody.models, {});
   });
 
@@ -83,8 +91,7 @@ describe("PUT/GET /api/providers/[id]/cc-alias", () => {
     await route.PUT(putRequest({ scope: "provider", value: "on" }), makeParams("anthropic"));
     await route.PUT(putRequest({ scope: "provider", value: null }), makeParams("anthropic"));
 
-    const getRes = await route.GET(getRequest(), makeParams("anthropic"));
-    const getBody = await getRes.json();
+    const getBody = await getAliasSettings("anthropic");
     assert.equal(getBody.provider, null);
   });
 
@@ -117,7 +124,7 @@ describe("PUT/GET /api/providers/[id]/cc-alias", () => {
     });
     const res = await route.PUT(badRequest, makeParams("anthropic"));
     assert.equal(res.status, 400);
-    const body = await res.json();
+    const body: unknown = await res.json();
     const text = JSON.stringify(body);
     assert.equal(text.includes(" at "), false, "error body must not leak a stack trace");
     assert.equal(text.toLowerCase().includes(".ts:"), false, "error body must not leak file:line");
