@@ -20,8 +20,8 @@ const { FORMATS } = await import("../../open-sse/translator/formats.ts");
 
 const textEncoder = new TextEncoder();
 
-async function drainSSEStream(options) {
-  const source = new ReadableStream({
+async function drainSSEStream(options: Parameters<typeof createSSEStream>[0]) {
+  const source = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(
         textEncoder.encode(
@@ -59,12 +59,20 @@ test.after(() => {
 });
 
 test("createSSEStream emits a request-body-size mark with the JSON byte length as detail", async (t) => {
-  const observedMarks = [];
-  const originalMark = performance.mark.bind(performance);
-  t.mock.method(performance, "mark", (name, options) => {
-    if (name === "omni-request-body-size") observedMarks.push(options?.detail);
-    return originalMark(name, options);
-  });
+  const observedMarks: number[] = [];
+  const originalMark: typeof performance.mark = performance.mark.bind(performance);
+  t.mock.method(
+    performance,
+    "mark",
+    (name: string, options?: { detail?: unknown; startTime?: number }) => {
+      if (name === "omni-request-body-size") {
+        const detail = options?.detail;
+        assert.ok(typeof detail === "number");
+        observedMarks.push(detail);
+      }
+      return originalMark(name, options);
+    }
+  );
 
   const body = { messages: [{ role: "user", content: "hello world" }] };
   const expectedBytes = Buffer.byteLength(JSON.stringify(body), "utf8");
