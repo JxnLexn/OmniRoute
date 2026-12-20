@@ -453,7 +453,7 @@ test("setRequestWireState receives updated body on fallback", async () => {
       });
     },
   });
-  const _result = await runNonStreamingProviderLeg(input);
+  await runNonStreamingProviderLeg(input);
   // Fallback should have been attempted
   assert.ok(executorCallCount >= 2, "executor should be called for fallback");
   // Wire state should have been updated with fallback model
@@ -604,7 +604,7 @@ test("empty content initial with fallback enabled -> retries with next model", a
       });
     },
   });
-  const _result = await runNonStreamingProviderLeg(input);
+  await runNonStreamingProviderLeg(input);
   assert.ok(executorCallCount >= 2, "should attempt fallback");
   assert.notEqual(executedModels[0], executedModels[1], "fallback should use different model");
 });
