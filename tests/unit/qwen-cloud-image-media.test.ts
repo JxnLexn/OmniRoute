@@ -4,13 +4,27 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { z } from "zod";
+
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "omniroute-qwen-cloud-image-"));
 
 const { IMAGE_PROVIDERS, parseImageModel } = await import("../../open-sse/config/imageRegistry.ts");
 const { resolveProviderServiceKinds } = await import("../../open-sse/config/mediaServiceKinds.ts");
 const { handleImageGeneration } = await import("../../open-sse/handlers/imageGeneration.ts");
 
-function jsonResponse(body, status = 200) {
+test.after(async () => {
+  const { resetDbInstance } = await import("../../src/lib/db/core.ts");
+  resetDbInstance();
+});
+
+const imageRequest = z.object({
+  headers: z.object({ Authorization: z.string() }),
+  body: z.object({
+    input: z.object({ messages: z.array(z.object({ content: z.unknown() })).min(1) }),
+  }),
+});
+
+function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json" },
@@ -51,9 +65,9 @@ test("Qwen Cloud owns an independent six-model image catalog", () => {
 
 test("Qwen Cloud images use only the selected Qwen Cloud endpoint and key", async () => {
   const originalFetch = globalThis.fetch;
-  const captures = [];
+  const captures: { url: string; headers?: HeadersInit; body: unknown }[] = [];
 
-  globalThis.fetch = async (url, options = {}) => {
+  globalThis.fetch = async (url: RequestInfo | URL, options: RequestInit = {}) => {
     captures.push({
       url: String(url),
       headers: options.headers,
@@ -74,7 +88,7 @@ test("Qwen Cloud images use only the selected Qwen Cloud endpoint and key", asyn
 
   try {
     for (const model of IMAGE_PROVIDERS["qwen-cloud"].models.map((entry) => entry.id)) {
-      const result = await handleImageGeneration({
+      const result: unknown = await handleImageGeneration({
         body: {
           model: `qwen-cloud/${model}`,
           prompt: "A horse above the clouds",
@@ -86,7 +100,7 @@ test("Qwen Cloud images use only the selected Qwen Cloud endpoint and key", asyn
         },
         log: null,
       });
-      assert.equal(result.success, true);
+      assert.partialDeepStrictEqual(result, { success: true });
     }
 
     assert.equal(captures.length, 6);
@@ -95,10 +109,9 @@ test("Qwen Cloud images use only the selected Qwen Cloud endpoint and key", asyn
         capture.url,
         "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation"
       );
-      assert.equal(capture.headers.Authorization, "Bearer qwen-cloud-key");
-      assert.deepEqual(capture.body.input.messages[0].content, [
-        { text: "A horse above the clouds" },
-      ]);
+      const { headers, body } = imageRequest.parse(capture);
+      assert.equal(headers.Authorization, "Bearer qwen-cloud-key");
+      assert.deepEqual(body.input.messages[0].content, [{ text: "A horse above the clouds" }]);
     }
   } finally {
     globalThis.fetch = originalFetch;
@@ -106,7 +119,7 @@ test("Qwen Cloud images use only the selected Qwen Cloud endpoint and key", asyn
 });
 
 test("Qwen Cloud rejects image models outside its own allowlist", async () => {
-  const result = await handleImageGeneration({
+  const result: unknown = await handleImageGeneration({
     body: {
       model: "qwen-cloud/qwen-image-2.0",
       prompt: "wrong catalog",
@@ -115,6 +128,7 @@ test("Qwen Cloud rejects image models outside its own allowlist", async () => {
     log: null,
   });
 
-  assert.equal(result.status, 400);
-  assert.match(result.error, /unsupported qwen-cloud image model/i);
+  const failure = z.object({ status: z.number(), error: z.string() }).parse(result);
+  assert.equal(failure.status, 400);
+  assert.match(failure.error, /unsupported qwen-cloud image model/i);
 });
