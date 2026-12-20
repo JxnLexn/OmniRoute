@@ -26,14 +26,16 @@ test.after(() => {
   fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
-async function createCombo(name, model, overrides = {}) {
-  return combosDb.createCombo({
+async function createCombo(name: string, model: string, overrides: { isActive?: boolean } = {}) {
+  const { id } = await combosDb.createCombo({
     name,
     models: [{ provider: "openai", model }],
     strategy: "priority",
     config: { temperature: 0 },
     ...overrides,
   });
+  assert.ok(typeof id === "string" && id.length > 0, "expected a persisted combo ID");
+  return { id };
 }
 
 test("model combo mappings CRUD joins combo names and preserves ordering", async () => {
