@@ -1,3 +1,4 @@
+import { z } from "zod";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
@@ -18,8 +19,35 @@ const {
   parseNovitaTaskResult,
 } = await import("../../open-sse/handlers/videoGeneration/novita.ts");
 
+test.after(async () => {
+  const { resetDbInstance } = await import("../../src/lib/db/core.ts");
+  resetDbInstance();
+});
+
+const submitBody = z.object({
+  prompt: z.string(),
+  negative_prompt: z.string(),
+  duration: z.number(),
+});
+
+const videoResult = z.discriminatedUnion("success", [
+  z.object({
+    success: z.literal(true),
+    data: z.object({ data: z.array(z.object({ url: z.string(), format: z.string() })) }),
+  }),
+  z.object({ success: z.literal(false), status: z.number(), error: z.string() }),
+]);
+
+async function runVideoRequest(request: Parameters<typeof handleVideoGeneration>[0]) {
+  return videoResult.parse(await handleVideoGeneration(request));
+}
+
 // Makes poll-interval waits resolve instantly so tests don't sleep.
-function immediateTimeout(callback, _ms, ...args) {
+function immediateTimeout(
+  callback: (...args: unknown[]) => unknown,
+  _ms: number,
+  ...args: unknown[]
+) {
   if (typeof callback === "function") callback(...args);
   return 0;
 }
@@ -27,7 +55,7 @@ function immediateTimeout(callback, _ms, ...args) {
 const SUBMIT_URL = "https://api.novita.ai/v3/async/wan-t2v";
 const POLL_URL_PREFIX = "https://api.novita.ai/v3/async/task-result?task_id=";
 
-function jsonResponse(body, status = 200) {
+function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json" },
@@ -105,7 +133,13 @@ test("normalizeNovitaVideoParams tolerates missing/invalid fields", () => {
 test("buildNovitaSubmitBody omits unset optional fields", () => {
   assert.deepEqual(buildNovitaSubmitBody({ prompt: "hello" }), { prompt: "hello" });
   assert.deepEqual(
-    buildNovitaSubmitBody({ prompt: "hello", negativePrompt: "bad", duration: 5, width: 832, height: 480 }),
+    buildNovitaSubmitBody({
+      prompt: "hello",
+      negativePrompt: "bad",
+      duration: 5,
+      width: 832,
+      height: 480,
+    }),
     { prompt: "hello", negative_prompt: "bad", duration: 5, width: 832, height: 480 }
   );
 });
@@ -136,6 +170,7 @@ test("parseNovitaTaskResult: succeeded without videos → done + error", () => {
   const result = parseNovitaTaskResult({ task: { status: "TASK_STATUS_SUCCEED" }, videos: [] });
   assert.equal(result.done, true);
   assert.equal(result.videoUrl, undefined);
+  assert.ok(result.errorMessage);
   assert.match(result.errorMessage, /no video_url/);
 });
 
@@ -156,18 +191,17 @@ test("parseNovitaTaskResult: malformed payload does not crash", () => {
 
 test("handleVideoGeneration submits + polls a Novita task and returns mp4 URL", async () => {
   const originalFetch = globalThis.fetch;
-  const originalSetTimeout = globalThis.setTimeout;
-  let submitRequest;
+  let submitRequest:
+    { headers: { Authorization: string }; body: z.infer<typeof submitBody> } | undefined;
 
-  globalThis.setTimeout = immediateTimeout;
-  globalThis.fetch = async (url, options = {}) => {
+  const timer = test.mock.method(globalThis, "setTimeout", immediateTimeout);
+  globalThis.fetch = async (url: RequestInfo | URL, options: RequestInit = {}) => {
     const stringUrl = String(url);
 
     if (stringUrl === SUBMIT_URL) {
       submitRequest = {
-        url: stringUrl,
-        headers: options.headers,
-        body: JSON.parse(String(options.body || "{}")),
+        headers: z.object({ Authorization: z.string() }).parse(options.headers),
+        body: submitBody.parse(JSON.parse(String(options.body || "{}"))),
       };
       return jsonResponse({ task_id: "novita-task-1" });
     }
@@ -183,7 +217,7 @@ test("handleVideoGeneration submits + polls a Novita task and returns mp4 URL", 
   };
 
   try {
-    const result = await handleVideoGeneration({
+    const result = await runVideoRequest({
       body: {
         model: "novita/wan-t2v",
         prompt: "a neon city in the rain",
@@ -194,6 +228,7 @@ test("handleVideoGeneration submits + polls a Novita task and returns mp4 URL", 
       log: null,
     });
 
+    assert.ok(submitRequest);
     assert.equal(submitRequest.headers["Authorization"], "Bearer novita-key");
     assert.equal(submitRequest.body.prompt, "a neon city in the rain");
     assert.equal(submitRequest.body.negative_prompt, "blurry");
@@ -204,12 +239,12 @@ test("handleVideoGeneration submits + polls a Novita task and returns mp4 URL", 
     assert.equal(result.data.data[0].format, "mp4");
   } finally {
     globalThis.fetch = originalFetch;
-    globalThis.setTimeout = originalSetTimeout;
+    timer.mock.restore();
   }
 });
 
 test("handleVideoGeneration rejects Novita requests without credentials", async () => {
-  const result = await handleVideoGeneration({
+  const result = await runVideoRequest({
     body: { model: "novita/wan-t2v", prompt: "x" },
     credentials: null,
     log: null,
@@ -225,7 +260,7 @@ test("handleVideoGeneration surfaces an error when Novita returns no task_id", a
   globalThis.fetch = async () => jsonResponse({ message: "Invalid API key" }, 401);
 
   try {
-    const result = await handleVideoGeneration({
+    const result = await runVideoRequest({
       body: { model: "novita/wan-t2v", prompt: "x" },
       credentials: { apiKey: "bad-key" },
       log: null,
@@ -241,10 +276,9 @@ test("handleVideoGeneration surfaces an error when Novita returns no task_id", a
 
 test("handleVideoGeneration returns 502 when the Novita task FAILED", async () => {
   const originalFetch = globalThis.fetch;
-  const originalSetTimeout = globalThis.setTimeout;
-  globalThis.setTimeout = immediateTimeout;
+  const timer = test.mock.method(globalThis, "setTimeout", immediateTimeout);
 
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     const stringUrl = String(url);
     if (stringUrl === SUBMIT_URL) {
       return jsonResponse({ task_id: "novita-fail" });
@@ -258,7 +292,7 @@ test("handleVideoGeneration returns 502 when the Novita task FAILED", async () =
   };
 
   try {
-    const result = await handleVideoGeneration({
+    const result = await runVideoRequest({
       body: { model: "novita/wan-t2v", prompt: "x" },
       credentials: { apiKey: "novita-key" },
       log: null,
@@ -269,15 +303,14 @@ test("handleVideoGeneration returns 502 when the Novita task FAILED", async () =
     assert.equal(result.error, "content policy violation");
   } finally {
     globalThis.fetch = originalFetch;
-    globalThis.setTimeout = originalSetTimeout;
+    timer.mock.restore();
   }
 });
 
 test("handleVideoGeneration returns 504 when the Novita task never completes", async () => {
   const originalFetch = globalThis.fetch;
-  const originalSetTimeout = globalThis.setTimeout;
   const originalNow = Date.now;
-  globalThis.setTimeout = immediateTimeout;
+  const timer = test.mock.method(globalThis, "setTimeout", immediateTimeout);
 
   let nowCalls = 0;
   Date.now = () => {
@@ -285,7 +318,7 @@ test("handleVideoGeneration returns 504 when the Novita task never completes", a
     return nowCalls <= 2 ? 1000 : 1_000_000;
   };
 
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     const stringUrl = String(url);
     if (stringUrl === SUBMIT_URL) {
       return jsonResponse({ task_id: "novita-stuck" });
@@ -297,7 +330,7 @@ test("handleVideoGeneration returns 504 when the Novita task never completes", a
   };
 
   try {
-    const result = await handleVideoGeneration({
+    const result = await runVideoRequest({
       body: {
         model: "novita/wan-t2v",
         prompt: "x",
@@ -313,7 +346,7 @@ test("handleVideoGeneration returns 504 when the Novita task never completes", a
     assert.match(result.error, /timed out/);
   } finally {
     globalThis.fetch = originalFetch;
-    globalThis.setTimeout = originalSetTimeout;
+    timer.mock.restore();
     Date.now = originalNow;
   }
 });
