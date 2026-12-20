@@ -20,7 +20,7 @@ const { PROVIDER_ORDER, PROVIDER_LABEL } = constants;
 
 const OPTS = { providerOrder: PROVIDER_ORDER, providerLabels: PROVIDER_LABEL };
 
-function ids(conns) {
+function ids(conns: readonly { id: string }[]) {
   return conns.map((c) => c.id);
 }
 
@@ -31,7 +31,8 @@ test("quota-order: provider rank dominates account status (group slot is fixed)"
   const okAntigravity = { id: "a", provider: "antigravity", name: "Ag" };
   const criticalCodex = { id: "c", provider: "codex", name: "Cx" };
   // accountCompare that would put codex first if provider rank were ignored:
-  const criticalFirst = (x, y) =>
+  type Account = typeof okAntigravity | typeof criticalCodex;
+  const criticalFirst = (x: Account, y: Account) =>
     (x.provider === "codex" ? 0 : 1) - (y.provider === "codex" ? 0 : 1);
 
   const sorted = [criticalCodex, okAntigravity].sort((a, b) =>
@@ -41,11 +42,12 @@ test("quota-order: provider rank dominates account status (group slot is fixed)"
 });
 
 test("quota-order: accountCompare orders accounts within the same provider group", () => {
-  const a = { id: "a", provider: "codex", name: "Acct A" };
-  const b = { id: "b", provider: "codex", name: "Acct B" };
+  const a = { id: "a", provider: "codex", name: "Acct A" } as const;
+  const b = { id: "b", provider: "codex", name: "Acct B" } as const;
   // b is "critical" (rank 0), a is "ok" (rank 2) via the injected comparator.
   const statusOf = { a: 2, b: 0 };
-  const criticalFirst = (x, y) => statusOf[x.id] - statusOf[y.id];
+  type Account = typeof a | typeof b;
+  const criticalFirst = (x: Account, y: Account) => statusOf[x.id] - statusOf[y.id];
 
   const sorted = [a, b].sort((x, y) =>
     compareQuotaConnections(x, y, { ...OPTS, accountCompare: criticalFirst })
@@ -116,8 +118,9 @@ test("quota-order: full grid end-to-end keeps group slots fixed while ordering a
     { id: "ag2", provider: "antigravity", name: "Ag Two" },
   ];
   // codex-crit is critical, everything else ok.
-  const statusOf = { "cx-crit": 0 };
-  const criticalFirst = (x, y) => (statusOf[x.id] ?? 2) - (statusOf[y.id] ?? 2);
+  const statusOf: Partial<Record<string, number>> = { "cx-crit": 0 };
+  type Account = (typeof conns)[number];
+  const criticalFirst = (x: Account, y: Account) => (statusOf[x.id] ?? 2) - (statusOf[y.id] ?? 2);
 
   const sorted = [...conns].sort((a, b) =>
     compareQuotaConnections(a, b, { ...OPTS, accountCompare: criticalFirst })
