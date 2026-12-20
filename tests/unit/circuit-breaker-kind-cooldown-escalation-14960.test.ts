@@ -13,6 +13,8 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
+
 import { CircuitBreaker } from "../../src/shared/utils/circuitBreaker.ts";
 import { providerCircuitOpenResponse } from "../../open-sse/utils/error.ts";
 
@@ -87,13 +89,19 @@ test("kindless failures keep using the escalated base resetTimeout (#14960)", ()
 });
 
 test("providerCircuitOpenResponse surfaces failure_kind when provided (#14960)", async () => {
+  const circuitResponse = z.object({
+    error: z.object({
+      code: z.literal("provider_circuit_open"),
+      failure_kind: z.string().optional(),
+    }),
+  });
   const res = providerCircuitOpenResponse("glm", 60, "quota_exhausted");
   assert.equal(res.status, 503);
-  const body = JSON.parse(await res.text());
-  assert.equal(body.error.code, "provider_circuit_open");
+  const body = circuitResponse.parse(await res.json());
   assert.equal(body.error.failure_kind, "quota_exhausted");
 
   const legacy = providerCircuitOpenResponse("glm", 60);
-  const legacyBody = JSON.parse(await legacy.text());
+  assert.equal(legacy.status, 503);
+  const legacyBody = circuitResponse.parse(await legacy.json());
   assert.equal(legacyBody.error.failure_kind, undefined);
 });
