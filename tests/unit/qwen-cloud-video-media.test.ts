@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,30 +12,44 @@ const { handleVideoGeneration } = await import("../../open-sse/handlers/videoGen
 const { resolveAlibabaProviderMediaBaseUrl } =
   await import("../../src/shared/constants/alibabaProviderRegions.ts");
 
-function jsonResponse(body, status = 200) {
+function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json" },
   });
 }
 
-function immediateTimeout(callback, _ms, ...args) {
+function assertRecord(value: unknown): asserts value is Record<string, unknown> {
+  assert.ok(value !== null && typeof value === "object" && !Array.isArray(value));
+}
+
+function assertBadRequest(result: unknown, pattern: RegExp) {
+  assertRecord(result);
+  assert.equal(result.status, 400);
+  assert.ok(typeof result.error === "string");
+  assert.match(result.error, pattern);
+}
+
+function immediateTimeout<T extends unknown[]>(
+  callback: (...args: T) => void,
+  _ms: number,
+  ...args: T
+) {
   if (typeof callback === "function") callback(...args);
   return 0;
 }
 
-async function captureQwenCloudRequest(body, region = "global-sg") {
+async function captureQwenCloudRequest(body: Record<string, unknown>, region = "global-sg") {
   const originalFetch = globalThis.fetch;
-  const originalSetTimeout = globalThis.setTimeout;
-  let captured;
+  let request: { url: string; headers: Headers; body: unknown } | undefined;
 
-  globalThis.setTimeout = immediateTimeout;
-  globalThis.fetch = async (url, options = {}) => {
+  const timer = mock.method(globalThis, "setTimeout", immediateTimeout);
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], options: RequestInit = {}) => {
     const stringUrl = String(url);
     if (stringUrl.endsWith("/services/aigc/video-generation/video-synthesis")) {
-      captured = {
+      request = {
         url: stringUrl,
-        headers: options.headers,
+        headers: new Headers(options.headers),
         body: JSON.parse(String(options.body || "{}")),
       };
       return jsonResponse({ output: { task_id: "qwen-cloud-task", task_status: "PENDING" } });
@@ -60,10 +74,16 @@ async function captureQwenCloudRequest(body, region = "global-sg") {
       },
       log: null,
     });
-    return { captured, result };
+    assert.ok(request);
+    const payload = request.body;
+    assertRecord(payload);
+    const { input, parameters } = payload;
+    assertRecord(input);
+    assertRecord(parameters);
+    return { captured: { ...request, body: { input, parameters } }, result };
   } finally {
     globalThis.fetch = originalFetch;
-    globalThis.setTimeout = originalSetTimeout;
+    timer.mock.restore();
   }
 }
 
@@ -131,7 +151,7 @@ test("Qwen Cloud HappyHorse I2V uses Qwen Cloud credentials and endpoint", async
     captured.url,
     "https://dashscope-intl.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis"
   );
-  assert.equal(captured.headers.Authorization, "Bearer qwen-cloud-key");
+  assert.equal(captured.headers.get("authorization"), "Bearer qwen-cloud-key");
   assert.deepEqual(captured.body.input.media, [
     { type: "first_frame", url: "https://cdn.example.com/horse.png" },
   ]);
@@ -241,7 +261,7 @@ test("Qwen Cloud media-specific models reject missing required inputs locally", 
     ["wan2.7-i2v", /image input is required/i],
     ["wan2.7-r2v-2026-06-12", /reference image or video input is required/i],
     ["wan2.7-videoedit", /video input is required/i],
-  ]) {
+  ] as const) {
     const result = await handleVideoGeneration({
       body: {
         model: `qwen-cloud/${model}`,
@@ -252,8 +272,7 @@ test("Qwen Cloud media-specific models reject missing required inputs locally", 
     });
 
     assert.equal(result.success, false);
-    assert.equal(result.status, 400);
-    assert.match(result.error, errorPattern);
+    assertBadRequest(result, errorPattern);
   }
 });
 
@@ -275,8 +294,6 @@ test("Qwen provider prefixes cannot cross their registered model lists", async (
     log: null,
   });
 
-  assert.equal(qwenCloudResult.status, 400);
-  assert.match(qwenCloudResult.error, /unsupported qwen-cloud video model/i);
-  assert.equal(tokenPlanResult.status, 400);
-  assert.match(tokenPlanResult.error, /unsupported qwen-cloud-token-plan video model/i);
+  assertBadRequest(qwenCloudResult, /unsupported qwen-cloud video model/i);
+  assertBadRequest(tokenPlanResult, /unsupported qwen-cloud-token-plan video model/i);
 });
