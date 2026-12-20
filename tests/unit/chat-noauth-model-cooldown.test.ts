@@ -1,5 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 
 import { createChatPipelineHarness } from "../integration/_chatPipelineHarness.ts";
 
@@ -101,7 +102,7 @@ test("with the wait disabled, a locked model answers 429 with a Retry-After, not
   };
 
   const response = await handleChat(buildRequest({ body: chatBody("no wait configured") }));
-  const body = (await response.json()) as { error: { code: string } };
+  const body = z.object({ error: z.object({ code: z.string() }) }).parse(await response.json());
 
   assert.equal(response.status, 429);
   assert.equal(body.error.code, "model_cooldown");
@@ -192,7 +193,7 @@ test(
       await settingsDb.updateSettings({ requestRetry: 3, maxRetryIntervalSec: 10 });
       let noAuthCalls = 0;
       let keyedCalls = 0;
-      globalThis.fetch = async (url) => {
+      globalThis.fetch = async (url: RequestInfo | URL) => {
         if (new URL(String(url)).hostname === "oai.aihorde.net") {
           noAuthCalls += 1;
           return new Response("{}", { status: 502 });
@@ -217,7 +218,9 @@ test(
       assert.equal(response.status, 200);
       assert.equal(keyedCalls, 1);
       assert.equal(noAuthCalls, 0, "the locked member isn't dialled");
-      const body = await response.json();
+      const body = z
+        .object({ choices: z.array(z.object({ message: z.object({ content: z.string() }) })) })
+        .parse(await response.json());
       assert.equal(body.choices[0].message.content, "served by the second member");
     } finally {
       t.mock.timers.reset();
