@@ -527,11 +527,7 @@ function resolveContextLength(rec: Record<string, unknown>): number {
   return CHATPLAYGROUND_DEFAULT_CONTEXT;
 }
 
-/**
- * Build a full ChatPlaygroundModel from one live /api/models item. Returns null
- * for unusable rows (missing botId, non-chat group).
- */
-function buildCatalogModel(item: unknown, seen: Set<string>): ChatPlaygroundModel | null {
+function parseChatModelRow(item: unknown, seen: Set<string>) {
   if (!item || typeof item !== "object") return null;
   const rec = item as Record<string, unknown>;
   const botId = trimmedString(rec.botId);
@@ -541,6 +537,17 @@ function buildCatalogModel(item: unknown, seen: Set<string>): ChatPlaygroundMode
   const modelName = trimmedString(rec.modelName) || botId;
   const name = trimmedString(rec.displayName) || modelName;
   const provider = trimmedString(rec.provider);
+  return { rec, botId, modelName, name, provider };
+}
+
+/**
+ * Build a full ChatPlaygroundModel from one live /api/models item. Returns null
+ * for unusable rows (missing botId, non-chat group).
+ */
+function buildCatalogModel(item: unknown, seen: Set<string>): ChatPlaygroundModel | null {
+  const row = parseChatModelRow(item, seen);
+  if (!row) return null;
+  const { rec, botId, modelName, name, provider } = row;
   const endpointHint = trimmedString(rec.endpoint).toLowerCase();
   const endpoint = resolveChatPlaygroundEndpoint({
     endpoint: endpointHint || undefined,
@@ -639,15 +646,9 @@ function parseDiscoveryItem(
   item: unknown,
   seen: Set<string>
 ): { id: string; name: string; owned_by: string; provider?: string } | null {
-  if (!item || typeof item !== "object") return null;
-  const rec = item as Record<string, unknown>;
-  const botId = trimmedString(rec.botId);
-  if (!botId || seen.has(botId)) return null;
-  if (rec.group && rec.group !== "chat") return null;
-  seen.add(botId);
-  const modelName = trimmedString(rec.modelName) || botId;
-  const name = trimmedString(rec.displayName) || modelName;
-  const provider = trimmedString(rec.provider);
+  const row = parseChatModelRow(item, seen);
+  if (!row) return null;
+  const { botId, name, provider } = row;
   const entry: { id: string; name: string; owned_by: string; provider?: string } = {
     id: botId,
     name,

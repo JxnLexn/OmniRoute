@@ -691,6 +691,33 @@ test("ChatPlayground — discovery models parser", () => {
   assert.equal(parsed[1].id, "claude-sonnet-5-5");
 });
 
+test("ChatPlayground keeps the first usable row per trimmed ID in both catalogs", async (t) => {
+  const rows = [
+    null,
+    { botId: " " },
+    { botId: "alpha", group: "audio" },
+    { botId: " alpha ", displayName: " ", modelName: " Alpha ", provider: " Acme " },
+    { botId: "alpha", displayName: "Duplicate" },
+    { botId: " beta ", modelName: " ", provider: " " },
+  ];
+  assert.deepEqual(parseChatPlaygroundDiscoveryModels(rows), [
+    { id: "alpha", name: "Alpha", owned_by: "chatplayground", provider: "Acme" },
+    { id: "beta", name: "beta", owned_by: "chatplayground" },
+  ]);
+
+  clearChatPlaygroundCatalogCache();
+  t.after(clearChatPlaygroundCatalogCache);
+  t.mock.method(globalThis, "fetch", async () => Response.json(rows));
+  const models = await fetchChatPlaygroundModels();
+  assert.deepEqual(
+    models.map(({ id, name, modelName, provider }) => ({ id, name, modelName, provider })),
+    [
+      { id: "alpha", name: "Alpha", modelName: "Alpha", provider: "Acme" },
+      { id: "beta", name: "beta", modelName: "beta", provider: undefined },
+    ]
+  );
+});
+
 test("ChatPlayground — dynamic catalog: live fetch, parse, cache", async () => {
   clearChatPlaygroundCatalogCache();
   const originalFetch = globalThis.fetch;
