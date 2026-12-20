@@ -45,6 +45,7 @@ test("shadow response drain consumes all chunks without cloning or accumulating 
 
   await drainShadowResponse(response);
   assert.equal(pulled, chunks);
+  assert.equal(response.body?.locked, false);
   assert.equal(response.bodyUsed, true);
 });
 
@@ -57,6 +58,7 @@ test("shadow body reader errors are best-effort", async () => {
     })
   );
   await assert.doesNotReject(drainShadowResponse(response));
+  assert.equal(response.body?.locked, false);
 });
 
 test("scheduled shadow routing consumes the original stream, not a tee", async () => {
