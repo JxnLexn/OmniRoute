@@ -3,6 +3,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
+
+const catalogResponse = z.object({
+  source: z.enum(["api", "local_catalog"]),
+  models: z.array(z.object({ id: z.string().min(1) })),
+  warning: z.string().optional(),
+});
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-nara-14748-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -10,6 +17,17 @@ process.env.DATA_DIR = TEST_DATA_DIR;
 const core = await import("../../src/lib/db/core.ts");
 const providersDb = await import("../../src/lib/db/providers.ts");
 const modelsRoute = await import("../../src/app/api/providers/[id]/models/route.ts");
+
+async function createNaraConnection(name: string) {
+  const connection = await providersDb.createProviderConnection({
+    provider: "nara",
+    authType: "apikey",
+    name,
+    apiKey: "nara-test-key",
+  });
+  assert.ok(connection, "Expected a Nara test connection");
+  return connection;
+}
 
 async function resetStorage() {
   core.resetDbInstance();
@@ -25,12 +43,7 @@ test.after(() => {
 });
 
 test("#14748 NaraRouter import fetches every model from its live catalog", async () => {
-  const connection = await providersDb.createProviderConnection({
-    provider: "nara",
-    authType: "apikey",
-    name: "nara-live-catalog",
-    apiKey: "nara-test-key",
-  });
+  const connection = await createNaraConnection("nara-live-catalog");
 
   const upstreamModels = [
     { id: "agnes-2.0-flash" },
@@ -42,7 +55,7 @@ test("#14748 NaraRouter import fetches every model from its live catalog", async
   ];
   const originalFetch = globalThis.fetch;
   const requestedUrls: string[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     requestedUrls.push(String(url));
     return Response.json({ object: "list", data: upstreamModels });
   };
@@ -52,12 +65,12 @@ test("#14748 NaraRouter import fetches every model from its live catalog", async
       new Request(`http://localhost/api/providers/${connection.id}/models?refresh=true`),
       { params: { id: connection.id } }
     );
-    const body = await response.json();
+    const body = catalogResponse.parse(await response.json());
 
     assert.equal(response.status, 200);
     assert.equal(body.source, "api");
     assert.deepEqual(
-      body.models.map((model: { id: string }) => model.id),
+      body.models.map((model) => model.id),
       upstreamModels.map(({ id }) => id)
     );
     assert.ok(requestedUrls.includes("https://router.bynara.id/v1/models"));
@@ -67,16 +80,11 @@ test("#14748 NaraRouter import fetches every model from its live catalog", async
 });
 
 test("NaraRouter model import falls back to its seed when live discovery fails", async () => {
-  const connection = await providersDb.createProviderConnection({
-    provider: "nara",
-    authType: "apikey",
-    name: "nara-catalog-fallback",
-    apiKey: "nara-test-key",
-  });
+  const connection = await createNaraConnection("nara-catalog-fallback");
 
   const originalFetch = globalThis.fetch;
   const requestedUrls: string[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     requestedUrls.push(String(url));
     return new Response("bad gateway", { status: 502 });
   };
@@ -86,7 +94,7 @@ test("NaraRouter model import falls back to its seed when live discovery fails",
       new Request(`http://localhost/api/providers/${connection.id}/models?refresh=true`),
       { params: { id: connection.id } }
     );
-    const body = await response.json();
+    const body = catalogResponse.parse(await response.json());
 
     assert.equal(response.status, 200);
     assert.equal(body.source, "local_catalog");
@@ -98,16 +106,11 @@ test("NaraRouter model import falls back to its seed when live discovery fails",
 });
 
 test("NaraRouter model import falls back when the live catalog is malformed", async () => {
-  const connection = await providersDb.createProviderConnection({
-    provider: "nara",
-    authType: "apikey",
-    name: "nara-malformed-catalog",
-    apiKey: "nara-test-key",
-  });
+  const connection = await createNaraConnection("nara-malformed-catalog");
 
   const originalFetch = globalThis.fetch;
   const requestedUrls: string[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     requestedUrls.push(String(url));
     return new Response("{", { status: 200 });
   };
@@ -118,10 +121,11 @@ test("NaraRouter model import falls back when the live catalog is malformed", as
       { params: { id: connection.id } }
     );
 
-    const body = await response.json();
+    const body = catalogResponse.parse(await response.json());
 
     assert.equal(response.status, 200);
     assert.equal(body.source, "local_catalog");
+    assert.ok(body.warning);
     assert.match(body.warning, /API unavailable/);
     assert.deepEqual(requestedUrls, [
       "https://router.bynara.id/v1/models",
@@ -134,16 +138,11 @@ test("NaraRouter model import falls back when the live catalog is malformed", as
 });
 
 test("NaraRouter model discovery continues after a non-safe fetch error", async () => {
-  const connection = await providersDb.createProviderConnection({
-    provider: "nara",
-    authType: "apikey",
-    name: "nara-nonsafe-continue",
-    apiKey: "nara-test-key",
-  });
+  const connection = await createNaraConnection("nara-nonsafe-continue");
 
   const originalFetch = globalThis.fetch;
   const requestedUrls: string[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     const target = String(url);
     requestedUrls.push(target);
     if (target === "https://router.bynara.id/v1/models") {
@@ -166,12 +165,12 @@ test("NaraRouter model discovery continues after a non-safe fetch error", async 
       new Request(`http://localhost/api/providers/${connection.id}/models?refresh=true`),
       { params: { id: connection.id } }
     );
-    const body = await response.json();
+    const body = catalogResponse.parse(await response.json());
 
     assert.equal(response.status, 200);
     assert.equal(body.source, "api");
     assert.deepEqual(
-      body.models.map((model: { id: string }) => model.id),
+      body.models.map((model) => model.id),
       ["nara-recovered-model"]
     );
     assert.ok(
