@@ -16,13 +16,12 @@ test.afterEach(() => {
 });
 
 function headerValue(init: RequestInit | undefined, name: string): string | undefined {
-  const headers = (init?.headers || {}) as Record<string, string>;
-  return headers[name];
+  return new Headers(init?.headers).get(name) ?? undefined;
 }
 
 test("#4401 firecrawl validator probes the scrape endpoint with Bearer auth and accepts a 200", async () => {
   const calls: { url: string; init: RequestInit }[] = [];
-  globalThis.fetch = async (url, init = {}) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     calls.push({ url: String(url), init });
     return new Response(JSON.stringify({ success: true, data: {} }), { status: 200 });
   };
@@ -39,7 +38,7 @@ test("#4401 firecrawl validator probes the scrape endpoint with Bearer auth and 
 
 test("#4401 jina-reader validator probes r.jina.ai with Bearer auth and accepts a 200", async () => {
   const calls: { url: string; init: RequestInit }[] = [];
-  globalThis.fetch = async (url, init = {}) => {
+  globalThis.fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     calls.push({ url: String(url), init });
     return new Response("# Example\n", { status: 200 });
   };
@@ -68,7 +67,7 @@ test("#4401 webFetch validators map 401/403 to an invalid-key error, not 'not su
 
 test("#4401 firecrawl validator keeps a custom base URL on /v1/scrape", async () => {
   const calls: { url: string }[] = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     calls.push({ url: String(url) });
     return new Response(JSON.stringify({ success: true, data: {} }), { status: 200 });
   };
