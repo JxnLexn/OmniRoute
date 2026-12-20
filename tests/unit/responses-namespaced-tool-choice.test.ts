@@ -1,5 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {
+  collectFlatToolNames,
+  flattenNamespaceToolName,
+} from "../../open-sse/translator/request/openai-responses/namespaceFlatten.ts";
 
 const { openaiResponsesToOpenAIRequest } =
   await import("../../open-sse/translator/request/openai-responses.ts");
@@ -128,4 +132,58 @@ test("allowed_tools entries with a namespace resolve to the flattened wire name"
 
   assert.equal(result.tool_choice, "required");
   assert.deepEqual(toolNames(result), ["multi_agent_v1__spawn_agent"]);
+});
+
+test("forced tool choice follows the declared wire name at and beyond the Chat length limit", () => {
+  const namespace = "catalog";
+  for (const length of [64, 65]) {
+    const name = "x".repeat(length - namespace.length - 2);
+    const result = translate({
+      tools: [
+        {
+          type: "namespace",
+          name: namespace,
+          tools: [{ type: "function", name, parameters: { type: "object" } }],
+        },
+      ],
+      tool_choice: { type: "function", namespace, name },
+    });
+    const names = toolNames(result);
+    assert.equal(names.length, 1);
+    assert.equal(names[0].length, 64);
+    assert.ok(names[0].startsWith("catalog__"));
+    if (length === 64) assert.equal(names[0], namespace + "__" + name);
+    assert.deepEqual(result.tool_choice, { type: "function", function: { name: names[0] } });
+  }
+});
+
+test("an already qualified tool choice keeps its original prefix", () => {
+  const name = "catalog__lookup";
+  const result = translate({
+    tools: [
+      {
+        type: "namespace",
+        name: "suite",
+        tools: [{ type: "function", name, parameters: { type: "object" } }],
+      },
+    ],
+    tool_choice: { type: "function", namespace: "suite", name },
+  });
+  assert.deepEqual(toolNames(result), [name]);
+  assert.deepEqual(result.tool_choice, { type: "function", function: { name } });
+});
+
+test("only usable top-level names force qualification in the default namespace", () => {
+  const names = collectFlatToolNames([
+    null,
+    { type: "function", function: { name: " lookup " } },
+    { type: "custom", name: " edit " },
+    { type: "namespace", name: "search" },
+    { name: " " },
+    { name: 7 },
+  ]);
+  assert.deepEqual(names, new Set(["lookup", "edit"]));
+  assert.equal(flattenNamespaceToolName("functions", "lookup", names), "functions__lookup");
+  assert.equal(flattenNamespaceToolName("functions", "search", names), "search");
+  assert.equal(flattenNamespaceToolName("", "lookup", names), "lookup");
 });
