@@ -333,3 +333,28 @@ test("Kimi Code discovery maps K3.1 Pro metadata", () => {
     },
   ]);
 });
+
+test("K3.1 effort parsing accepts mixed-case coding prefixes and preserves the highspeed model", () => {
+  assert.deepEqual(splitKimiCodingEffortVariant("kimi-coding-apikey", `KmCa/${K31_HS}-MaX`), {
+    wireModel: CODING_K31_HS,
+    effort: "max",
+  });
+  assert.deepEqual(splitKimiCodingEffortVariant("kimi-coding", `KIMI-CODING/${CODING_K31}-HIGH`), {
+    wireModel: CODING_K31,
+    effort: "high",
+  });
+  assert.equal(splitKimiCodingEffortVariant("kimi-coding", `kmc/${CODING_K31}`), null);
+});
+
+test("K3.1 aliases do not cross provider boundaries or resolve invented variants", () => {
+  assert.equal(splitKimiCodingEffortVariant("moonshot", `${K31}-high`), null);
+  for (const id of [
+    `other/${K31}-high`,
+    `kmc/kmc/${K31}-high`,
+    `${K31}-unknown-high`,
+    `${K31}-high-low`,
+    `${K31}-unsupported`,
+  ]) {
+    assert.equal(splitKimiCodingEffortVariant("kimi-coding", id), null, id);
+  }
+});
