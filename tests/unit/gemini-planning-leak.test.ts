@@ -41,6 +41,13 @@ describe("Part C - Antigravity Gemini planning-JSON leak stripping", () => {
     assert.equal(splitLeadingJsonObject("plain text"), undefined);
   });
 
+  it("keeps a non-string thought and the text that follows it visible", () => {
+    for (const thought of [null, 0, false, ["plan"], { text: "plan" }]) {
+      const text = JSON.stringify({ thought }) + "Answer";
+      assert.deepEqual(consumePlanningLeak(text), { kind: "plain", visibleText: text });
+    }
+  });
+
   it("consumePlanningLeak handles complete leak, incomplete buffer, and plain text", () => {
     const leak = consumePlanningLeak('{"thought":"planning..."}\nVisible text', false);
     assert.deepEqual(leak, { kind: "leak", visibleText: "\nVisible text" });

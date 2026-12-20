@@ -136,8 +136,8 @@ function classifyUnclosedObject(text: string, isFinal: boolean): BufferedPlannin
 /** A root object whose only key is a string `thought` (a leaked planning artifact). */
 function isSolitaryThought(parsed: unknown): boolean {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
-  const record = parsed as Record<string, unknown>;
-  return typeof record.thought === "string" && Object.keys(record).length === 1;
+  if (!("thought" in parsed) || typeof parsed.thought !== "string") return false;
+  return Object.keys(parsed).length === 1;
 }
 
 /** Strip a solitary thought object only when visible text follows it. */
