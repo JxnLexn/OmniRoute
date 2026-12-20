@@ -15,48 +15,52 @@ export type DetectedReasoningControl = {
   endpointFingerprint: string;
 };
 
+function isJsonRecord(value: unknown): value is JsonRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isModelBackend(entry: [string, unknown]): entry is [string, string] {
+  const [modelId, backend] = entry;
+  return (
+    modelId.length > 0 &&
+    typeof backend === "string" &&
+    REASONING_CONTROL_DETECTED_BACKENDS.has(backend)
+  );
+}
+
 export function normalizeDetectedReasoningControl(
   value: unknown
 ): DetectedReasoningControl | undefined {
-  const record =
-    value && typeof value === "object" && !Array.isArray(value) ? (value as JsonRecord) : null;
+  if (!isJsonRecord(value)) return undefined;
   if (
-    record?.mode !== "chat-template" ||
-    record.source !== REASONING_CONTROL_DETECTION_SOURCE ||
-    record.detectorVersion !== REASONING_CONTROL_DETECTOR_VERSION ||
-    typeof record.observedAt !== "string" ||
-    !record.observedAt ||
-    typeof record.endpointFingerprint !== "string" ||
-    !record.endpointFingerprint
+    value.mode !== "chat-template" ||
+    value.source !== REASONING_CONTROL_DETECTION_SOURCE ||
+    value.detectorVersion !== REASONING_CONTROL_DETECTOR_VERSION ||
+    typeof value.observedAt !== "string" ||
+    !value.observedAt ||
+    typeof value.endpointFingerprint !== "string" ||
+    !value.endpointFingerprint
   ) {
     return undefined;
   }
 
-  const modelBackends =
-    record.modelBackends &&
-    typeof record.modelBackends === "object" &&
-    !Array.isArray(record.modelBackends)
-      ? Object.entries(record.modelBackends as JsonRecord)
-      : [];
+  const backends = value.modelBackends;
+  if (!isJsonRecord(backends)) return undefined;
+  const modelBackends = Object.entries(backends);
   if (
     modelBackends.length === 0 ||
     modelBackends.length > REASONING_CONTROL_MAX_MODELS ||
-    modelBackends.some(
-      ([modelId, backend]) =>
-        modelId.length === 0 ||
-        typeof backend !== "string" ||
-        !REASONING_CONTROL_DETECTED_BACKENDS.has(backend)
-    )
+    !modelBackends.every(isModelBackend)
   ) {
     return undefined;
   }
 
   return {
     mode: "chat-template",
-    modelBackends: Object.fromEntries(modelBackends) as Record<string, string>,
+    modelBackends: Object.fromEntries(modelBackends),
     source: REASONING_CONTROL_DETECTION_SOURCE,
     detectorVersion: REASONING_CONTROL_DETECTOR_VERSION,
-    observedAt: record.observedAt,
-    endpointFingerprint: record.endpointFingerprint,
+    observedAt: value.observedAt,
+    endpointFingerprint: value.endpointFingerprint,
   };
 }
