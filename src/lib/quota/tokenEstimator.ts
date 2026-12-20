@@ -33,6 +33,29 @@ export function estimateStringTokens(text: string): number {
   return Math.ceil(text.length / CHARS_PER_TOKEN);
 }
 
+function estimateTextParts(parts: unknown): number {
+  if (!Array.isArray(parts)) return 0;
+  let tokens = 0;
+  for (const part of parts) {
+    if (!part || typeof part !== "object") continue;
+    const text = (part as Record<string, unknown>).text;
+    if (typeof text === "string") tokens += estimateStringTokens(text);
+  }
+  return tokens;
+}
+
+function estimateMessageTokens(messages: unknown): number {
+  if (!Array.isArray(messages)) return 0;
+  let tokens = 0;
+  for (const msg of messages) {
+    if (!msg || typeof msg !== "object") continue;
+    const content = (msg as Record<string, unknown>).content;
+    tokens +=
+      typeof content === "string" ? estimateStringTokens(content) : estimateTextParts(content);
+  }
+  return tokens;
+}
+
 /**
  * Estimate the token cost of an OpenAI-style chat body.
  * Accepts both `messages` (chat.completions) and `input` (Responses API).
@@ -48,34 +71,7 @@ export function estimateChatTokenCost(
     };
   }
 
-  let inputTokens = 0;
-
-  const messages = body.messages;
-  if (Array.isArray(messages)) {
-    for (const msg of messages) {
-      if (!msg || typeof msg !== "object") continue;
-      const content = (msg as Record<string, unknown>).content;
-      if (typeof content === "string") {
-        inputTokens += estimateStringTokens(content);
-      } else if (Array.isArray(content)) {
-        for (const part of content) {
-          if (part && typeof part === "object") {
-            const text = (part as Record<string, unknown>).text;
-            if (typeof text === "string") inputTokens += estimateStringTokens(text);
-          }
-        }
-      }
-    }
-  }
-
-  const input = body.input;
-  if (Array.isArray(input)) {
-    for (const item of input) {
-      if (!item || typeof item !== "object") continue;
-      const text = (item as Record<string, unknown>).text;
-      if (typeof text === "string") inputTokens += estimateStringTokens(text);
-    }
-  }
+  let inputTokens = estimateMessageTokens(body.messages) + estimateTextParts(body.input);
 
   if (typeof body.system === "string") {
     inputTokens += estimateStringTokens(body.system);

@@ -81,3 +81,29 @@ test("estimateChatTokenCost: never throws on malformed bodies", () => {
     assert.ok(cost.totalTokens >= 0);
   }
 });
+
+test("estimateChatTokenCost rounds each text part before combining both request formats", () => {
+  const cost = estimateChatTokenCost({
+    messages: [
+      null,
+      "ignored",
+      { content: "a" },
+      { content: [null, { text: "b" }, { text: "c" }, { text: 10 }, "ignored"] },
+    ],
+    input: [{ text: "d" }, { text: "12345" }, { content: "ignored" }, false],
+    system: "e",
+    max_tokens: 2.5,
+    max_completion_tokens: 100,
+  });
+  assert.deepEqual(cost, { inputTokens: 7, outputTokens: 3, totalTokens: 11 });
+});
+
+test("estimateChatTokenCost ignores non-array inputs and non-text message content", () => {
+  const cost = estimateChatTokenCost({
+    messages: [{ content: { text: "ignored" } }, { content: false }, {}],
+    input: "ignored",
+    max_tokens: 0,
+    max_completion_tokens: 200,
+  });
+  assert.deepEqual(cost, { inputTokens: 0, outputTokens: 1024, totalTokens: 1024 });
+});
