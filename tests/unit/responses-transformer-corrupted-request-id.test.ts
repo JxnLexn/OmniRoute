@@ -6,23 +6,26 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { createResponsesApiTransformStream } = await import(
-  "../../open-sse/transformer/responsesTransformer.ts"
-);
+const { createResponsesApiTransformStream } =
+  await import("../../open-sse/transformer/responsesTransformer.ts");
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-async function runTransformStream(chunks, logger = null) {
+async function runTransformStream(
+  chunks: readonly string[],
+  logger: ReturnType<typeof makeMockLogger>
+) {
   const stream = createResponsesApiTransformStream(logger, 3000, {});
   const writer = stream.writable.getWriter();
   const reader = stream.readable.getReader();
 
-  const output = [];
+  const output: string[] = [];
   const readerTask = (async () => {
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
+      assert.ok(value instanceof Uint8Array);
       output.push(decoder.decode(value));
     }
   })();
@@ -37,10 +40,13 @@ async function runTransformStream(chunks, logger = null) {
 }
 
 function makeMockLogger() {
-  const inputs = [];
+  const inputs: string[] = [];
   return {
     inputs,
-    logInput: (event) => inputs.push(event),
+    logInput: (event: unknown) => {
+      assert.ok(typeof event === "string");
+      return inputs.push(event);
+    },
     logOutput: () => {},
     flush: () => {},
   };
@@ -58,10 +64,11 @@ test("BUG #10223: a corrupted (>=200 char) request_id is stripped and logged", a
     logger
   );
 
-  const stripLog = logger.inputs.find(
-    (entry) => typeof entry === "string" && entry.includes("stripped corrupted request_id")
+  const stripLog = logger.inputs.find((entry) => entry.includes("stripped corrupted request_id"));
+  assert.ok(
+    stripLog,
+    "logger.logInput should be called noting the corrupted request_id was stripped"
   );
-  assert.ok(stripLog, "logger.logInput should be called noting the corrupted request_id was stripped");
   assert.match(stripLog, /\(250 chars\)/);
 });
 
@@ -76,8 +83,23 @@ test("a normal (<200 char) request_id is left untouched — no strip logged", as
     logger
   );
 
-  const stripLog = logger.inputs.find(
-    (entry) => typeof entry === "string" && entry.includes("stripped corrupted request_id")
-  );
+  const stripLog = logger.inputs.find((entry) => entry.includes("stripped corrupted request_id"));
   assert.equal(stripLog, undefined, "a normal-length request_id must never be stripped");
+});
+
+test("request ID stripping starts at exactly 200 characters", async () => {
+  const logger = makeMockLogger();
+  const chunks = [199, 200].map(
+    (length) =>
+      "data: " +
+      JSON.stringify({
+        request_id: "r".repeat(length),
+        choices: [{ index: 0, delta: { content: "Hi" } }],
+      }) +
+      "\n\n"
+  );
+  await runTransformStream(chunks, logger);
+  const notices = logger.inputs.filter((entry) => entry.includes("stripped corrupted request_id"));
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /\(200 chars\)/);
 });
