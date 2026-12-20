@@ -226,6 +226,21 @@ async function checkNode(node: {
   }
 }
 
+function recordHealthStatus(status: HealthStatus): void {
+  const prev = healthCache.get(status.nodeId);
+
+  // Log state transitions
+  if (prev && prev.isHealthy !== status.isHealthy) {
+    const emoji = status.isHealthy ? "✅" : "❌";
+    console.log(
+      LOG_PREFIX,
+      `${emoji} ${status.prefix} is now ${status.isHealthy ? "healthy" : "unhealthy"}${status.lastError ? ` (${status.lastError})` : ""} [${status.responseTimeMs}ms]`
+    );
+  }
+
+  healthCache.set(status.nodeId, status);
+}
+
 /** Single sweep: check all local provider_nodes in parallel. */
 export async function sweep(): Promise<void> {
   const state = getLHCState();
@@ -263,19 +278,7 @@ export async function sweep(): Promise<void> {
 
     for (const result of results) {
       if (result.status === "fulfilled") {
-        const status = result.value;
-        const prev = healthCache.get(status.nodeId);
-
-        // Log state transitions
-        if (prev && prev.isHealthy !== status.isHealthy) {
-          const emoji = status.isHealthy ? "✅" : "❌";
-          console.log(
-            LOG_PREFIX,
-            `${emoji} ${status.prefix} is now ${status.isHealthy ? "healthy" : "unhealthy"}${status.lastError ? ` (${status.lastError})` : ""} [${status.responseTimeMs}ms]`
-          );
-        }
-
-        healthCache.set(status.nodeId, status);
+        recordHealthStatus(result.value);
       }
     }
   } finally {
