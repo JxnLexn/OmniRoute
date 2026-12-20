@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 
 // Regression guards for v3.8.8 Playground screen fixes (Phase 4).
 const root = join(import.meta.dirname, "../..");
@@ -60,10 +61,15 @@ test("playground build: wizard with 3 modes reusing editors; BuildTab keeps hand
 });
 
 test("playground build i18n: playground.build keys present with en/pt parity", () => {
-  const en = JSON.parse(read("src/i18n/messages/en.json"));
-  const pt = JSON.parse(read("src/i18n/messages/pt-BR.json"));
-  const ek = Object.keys(en.playground?.build ?? {});
-  const pk = Object.keys(pt.playground?.build ?? {});
-  assert.ok(ek.length >= 10, `expected >=10 build keys, got ${ek.length}`);
-  assert.deepEqual(ek.sort(), pk.sort(), "en/pt-BR playground.build keys must match");
+  const messages = z.object({
+    playground: z.object({ build: z.record(z.string(), z.string()) }),
+  });
+  function buildKeys(locale: "en" | "pt-BR") {
+    const raw = read(`src/i18n/messages/${locale}.json`);
+    return Object.keys(messages.parse(JSON.parse(raw)).playground.build).sort();
+  }
+
+  const english = buildKeys("en");
+  assert.ok(english.length >= 10, `expected >=10 build keys, got ${english.length}`);
+  assert.deepEqual(english, buildKeys("pt-BR"), "en/pt-BR playground.build keys must match");
 });
