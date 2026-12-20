@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 
 /**
  * Responses → Claude streaming: a reasoning summary must reach the Claude client once,
@@ -23,7 +24,15 @@ const SUMMARY = "**Planning the next step**\n\nI need to read both files first."
 const MARKER = "Planning the next step";
 const ARGS = '{"file_path":"/x"}';
 
-function buildEvents({ doneId, withTool = true, withDeltas = true }) {
+function buildEvents({
+  doneId,
+  withTool = true,
+  withDeltas = true,
+}: {
+  doneId: string;
+  withTool?: boolean;
+  withDeltas?: boolean;
+}) {
   const summaryEvents = withDeltas
     ? [
         {
@@ -148,30 +157,58 @@ function buildEvents({ doneId, withTool = true, withDeltas = true }) {
   ];
 }
 
-function translateToClaudeBlocks(events, requestedThinking) {
+const contentBlock = z.object({
+  type: z.string(),
+  text: z.string().optional(),
+  thinking: z.string().optional(),
+});
+const blockDelta = z.object({
+  text: z.string().optional(),
+  thinking: z.string().optional(),
+  partial_json: z.string().optional(),
+});
+const eventHeader = z.looseObject({ type: z.string() });
+const blockIndex = z.number().int().nonnegative();
+interface CollectedBlock {
+  type: string;
+  text: string;
+}
+
+function translateToClaudeBlocks(
+  events: ReturnType<typeof buildEvents>,
+  requestedThinking: boolean | undefined
+) {
   const state = { ...initState(FORMATS.CLAUDE), requestedThinking };
-  const out = [];
+  const out: unknown[] = [];
   for (const event of events) {
     out.push(...(translateResponse(FORMATS.OPENAI_RESPONSES, FORMATS.CLAUDE, event, state) || []));
   }
   out.push(...(translateResponse(FORMATS.OPENAI_RESPONSES, FORMATS.CLAUDE, null, state) || []));
 
-  const blocks = new Map();
-  for (const chunk of out) {
-    if (chunk?.type === "content_block_start") {
-      const block = chunk.content_block;
-      blocks.set(chunk.index, { type: block.type, text: block.text || block.thinking || "" });
+  const blocks = new Map<number, CollectedBlock>();
+  for (const value of out) {
+    const chunk = eventHeader.parse(value);
+    if (chunk.type === "content_block_start") {
+      const block = contentBlock.parse(chunk.content_block);
+      blocks.set(blockIndex.parse(chunk.index), {
+        type: block.type,
+        text: block.text || block.thinking || "",
+      });
     }
-    if (chunk?.type === "content_block_delta") {
-      const delta = chunk.delta;
-      blocks.get(chunk.index).text += delta.text ?? delta.thinking ?? delta.partial_json ?? "";
+    if (chunk.type === "content_block_delta") {
+      const delta = blockDelta.parse(chunk.delta);
+      const index = blockIndex.parse(chunk.index);
+      const block = blocks.get(index);
+      assert.ok(block, `delta before start for block ${index}`);
+      block.text += delta.text ?? delta.thinking ?? delta.partial_json ?? "";
     }
   }
   return [...blocks.values()];
 }
 
-const copies = (text) => text.split(MARKER).length - 1;
-const ofType = (blocks, type) => blocks.filter((b) => b.type === type);
+const copies = (text: string) => text.split(MARKER).length - 1;
+const ofType = (blocks: readonly CollectedBlock[], type: string) =>
+  blocks.filter((b) => b.type === type);
 
 for (const [label, doneId] of [
   ["rotated", ROTATED_REASONING_ID],
