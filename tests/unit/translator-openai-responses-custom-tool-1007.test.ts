@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { z } from "zod";
+
 const { openaiResponsesToOpenAIRequest } =
   await import("../../open-sse/translator/request/openai-responses.ts");
 const { openaiToOpenAIResponsesResponse } =
@@ -8,22 +10,99 @@ const { openaiToOpenAIResponsesResponse } =
 const { initState } = await import("../../open-sse/translator/index.ts");
 const { FORMATS } = await import("../../open-sse/translator/formats.ts");
 
-function collectEvents(chunks, customToolNames = new Set(), toolSchemas = null) {
-  const state = initState(FORMATS.OPENAI_RESPONSES);
-  state.customToolNames = customToolNames;
-  if (toolSchemas) state.toolSchemas = toolSchemas;
-  const events = [];
+test.after(async () => {
+  const { resetDbInstance } = await import("../../src/lib/db/core.ts");
+  resetDbInstance();
+});
+
+type ToolDelta = {
+  index: number;
+  id?: string;
+  type?: "function";
+  function: { name?: string; arguments?: string };
+};
+type ToolChunk = {
+  id: string;
+  model?: string;
+  choices: {
+    index: number;
+    delta: { tool_calls: ToolDelta[] };
+    finish_reason?: "tool_calls" | null;
+  }[];
+};
+
+const toolItem = z.object({
+  type: z.string(),
+  name: z.string().optional(),
+  arguments: z.string().optional(),
+  input: z.string().optional(),
+});
+const eventBatch = z.array(
+  z.object({
+    event: z.string(),
+    data: z.object({
+      item: toolItem.optional(),
+      input: z.string().optional(),
+      response: z.object({ output: z.array(toolItem) }).optional(),
+    }),
+  })
+);
+
+function collectEvents(
+  chunks: readonly (ToolChunk | null)[],
+  customToolNames = new Set<string>(),
+  toolSchemas: ReadonlyMap<string, unknown> | null = null
+) {
+  const state = Object.assign(initState(FORMATS.OPENAI_RESPONSES), {
+    customToolNames,
+    ...(toolSchemas ? { toolSchemas } : {}),
+  });
+  const events: z.infer<typeof eventBatch> = [];
   for (const chunk of chunks) {
     const result = openaiToOpenAIResponsesResponse(chunk, state);
-    if (result) events.push(...result);
+    if (!result) continue;
+    for (const event of eventBatch.parse(result)) {
+      if (event.event === "response.output_item.done") assert.ok(event.data.item);
+      events.push(event);
+    }
   }
   return events;
 }
 
+const toolRequest = z.object({
+  tools: z
+    .array(
+      z.object({
+        type: z.string(),
+        function: z.object({ name: z.string(), parameters: z.unknown() }),
+      })
+    )
+    .min(1),
+  tool_choice: z.unknown().optional(),
+});
+const messageRequest = z.object({
+  messages: z.array(
+    z.object({
+      role: z.string(),
+      content: z.unknown(),
+      tool_call_id: z.string().optional(),
+      tool_calls: z
+        .array(
+          z.object({
+            id: z.string(),
+            type: z.string(),
+            function: z.object({ name: z.string(), arguments: z.string() }),
+          })
+        )
+        .optional(),
+    })
+  ),
+});
+
 // Request side: a Codex custom/freeform tool (type:"custom", no `parameters`) must be
 // normalized to a { input: string } function schema — NOT an empty function schema.
 test("Responses -> Chat: custom tool is normalized to a { input: string } function schema (#1007)", () => {
-  const result = openaiResponsesToOpenAIRequest(
+  const translated: unknown = openaiResponsesToOpenAIRequest(
     "gpt-5.3-codex",
     {
       input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] }],
@@ -40,7 +119,7 @@ test("Responses -> Chat: custom tool is normalized to a { input: string } functi
     {}
   );
 
-  assert.equal(Array.isArray(result.tools), true);
+  const result = toolRequest.parse(translated);
   const tool = result.tools[0];
   assert.equal(tool.type, "function");
   assert.equal(tool.function.name, "apply_patch");
@@ -55,7 +134,7 @@ test("Responses -> Chat: custom tool is normalized to a { input: string } functi
 });
 
 test("Responses -> Chat: forced custom tool_choice maps to the normalized function tool", () => {
-  const result = openaiResponsesToOpenAIRequest(
+  const translated: unknown = openaiResponsesToOpenAIRequest(
     "gpt-5.6-sol",
     {
       input: 'Call functions__exec with exactly: text("ok")',
@@ -75,6 +154,7 @@ test("Responses -> Chat: forced custom tool_choice maps to the normalized functi
     {}
   );
 
+  const result = toolRequest.parse(translated);
   assert.deepEqual(result.tool_choice, {
     type: "function",
     function: { name: "functions__exec" },
@@ -90,7 +170,7 @@ test("Responses -> Chat: forced custom tool_choice maps to the normalized functi
 
 // Request side: custom_tool_call / custom_tool_call_output input items round-trip.
 test("Responses -> Chat: custom_tool_call + output items map to tool_calls and tool role (#1007)", () => {
-  const result = openaiResponsesToOpenAIRequest(
+  const translated: unknown = openaiResponsesToOpenAIRequest(
     "gpt-5.3-codex",
     {
       input: [
@@ -112,10 +192,11 @@ test("Responses -> Chat: custom_tool_call + output items map to tool_calls and t
     {}
   );
 
+  const result = messageRequest.parse(translated);
   const assistant = result.messages.find(
     (m) => m.role === "assistant" && Array.isArray(m.tool_calls)
   );
-  assert.ok(assistant, "expected an assistant message carrying the custom tool call");
+  assert.ok(assistant?.tool_calls, "expected an assistant message carrying the custom tool call");
   const tc = assistant.tool_calls[0];
   assert.equal(tc.id, "call_patch_1");
   assert.equal(tc.type, "function");
@@ -173,8 +254,8 @@ test("OpenAI -> Responses: apply_patch streams as custom_tool_call with raw inpu
 
   const added = events.find((e) => e.event === "response.output_item.added");
   assert.ok(added);
-  assert.equal(added.data.item.type, "custom_tool_call");
-  assert.equal(added.data.item.name, "apply_patch");
+  assert.equal(added.data.item?.type, "custom_tool_call");
+  assert.equal(added.data.item?.name, "apply_patch");
 
   assert.ok(
     events.some((e) => e.event === "response.custom_tool_call_input.delta"),
@@ -189,13 +270,13 @@ test("OpenAI -> Responses: apply_patch streams as custom_tool_call with raw inpu
   assert.equal(inputDone.data.input, "PATCH_BODY");
 
   const itemDone = events.find(
-    (e) => e.event === "response.output_item.done" && e.data.item.type === "custom_tool_call"
+    (e) => e.event === "response.output_item.done" && e.data.item?.type === "custom_tool_call"
   );
   assert.ok(itemDone);
-  assert.equal(itemDone.data.item.input, "PATCH_BODY");
+  assert.equal(itemDone.data.item?.input, "PATCH_BODY");
 
   const completed = events.find((e) => e.event === "response.completed");
-  assert.ok(completed);
+  assert.ok(completed?.data.response);
   const customItem = completed.data.response.output.find((o) => o.type === "custom_tool_call");
   assert.ok(customItem, "final snapshot should carry the custom_tool_call item");
   assert.equal(customItem.input, "PATCH_BODY");
@@ -254,11 +335,11 @@ test("OpenAI -> Responses: apply_patch streams as function_call when the client 
   const added = events.find((e) => e.event === "response.output_item.added");
   assert.ok(added);
   assert.equal(
-    added.data.item.type,
+    added.data.item?.type,
     "function_call",
     "explicit function-tool declaration must win over the apply_patch-is-custom fallback"
   );
-  assert.equal(added.data.item.name, "apply_patch");
+  assert.equal(added.data.item?.name, "apply_patch");
 
   assert.ok(
     events.some((e) => e.event === "response.function_call_arguments.delta"),
@@ -267,15 +348,17 @@ test("OpenAI -> Responses: apply_patch streams as function_call when the client 
   assert.ok(!events.some((e) => e.event === "response.custom_tool_call_input.delta"));
 
   const done = events.find(
-    (e) => e.event === "response.output_item.done" && e.data.item.type === "function_call"
+    (e) => e.event === "response.output_item.done" && e.data.item?.type === "function_call"
   );
   assert.ok(done);
   // arguments must stay the raw JSON string the model produced — NOT unwrapped to the
   // bare patch text the way a genuine custom tool call would be.
-  assert.equal(done.data.item.arguments, '{"input":"PATCH_BODY"}');
+  assert.equal(done.data.item?.arguments, '{"input":"PATCH_BODY"}');
 
   const completed = events.find((e) => e.event === "response.completed");
+  assert.ok(completed?.data.response);
   const finalItem = completed.data.response.output.find((o) => o.name === "apply_patch");
+  assert.ok(finalItem);
   assert.equal(finalItem.type, "function_call");
   assert.equal(finalItem.arguments, '{"input":"PATCH_BODY"}');
 });
@@ -314,15 +397,15 @@ test("OpenAI -> Responses: apply_patch still streams as custom_tool_call when th
 
   const added = events.find((e) => e.event === "response.output_item.added");
   assert.ok(added);
-  assert.equal(added.data.item.type, "custom_tool_call");
-  assert.equal(added.data.item.name, "apply_patch");
+  assert.equal(added.data.item?.type, "custom_tool_call");
+  assert.equal(added.data.item?.name, "apply_patch");
   assert.ok(events.some((e) => e.event === "response.custom_tool_call_input.delta"));
 
   const done = events.find(
-    (e) => e.event === "response.output_item.done" && e.data.item.type === "custom_tool_call"
+    (e) => e.event === "response.output_item.done" && e.data.item?.type === "custom_tool_call"
   );
   assert.ok(done);
-  assert.equal(done.data.item.input, "PATCH_BODY");
+  assert.equal(done.data.item?.input, "PATCH_BODY");
 });
 
 test("OpenAI -> Responses: declared custom tools round-trip through the active translator", () => {
@@ -353,11 +436,12 @@ test("OpenAI -> Responses: declared custom tools round-trip through the active t
 
   const added = events.find((event) => event.event === "response.output_item.added");
   const done = events.find(
-    (event) => event.event === "response.output_item.done" && event.data.item.name === "exec"
+    (event) => event.event === "response.output_item.done" && event.data.item?.name === "exec"
   );
-  assert.equal(added.data.item.type, "custom_tool_call");
-  assert.equal(done.data.item.type, "custom_tool_call");
-  assert.equal(done.data.item.input, 'text("pong")');
+  assert.ok(added && done);
+  assert.equal(added.data.item?.type, "custom_tool_call");
+  assert.equal(done.data.item?.type, "custom_tool_call");
+  assert.equal(done.data.item?.input, 'text("pong")');
   assert.ok(events.some((event) => event.event === "response.custom_tool_call_input.delta"));
   assert.ok(!events.some((event) => event.event === "response.function_call_arguments.delta"));
 });
@@ -395,11 +479,12 @@ test("OpenAI -> Responses: active translator defers custom item until its name a
 
   const added = events.filter((event) => event.event === "response.output_item.added");
   assert.equal(added.length, 1);
-  assert.equal(added[0].data.item.type, "custom_tool_call");
-  assert.equal(added[0].data.item.name, "exec");
+  assert.equal(added[0].data.item?.type, "custom_tool_call");
+  assert.equal(added[0].data.item?.name, "exec");
   assert.ok(!events.some((event) => event.data?.item?.type === "function_call"));
   const done = events.find(
-    (event) => event.event === "response.output_item.done" && event.data.item.name === "exec"
+    (event) => event.event === "response.output_item.done" && event.data.item?.name === "exec"
   );
-  assert.equal(done.data.item.input, "pong");
+  assert.ok(done);
+  assert.equal(done.data.item?.input, "pong");
 });
