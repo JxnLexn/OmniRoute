@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import dns from "node:dns";
+import { z } from "zod";
 
 import { handleImageGeneration } from "../../open-sse/handlers/imageGeneration.ts";
 import { setPinnedFetchTestOverride } from "../../src/shared/network/remoteImageFetch.ts";
@@ -13,26 +14,36 @@ import { setPinnedFetchTestOverride } from "../../src/shared/network/remoteImage
 // to always return a public IP so the rebinding guard passes and the test
 // exercises the mocked fetch behaviour as intended.
 const originalDnsLookup = dns.promises.lookup;
-(dns.promises as { lookup: unknown }).lookup = (async (
-  _hostname: string,
-  options?: { all?: boolean }
-) => {
+function lookup(hostname: string, options: dns.LookupAllOptions): Promise<dns.LookupAddress[]>;
+function lookup(
+  hostname: string,
+  options?: number | dns.LookupOneOptions
+): Promise<dns.LookupAddress>;
+function lookup(
+  hostname: string,
+  options: dns.LookupOptions
+): Promise<dns.LookupAddress | dns.LookupAddress[]>;
+async function lookup(_hostname: string, options?: number | dns.LookupOptions) {
   const record = { address: "203.0.113.1", family: 4 };
-  return options && options.all ? [record] : record;
-}) as typeof dns.promises.lookup;
+  return typeof options === "object" && options?.all ? [record] : record;
+}
+dns.promises.lookup = lookup;
 process.on("exit", () => {
-  (dns.promises as { lookup: unknown }).lookup = originalDnsLookup;
+  dns.promises.lookup = originalDnsLookup;
 });
 
 test("handleImageGeneration(nanobanana): async submit+poll returns URL payload", async () => {
   const originalFetch = globalThis.fetch;
   let pollCount = 0;
 
-  globalThis.fetch = async (url, options = {}) => {
+  globalThis.fetch = async (url: RequestInfo | URL, options: RequestInit = {}) => {
     const u = String(url);
 
     if (u.includes("/generate-pro")) {
-      const body = JSON.parse(options.body);
+      assert.ok(typeof options.body === "string");
+      const body = z
+        .object({ prompt: z.string(), aspectRatio: z.string(), resolution: z.string() })
+        .parse(JSON.parse(options.body));
       assert.equal(body.prompt, "galaxy test");
       assert.equal(body.aspectRatio, "1:1");
       assert.equal(body.resolution, "2K");
@@ -72,7 +83,7 @@ test("handleImageGeneration(nanobanana): async submit+poll returns URL payload",
   };
 
   try {
-    const result = await handleImageGeneration({
+    const response: unknown = await handleImageGeneration({
       body: {
         model: "nanobanana/nanobanana-pro",
         prompt: "galaxy test",
@@ -83,8 +94,12 @@ test("handleImageGeneration(nanobanana): async submit+poll returns URL payload",
       log: null,
     });
 
-    assert.equal(result.success, true);
-    assert.equal(result.data.data.length, 1);
+    const result = z
+      .object({
+        success: z.literal(true),
+        data: z.object({ data: z.array(z.object({ url: z.string() })).length(1) }),
+      })
+      .parse(response);
     assert.equal(result.data.data[0].url, "https://cdn.example.com/handler-result.jpg");
   } finally {
     globalThis.fetch = originalFetch;
@@ -94,7 +109,7 @@ test("handleImageGeneration(nanobanana): async submit+poll returns URL payload",
 test("handleImageGeneration(nanobanana): response_format=b64_json converts URL to b64", async () => {
   const originalFetch = globalThis.fetch;
 
-  const mockFetchImpl = async (url) => {
+  const mockFetchImpl = async (url: RequestInfo | URL) => {
     const u = String(url);
 
     if (u.includes("/generate")) {
@@ -132,7 +147,7 @@ test("handleImageGeneration(nanobanana): response_format=b64_json converts URL t
   setPinnedFetchTestOverride(mockFetchImpl);
 
   try {
-    const result = await handleImageGeneration({
+    const response: unknown = await handleImageGeneration({
       body: {
         model: "nanobanana/nanobanana-flash",
         prompt: "galaxy test",
@@ -142,8 +157,12 @@ test("handleImageGeneration(nanobanana): response_format=b64_json converts URL t
       log: null,
     });
 
-    assert.equal(result.success, true);
-    assert.equal(result.data.data.length, 1);
+    const result = z
+      .object({
+        success: z.literal(true),
+        data: z.object({ data: z.array(z.object({ b64_json: z.string() })).length(1) }),
+      })
+      .parse(response);
     assert.equal(result.data.data[0].b64_json, "iVBORw==");
   } finally {
     globalThis.fetch = originalFetch;
@@ -161,7 +180,7 @@ for (const privateUrl of ["http://127.0.0.1:1/x.png", "http://192.168.1.50/x.png
     const originalFetch = globalThis.fetch;
     const fetchedUrls: string[] = [];
 
-    globalThis.fetch = async (url) => {
+    globalThis.fetch = async (url: RequestInfo | URL) => {
       const u = String(url);
       fetchedUrls.push(u);
 
@@ -192,7 +211,7 @@ for (const privateUrl of ["http://127.0.0.1:1/x.png", "http://192.168.1.50/x.png
     };
 
     try {
-      const result = await handleImageGeneration({
+      const response: unknown = await handleImageGeneration({
         body: {
           model: "nanobanana/nanobanana-flash",
           prompt: "galaxy test",
@@ -202,7 +221,7 @@ for (const privateUrl of ["http://127.0.0.1:1/x.png", "http://192.168.1.50/x.png
         log: null,
       });
 
-      assert.equal(result.success, false);
+      const result = z.object({ success: z.literal(false), error: z.unknown() }).parse(response);
       assert.match(String(result.error), /blocked/i);
       assert.ok(
         !fetchedUrls.includes(privateUrl),
