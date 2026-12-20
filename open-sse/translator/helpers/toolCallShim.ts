@@ -12,14 +12,22 @@
 type ToolSchema = Record<string, unknown>;
 type ShimFn = (input: unknown, schema?: ToolSchema) => unknown;
 
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !isUnknownArray(value);
+}
+
 function coerceToArray(v: unknown): unknown[] {
-  if (Array.isArray(v)) return v;
+  if (isUnknownArray(v)) return v;
   if (v == null) return [];
   if (typeof v === "string") {
     if (v === "") return [];
     try {
-      const parsed = JSON.parse(v);
-      return Array.isArray(parsed) ? parsed : [];
+      const parsed: unknown = JSON.parse(v);
+      return isUnknownArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
@@ -61,10 +69,9 @@ export function findToolCallSchema(
 
 function sanitizeFilePathArg(args: Record<string, unknown>, schema?: ToolSchema): void {
   const properties = schema?.properties;
-  const declared =
-    properties && typeof properties === "object" && !Array.isArray(properties)
-      ? READ_PATH_KEYS.filter((key) => Object.prototype.hasOwnProperty.call(properties, key))
-      : [];
+  const declared = isRecord(properties)
+    ? READ_PATH_KEYS.filter((key) => Object.hasOwn(properties, key))
+    : [];
   const isPath = (value: unknown): value is string => typeof value === "string" && value.length > 0;
   // Prefer the client's valid declared field over a conflicting upstream alias.
   const path = [...declared, ...READ_PATH_KEYS].map((key) => args[key]).find(isPath);
@@ -115,13 +122,12 @@ function sanitizeReadArgs(args: Record<string, unknown>, schema?: ToolSchema): v
   }
 }
 
-const asRecord = (v: unknown): Record<string, unknown> | null =>
-  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+const asRecord = (v: unknown): Record<string, unknown> | null => (isRecord(v) ? v : null);
 
 function declaredTypes(schema: unknown): string[] {
   const type = asRecord(schema)?.type;
   if (typeof type === "string") return [type];
-  return Array.isArray(type) ? type.filter((t): t is string => typeof t === "string") : [];
+  return isUnknownArray(type) ? type.filter((t): t is string => typeof t === "string") : [];
 }
 
 // True when the schema declares a property that a model may send as a JSON string.
@@ -145,7 +151,7 @@ function decodeStructuredString(value: string, types: string[]): unknown {
   } catch {
     return undefined;
   }
-  return (Array.isArray(parsed) ? wantArray : asRecord(parsed) !== null && wantObject)
+  return (isUnknownArray(parsed) ? wantArray : asRecord(parsed) !== null && wantObject)
     ? parsed
     : undefined;
 }
@@ -158,7 +164,7 @@ function repairValue(value: unknown, schema: unknown, changed: { v: boolean }): 
     changed.v = true;
     return repairValue(parsed, schema, changed);
   }
-  if (Array.isArray(value)) {
+  if (isUnknownArray(value)) {
     const items = asRecord(asRecord(schema)?.items);
     return items ? value.map((v) => repairValue(v, items, changed)) : value;
   }
@@ -167,7 +173,7 @@ function repairValue(value: unknown, schema: unknown, changed: { v: boolean }): 
   if (!obj || !props) return value;
   const out: Record<string, unknown> = { ...obj };
   for (const key of Object.keys(props)) {
-    if (Object.prototype.hasOwnProperty.call(out, key)) {
+    if (Object.hasOwn(out, key)) {
       out[key] = repairValue(out[key], props[key], changed);
     }
   }
@@ -204,14 +210,14 @@ const TOOL_SHIMS: Record<string, ShimFn> = {
   // `pages` on non-PDF files. Buffer and emit one cleaned JSON delta so the client never
   // sees the bad fields. See `sanitizeReadArgs` for the per-field rules.
   Read: (input, schema) => {
-    if (typeof input !== "object" || input === null || Array.isArray(input)) return input;
-    const patched = { ...(input as Record<string, unknown>) };
+    if (!isRecord(input)) return input;
+    const patched = { ...input };
     sanitizeReadArgs(patched, schema);
     return patched;
   },
   submit_pr_review: (input) => {
-    if (typeof input !== "object" || input === null || Array.isArray(input)) return input;
-    const patched = { ...(input as Record<string, unknown>) };
+    if (!isRecord(input)) return input;
+    const patched = { ...input };
     for (const key of ["functionalChanges", "findings"]) {
       patched[key] = coerceToArray(patched[key]);
     }
@@ -221,7 +227,7 @@ const TOOL_SHIMS: Record<string, ShimFn> = {
 
 function resolveToolCallShim(name: string | undefined | null): ShimFn | undefined {
   if (typeof name !== "string" || !name) return undefined;
-  if (Object.prototype.hasOwnProperty.call(TOOL_SHIMS, name)) return TOOL_SHIMS[name];
+  if (Object.hasOwn(TOOL_SHIMS, name)) return TOOL_SHIMS[name];
   const lower = name.toLowerCase();
   for (const [key, fn] of Object.entries(TOOL_SHIMS)) {
     if (key.toLowerCase() === lower) return fn;

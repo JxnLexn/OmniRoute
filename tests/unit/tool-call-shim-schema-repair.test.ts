@@ -19,11 +19,21 @@ const schema = {
   },
 };
 
+function isArgumentObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function parseArguments(raw: string): Record<string, unknown> {
+  const value: unknown = JSON.parse(raw);
+  assert.ok(isArgumentObject(value));
+  return value;
+}
+
 const run = (args: unknown, s: Record<string, unknown> | undefined = schema) =>
-  JSON.parse(applyToolCallShimToBuffer("create_task", JSON.stringify(args), s));
+  parseArguments(applyToolCallShimToBuffer("create_task", JSON.stringify(args), s));
 
 test("repairToolArguments: decodes a stringified array when the schema says array", () => {
-  const out = JSON.parse(repairToolArguments(JSON.stringify({ tags: '["a","b"]' }), schema));
+  const out = parseArguments(repairToolArguments(JSON.stringify({ tags: '["a","b"]' }), schema));
   assert.deepEqual(out, { tags: ["a", "b"] });
 });
 
@@ -56,6 +66,13 @@ test("keeps the text when the string does not parse to the declared type", () =>
   }
 });
 
+test("ignores non-string schema types and preserves mixed array members", () => {
+  const mixed = { properties: { steps: { ...schema.properties.steps, type: [null, 1, "array"] } } };
+  assert.deepEqual(run({ steps: '[null,3,{"args":"[1,true]"}]' }, mixed), {
+    steps: [null, 3, { args: [1, true] }],
+  });
+});
+
 test("recurses into nested arrays and objects", () => {
   const out = run({ steps: [{ args: '["ls","-l"]' }, { args: ["pwd"] }] });
   assert.deepEqual(out.steps, [{ args: ["ls", "-l"] }, { args: ["pwd"] }]);
@@ -63,7 +80,7 @@ test("recurses into nested arrays and objects", () => {
 
 test("unwraps a whole-arguments JSON string once, then repairs fields", () => {
   const raw = JSON.stringify(JSON.stringify({ tags: '["a"]', title: "t" }));
-  assert.deepEqual(JSON.parse(repairToolArguments(raw, schema)), { tags: ["a"], title: "t" });
+  assert.deepEqual(parseArguments(repairToolArguments(raw, schema)), { tags: ["a"], title: "t" });
 });
 
 test("keeps the text when the whole-arguments string is not an object", () => {
@@ -85,7 +102,7 @@ test("returns the original text without a schema", () => {
 
 test("a registered shim still runs after the schema repair", () => {
   const prSchema = { type: "object", properties: { findings: { type: "array" } } };
-  const out = JSON.parse(
+  const out = parseArguments(
     applyToolCallShimToBuffer(
       "submit_pr_review",
       JSON.stringify({ findings: '[{"t":1}]' }),
@@ -114,4 +131,12 @@ test("applyToolCallShimToBuffer: a zero-argument call without a registered shim 
     '{"title":"t"}',
     "non-empty arguments are still returned as they were"
   );
+});
+
+test("only applies registered shims and repairs own argument fields", () => {
+  assert.equal(hasToolCallShim("toString"), false);
+  assert.deepEqual(run({ hasOwnProperty: false, tags: "[1]" }), {
+    hasOwnProperty: false,
+    tags: [1],
+  });
 });
