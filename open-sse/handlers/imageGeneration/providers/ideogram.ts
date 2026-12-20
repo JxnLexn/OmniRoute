@@ -10,6 +10,22 @@ import {
   upstreamMediaErrorText,
 } from "../../../utils/remoteMediaFetch.ts";
 
+type IdeogramImageRequest = {
+  model: string;
+  provider: string;
+  providerConfig: { baseUrl: string };
+  body: Record<string, unknown>;
+  credentials?: { apiKey?: string } | null;
+  log?: {
+    info(category: string, message: string): void;
+    error(category: string, message: string): void;
+  } | null;
+};
+
+type IdeogramImageResult =
+  | { success: true; data: { created: number; data: { b64_json: string }[] } }
+  | { success: false; status: number; error: string };
+
 export async function handleIdeogramImageGeneration({
   model,
   provider,
@@ -17,7 +33,7 @@ export async function handleIdeogramImageGeneration({
   body,
   credentials,
   log,
-}) {
+}: IdeogramImageRequest): Promise<IdeogramImageResult> {
   const startTime = Date.now();
   const token = credentials?.apiKey || "";
   const prompt = typeof body.prompt === "string" ? body.prompt : String(body.prompt ?? "");
@@ -49,7 +65,7 @@ export async function handleIdeogramImageGeneration({
       let buf: Buffer;
       try {
         ({ buffer: buf } = await downloadUpstreamMedia(imgUrl, UPSTREAM_MEDIA_LIMITS.image));
-      } catch (err) {
+      } catch (err: unknown) {
         return {
           success: false,
           status: 502,
@@ -82,8 +98,14 @@ export async function handleIdeogramImageGeneration({
       error: "No images returned from Ideogram",
     }).catch(() => {});
     return { success: false, status: 502, error: "No images returned from Ideogram" };
-  } catch (err) {
-    if (log) log.error("IMAGE", `${provider} ideogram error: ${err.message}`);
+  } catch (err: unknown) {
+    // Preserve the rejection when the provider throws a nullish value.
+    if (err == null) throw new TypeError(`Cannot read properties of ${err} (reading 'message')`);
+    const message =
+      (typeof err === "object" || typeof err === "function") && "message" in err
+        ? err.message
+        : undefined;
+    if (log) log.error("IMAGE", `${provider} ideogram error: ${message}`);
     saveCallLog({
       method: "POST",
       path: "/v1/images/generations",
@@ -91,12 +113,12 @@ export async function handleIdeogramImageGeneration({
       model: `${provider}/${model}`,
       provider,
       duration: Date.now() - startTime,
-      error: err.message,
+      error: message,
     }).catch(() => {});
     return {
       success: false,
       status: 502,
-      error: `Image provider error: ${sanitizeErrorMessage((err as Error).message || err)}`,
+      error: `Image provider error: ${sanitizeErrorMessage(message || err)}`,
     };
   }
 }
