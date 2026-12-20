@@ -37,8 +37,12 @@ test("parseRetryFromErrorText ignores past ISO retryAfter values in JSON bodies"
 // only in `ErrorInfo.metadata` — `quotaResetDelay` (Go-style duration) and/or
 // `quotaResetTimeStamp` (ISO) — without a RetryInfo detail or a parseable prose hint.
 
-const { parseDelayString, parseDetailedRetryHintFromJsonBody, parseRetryHintFromJsonBody } =
-  await import("../../open-sse/services/retryAfterJson.ts");
+const {
+  parseCodexUsageLimitResetDelay,
+  parseDelayString,
+  parseDetailedRetryHintFromJsonBody,
+  parseRetryHintFromJsonBody,
+} = await import("../../open-sse/services/retryAfterJson.ts");
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -185,4 +189,46 @@ test("cooldown detects a daily quota beyond eight violations even if its ID is t
     parseRetryFromErrorText(body, "gemini", nowMs),
     googleDailyQuotaCooldownMs({ nowMs })
   );
+});
+test("usage limits prefer a future reset instant over a relative delay across timestamp formats", (t) => {
+  const now = Date.parse("2026-01-01T00:00:00Z");
+  t.mock.method(Date, "now", () => now);
+  const reset = now + 12_500;
+  for (const resets_at of [
+    reset,
+    reset / 1000,
+    String(reset),
+    String(reset / 1000),
+    new Date(reset).toISOString(),
+  ]) {
+    const body = JSON.stringify({
+      error: { type: "usage_limit_reached", resets_at, resets_in_seconds: 2 },
+    });
+    assert.equal(parseCodexUsageLimitResetDelay(body, 60_000), 12_500);
+    assert.equal(parseCodexUsageLimitResetDelay(body, 5_000), 5_000);
+  }
+});
+
+test("elapsed and invalid reset instants fall back to positive numeric seconds", (t) => {
+  const now = Date.parse("2026-01-01T00:00:00Z");
+  t.mock.method(Date, "now", () => now);
+  for (const resets_at of [now, now - 1, "invalid", null]) {
+    const body = JSON.stringify({
+      error: { type: "usage_limit_reached", resets_at, resets_in_seconds: 2.5 },
+    });
+    assert.equal(parseCodexUsageLimitResetDelay(body, 60_000), 2500);
+  }
+});
+
+test("unrelated errors and malformed usage limits provide no reset delay", () => {
+  for (const body of [
+    "{",
+    "null",
+    JSON.stringify({ error: { type: "other", resets_in_seconds: 10 } }),
+    ...[0, -1, "5", null].map((resets_in_seconds) =>
+      JSON.stringify({ error: { type: "usage_limit_reached", resets_in_seconds } })
+    ),
+  ]) {
+    assert.equal(parseCodexUsageLimitResetDelay(body, 60_000), null);
+  }
 });
