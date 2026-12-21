@@ -1,10 +1,19 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { MCP_TOOLS, MCP_TOOL_MAP, createComboInput, createComboTool } from "../schemas/tools.ts";
+import { TextContentSchema } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+
+import {
+  MCP_TOOLS,
+  MCP_TOOL_MAP,
+  createComboInput,
+  createComboOutput,
+  createComboTool,
+} from "../schemas/tools.ts";
 import { createMcpServer } from "../server.ts";
 
-const mockFetch = vi.fn();
+const mockFetch = vi.fn<typeof fetch>();
 vi.stubGlobal("fetch", mockFetch);
 
 const mockLogToolCall = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
@@ -66,6 +75,14 @@ describe("omniroute_create_combo MCP tool schema", () => {
   });
 });
 
+const textContent = z.tuple([TextContentSchema]).rest(z.unknown());
+
+function postedCombo(): unknown {
+  const [, options] = mockFetch.mock.calls[0];
+  if (typeof options?.body !== "string") throw new Error("Expected a JSON request body");
+  return JSON.parse(options.body);
+}
+
 describe("omniroute_create_combo handler (via MCP dispatch)", () => {
   let client: Client;
 
@@ -92,13 +109,12 @@ describe("omniroute_create_combo handler (via MCP dispatch)", () => {
   });
 
   it("should POST to /api/combos and return the created combo on success", async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({
+    mockFetch.mockResolvedValueOnce(
+      Response.json({
         success: true,
         combo: { id: "combo-123", name: "My Combo", strategy: "priority", enabled: true },
-      }),
-    });
+      })
+    );
 
     const args = {
       name: "My Combo",
@@ -108,8 +124,8 @@ describe("omniroute_create_combo handler (via MCP dispatch)", () => {
     const result = await client.callTool({ name: "omniroute_create_combo", arguments: args });
 
     expect(result.isError).toBeFalsy();
-    const content = result.content[0] as { type: string; text: string };
-    const data = JSON.parse(content.text);
+    const [content] = textContent.parse(result.content);
+    const data = createComboOutput.parse(JSON.parse(content.text));
     expect(data.success).toBe(true);
     expect(data.combo.id).toBe("combo-123");
     expect(data.combo.name).toBe("My Combo");
@@ -118,10 +134,7 @@ describe("omniroute_create_combo handler (via MCP dispatch)", () => {
       expect.stringContaining("/api/combos"),
       expect.objectContaining({ method: "POST" })
     );
-    const [, options] = mockFetch.mock.calls[0];
-    const body = JSON.parse(options.body as string);
-    expect(body.name).toBe("My Combo");
-    expect(body.models).toHaveLength(1);
+    expect(postedCombo()).toMatchObject(args);
 
     // Audit: the invocation must be logged to mcp_audit (via logToolCall).
     expect(mockLogToolCall).toHaveBeenCalledWith(
@@ -134,13 +147,12 @@ describe("omniroute_create_combo handler (via MCP dispatch)", () => {
   });
 
   it("should pass through optional description and strategy fields", async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({
+    mockFetch.mockResolvedValueOnce(
+      Response.json({
         success: true,
         combo: { id: "combo-456", name: "Cost Saver", strategy: "cost-optimized", enabled: true },
-      }),
-    });
+      })
+    );
 
     await client.callTool({
       name: "omniroute_create_combo",
@@ -155,19 +167,14 @@ describe("omniroute_create_combo handler (via MCP dispatch)", () => {
       },
     });
 
-    const [, options] = mockFetch.mock.calls[0];
-    const body = JSON.parse(options.body as string);
+    const body = createComboInput.parse(postedCombo());
     expect(body.description).toBe("Prefers cheaper models");
     expect(body.strategy).toBe("cost-optimized");
     expect(body.models).toHaveLength(2);
   });
 
   it("should return isError and log the failure when the backend rejects the combo (e.g. name collision)", async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: false,
-      status: 409,
-      text: async () => "Combo name already exists",
-    });
+    mockFetch.mockResolvedValueOnce(new Response("Combo name already exists", { status: 409 }));
 
     const result = await client.callTool({
       name: "omniroute_create_combo",
@@ -178,7 +185,7 @@ describe("omniroute_create_combo handler (via MCP dispatch)", () => {
     });
 
     expect(result.isError).toBe(true);
-    const content = result.content[0] as { type: string; text: string };
+    const [content] = textContent.parse(result.content);
     expect(content.text).toContain("Error");
 
     expect(mockLogToolCall).toHaveBeenCalledWith(
