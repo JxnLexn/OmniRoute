@@ -1,16 +1,24 @@
+function isReferenceList(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
+function isReferenceObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object";
+}
+
 /** First string reference image the client sent, across the accepted field aliases. */
 function referenceImageCandidate(record: Record<string, unknown>): string | null {
   return (
     (typeof record.image_url === "string" && record.image_url) ||
     (typeof record.image === "string" && record.image) ||
     (typeof record.imageUrl === "string" && record.imageUrl) ||
-    (Array.isArray(record.image_urls) &&
+    (isReferenceList(record.image_urls) &&
       typeof record.image_urls[0] === "string" &&
       record.image_urls[0]) ||
-    (Array.isArray(record.imageUrls) &&
+    (isReferenceList(record.imageUrls) &&
       typeof record.imageUrls[0] === "string" &&
       record.imageUrls[0]) ||
-    (Array.isArray(record.images) && typeof record.images[0] === "string" && record.images[0]) ||
+    (isReferenceList(record.images) && typeof record.images[0] === "string" && record.images[0]) ||
     null
   );
 }
@@ -22,8 +30,8 @@ function referenceImageCandidate(record: Record<string, unknown>): string | null
 export function geminiInlineImagePart(
   body: unknown
 ): { inlineData: { mimeType: string; data: string } } | null {
-  if (!body || typeof body !== "object") return null;
-  const record = body as Record<string, unknown>;
+  if (!isReferenceObject(body)) return null;
+  const record = body;
   const mimeType =
     typeof record.imageMime === "string" && record.imageMime ? record.imageMime : "image/png";
   if (Buffer.isBuffer(record.imageBytes)) {
@@ -77,8 +85,8 @@ const REMOTE_REFERENCE_URL_ERROR = `Remote reference image URLs are not supporte
  * text-only prompt. Returns null when there is no reference or it inlines cleanly.
  */
 export function geminiReferenceImageError(body: unknown): string | null {
-  if (!body || typeof body !== "object") return null;
-  const candidate = referenceImageCandidate(body as Record<string, unknown>);
+  if (!isReferenceObject(body)) return null;
+  const candidate = referenceImageCandidate(body);
   if (!candidate || geminiInlineImagePart(body)) return null;
   return REMOTE_URL_RE.test(candidate.trim())
     ? REMOTE_REFERENCE_URL_ERROR
@@ -103,7 +111,7 @@ function collectStringReferences(record: Record<string, unknown>): unknown[] {
   const refs: unknown[] = [];
   for (const key of ["image_url", "imageUrl", "image", "image_urls", "imageUrls", "images"]) {
     const value = record[key];
-    if (Array.isArray(value)) refs.push(...value);
+    if (isReferenceList(value)) refs.push(...value);
     else if (value !== undefined && value !== null && value !== "") refs.push(value);
   }
   return refs.filter((ref, index) => typeof ref !== "string" || refs.indexOf(ref) === index);
@@ -134,10 +142,10 @@ function resolveStringReference(ref: unknown, fallbackMime: string): GeminiInlin
 export function resolveGeminiReferenceParts(
   body: unknown
 ): { parts: GeminiInlineDataPart[] } | { error: string } {
-  if (!body || typeof body !== "object") return { parts: [] };
-  const record = body as Record<string, unknown>;
+  if (!isReferenceObject(body)) return { parts: [] };
+  const record = body;
   const fallbackMime = fallbackImageMime(record);
-  const binaryRefs = Array.isArray(record.referenceImages) ? record.referenceImages : [];
+  const binaryRefs = isReferenceList(record.referenceImages) ? record.referenceImages : [];
   if (binaryRefs.length === 0 && record.imageBytes) {
     const part = geminiInlineImagePart({ imageBytes: record.imageBytes, imageMime: fallbackMime });
     if (part) return { parts: [part] };
@@ -161,8 +169,9 @@ function fallbackImageMime(record: Record<string, unknown>): string {
 }
 
 function binaryReferencePart(ref: unknown, fallbackMime: string): GeminiInlineDataPart | null {
-  const entry = ref as { bytes?: unknown; mime?: unknown } | null;
-  if (!entry || !Buffer.isBuffer(entry.bytes) || entry.bytes.length === 0) return null;
+  if (!isReferenceObject(ref)) return null;
+  const entry = ref;
+  if (!Buffer.isBuffer(entry.bytes) || entry.bytes.length === 0) return null;
   const mimeType = typeof entry.mime === "string" && entry.mime ? entry.mime : fallbackMime;
   return { inlineData: { mimeType, data: entry.bytes.toString("base64") } };
 }
@@ -272,7 +281,10 @@ function collectCandidateParts(
   for (const part of parts) {
     const data = inlineImageData(part);
     if (data) {
-      images.push({ b64_json: data, revised_prompt: (revised as string) || promptText });
+      images.push({
+        b64_json: data,
+        revised_prompt: typeof revised === "string" && revised ? revised : promptText,
+      });
       continue;
     }
     const text = nonEmptyText(part);
