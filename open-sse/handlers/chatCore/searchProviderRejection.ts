@@ -27,7 +27,7 @@ export async function resolveChatExecutor<E>(
 ): Promise<ChatExecutorResolution<E>> {
   try {
     return { executor: await resolveExecutor(provider), rejected: null };
-  } catch (error) {
+  } catch (error: unknown) {
     if (!(error instanceof SearchProviderChatError)) throw error;
     log?.warn?.("EXECUTOR", error.message);
     return {
