@@ -1,30 +1,28 @@
 import type { ModelCapabilityEntry } from "../../modelsDevSync/transform";
 import { getDbInstance } from "../core";
 
-interface StoredModalities {
-  modalities_input: string | null;
-  modalities_output: string | null;
+function isModalityList(value: unknown): value is string[] {
+  if (!Array.isArray(value)) return false;
+  const items: unknown[] = value;
+  return items.every((item) => typeof item === "string");
 }
 
-function retainEquivalentSet(stored: string | null | undefined, incoming: string): string {
+function isRow(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object";
+}
+
+function retainEquivalentSet(stored: unknown, incoming: string): string {
   if (typeof stored !== "string" || stored === incoming) return incoming;
   let before: unknown;
   let after: unknown;
   try {
     before = JSON.parse(stored);
     after = JSON.parse(incoming);
-  } catch (error) {
+  } catch (error: unknown) {
     if (error instanceof SyntaxError) return incoming;
     throw error;
   }
-  if (
-    !Array.isArray(before) ||
-    !Array.isArray(after) ||
-    !before.every((value) => typeof value === "string") ||
-    !after.every((value) => typeof value === "string")
-  ) {
-    return incoming;
-  }
+  if (!isModalityList(before) || !isModalityList(after)) return incoming;
   const beforeSet = new Set(before);
   const afterSet = new Set(after);
   return beforeSet.size === afterSet.size && [...beforeSet].every((value) => afterSet.has(value))
@@ -42,7 +40,8 @@ export function preserveStoredModalitySets(
   );
   return Object.fromEntries(
     Object.entries(models).map(([modelId, entry]) => {
-      const stored = read.get(provider, modelId) as StoredModalities | undefined;
+      const row: unknown = read.get(provider, modelId);
+      const stored = isRow(row) ? row : undefined;
       return [
         modelId,
         {
