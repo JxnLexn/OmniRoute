@@ -174,22 +174,36 @@ describe("ProviderTransferPanel", () => {
     });
   });
 
-  it("previews a transfer file and sends the operator's decisions", async () => {
-    await render();
-    await click(button("open"));
-    await click(button("importTab"));
-
+  async function pickTransferFile(contents: string) {
     const fileInput = document.body.querySelector<HTMLInputElement>('input[type="file"]');
-    const file = new File(
-      [JSON.stringify({ format: "omniroute-provider-transfer", version: 1 })],
-      "transfer.json",
-      { type: "application/json" }
-    );
+    const file = new File([contents], "transfer.json", { type: "application/json" });
     Object.defineProperty(fileInput, "files", { value: [file], configurable: true });
     await act(async () => {
       fileInput?.dispatchEvent(new Event("change", { bubbles: true }));
     });
     await flush();
+  }
+
+  it.each(["{", "null", "42", '{"format":"other"}'])(
+    "keeps preview disabled for invalid transfer data %s",
+    async (contents) => {
+      await render();
+      await click(button("open"));
+      await click(button("importTab"));
+      await pickTransferFile(contents);
+      await type(passwordInputs()[0], "fixture passphrase");
+      expect(document.body.textContent).toContain("invalidFile");
+      expect(button("previewButton").disabled).toBe(true);
+      expect(calls.some((call) => call.url.endsWith("/preview"))).toBe(false);
+    }
+  );
+
+  it("previews a transfer file and sends the operator's decisions", async () => {
+    await render();
+    await click(button("open"));
+    await click(button("importTab"));
+
+    await pickTransferFile(JSON.stringify({ format: "omniroute-provider-transfer", version: 1 }));
     await type(passwordInputs()[0], "correct horse battery");
 
     await click(button("previewButton"));

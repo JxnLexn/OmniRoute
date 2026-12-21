@@ -221,7 +221,7 @@ function ExportView({ entries, loadError }: { entries: CatalogEntry[]; loadError
         acknowledgeCredentialExport: true,
       });
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
+        const data: unknown = await res.json().catch(() => ({}));
         setStatus({ type: "error", message: extractApiErrorMessage(data, t("exportFailed")) });
         return;
       }
@@ -327,7 +327,7 @@ function useTransferRequest() {
     setStatus({ type: "", message: "" });
     try {
       const res = await postJson(url, body);
-      const data = await res.json().catch(() => ({}));
+      const data: unknown = await res.json().catch(() => ({}));
       if (!res.ok) {
         setStatus({ type: "error", message: extractApiErrorMessage(data, fallback) });
         return null;
@@ -391,8 +391,9 @@ function appliedCounts(data: unknown): { connections: number; nodes: number; ski
 /** Parse a picked transfer file; null when it is not JSON or not a transfer bundle. */
 async function readTransferFile(file: File): Promise<unknown> {
   try {
-    const parsed = JSON.parse(await file.text());
-    return parsed?.format === PROVIDER_TRANSFER_FORMAT ? parsed : null;
+    const parsed: unknown = JSON.parse(await file.text());
+    if (typeof parsed !== "object" || parsed === null || !("format" in parsed)) return null;
+    return parsed.format === PROVIDER_TRANSFER_FORMAT ? parsed : null;
   } catch {
     return null;
   }
@@ -513,7 +514,7 @@ export default function ProviderTransferPanel() {
     setLoadError("");
     try {
       const res = await fetch("/api/settings/transfer/catalog");
-      const data = await res.json().catch(() => ({}));
+      const data: unknown = await res.json().catch(() => ({}));
       if (!res.ok) {
         setLoadError(extractApiErrorMessage(data, t("loadFailed")));
         return;
