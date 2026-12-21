@@ -13,8 +13,13 @@
 const TEST_FILE_RE = /\.(test|spec)\.[^./\\]+$/i;
 const TEST_RUNNER_RE = /^(vitest|jest|mocha|ava|tap)(\.[cm]?js)?$/i;
 
+// Keep readonly string arguments typed when checking malformed runtime inputs.
+function isReadonlyArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
 function isTestEntry(argv: readonly string[]): boolean {
-  if (!Array.isArray(argv) || typeof argv[1] !== "string") return false;
+  if (!isReadonlyArray(argv) || typeof argv[1] !== "string") return false;
   const entry = argv[1].split(/[\\/]/).pop() ?? "";
   return TEST_FILE_RE.test(entry) || TEST_RUNNER_RE.test(entry);
 }
@@ -28,7 +33,7 @@ export function isAutomatedTestProcess(
   if (env.VITEST !== undefined) return true;
   if (env.NODE_TEST_CONTEXT?.startsWith("child")) return true;
   if (env.JEST_WORKER_ID !== undefined) return true;
-  if (Array.isArray(execArgv) && execArgv.includes("--test")) return true;
+  if (isReadonlyArray(execArgv) && execArgv.includes("--test")) return true;
   // Malformed caller input must not crash the production subsystems this check protects.
   return isTestEntry(argv);
 }

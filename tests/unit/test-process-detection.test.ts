@@ -101,3 +101,11 @@ test("a production serve is never a test run", () => {
     false
   );
 });
+
+test("only the Node option enables test mode for a frozen production argument list", () => {
+  const argv = Object.freeze(["node", "server.js", "--test"]);
+  const options = Object.freeze(["--test"]);
+  assert.equal(isAutomatedTestProcess(argv, NO_ENV, []), false);
+  assert.equal(isAutomatedTestProcess(argv, NO_ENV, options), true);
+  assert.equal(isAutomatedTestProcess(Object.freeze(["node", "worker.spec.ts"]), NO_ENV, []), true);
+});
