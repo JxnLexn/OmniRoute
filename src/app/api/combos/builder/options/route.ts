@@ -13,13 +13,13 @@ export async function GET(request: Request) {
       getComboBuilderOptions(),
       // #13505: badge data for the combo editor. A failed check must not
       // break the builder, so it degrades to "nothing flagged".
-      findAllStaleComboModelRefs().catch(() => []),
+      findAllStaleComboModelRefs().catch((): [] => []),
       // Hidden members are a read-time mark. A failed check must not break
       // the builder, and it must not rewrite the saved combo.
-      findAllHiddenComboMemberRefs().catch(() => []),
+      findAllHiddenComboMemberRefs().catch((): [] => []),
     ]);
     return NextResponse.json({ ...options, staleComboRefs, hiddenComboRefs });
-  } catch (error) {
+  } catch (error: unknown) {
     console.log("Error fetching combo builder options:", error);
     return NextResponse.json({ error: "Failed to fetch combo builder options" }, { status: 500 });
   }
