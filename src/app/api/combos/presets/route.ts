@@ -48,7 +48,7 @@ async function createPresetCombo(combo: NonNullable<ReturnType<typeof getPresetC
   try {
     await createCombo(combo);
     return "created";
-  } catch (error) {
+  } catch (error: unknown) {
     // A concurrent request may have occupied the name after the inventory was read.
     if (await getComboByNameInsensitive(combo.name).catch(() => null)) return "skipped";
     console.error("Error creating preset combo:", error);
@@ -86,7 +86,7 @@ async function applyPreset(targets: Map<string, string>) {
 async function syncPresetChanges() {
   try {
     if (await isCloudEnabled()) await syncToCloud(await getConsistentMachineId());
-  } catch (error) {
+  } catch (error: unknown) {
     console.error("Error syncing preset combos:", error);
   }
 }
@@ -95,7 +95,8 @@ export async function POST(request: Request) {
   const authError = await requireManagementAuth(request);
   if (authError) return authError;
 
-  const validation = clientPresetSchema.safeParse(await request.json().catch(() => null));
+  const body: unknown = await request.json().catch(() => null);
+  const validation = clientPresetSchema.safeParse(body);
   if (!validation.success) {
     return NextResponse.json(buildErrorBody(400, "Expected a Cursor or Claude preset"), {
       status: 400,
@@ -106,7 +107,7 @@ export async function POST(request: Request) {
     const result = await applyPreset(await getPresetTargets(validation.data.preset));
     if (result.created.length > 0) await syncPresetChanges();
     return NextResponse.json(result);
-  } catch (error) {
+  } catch (error: unknown) {
     console.error("Error applying combo preset:", error);
     return NextResponse.json(buildErrorBody(500, "Failed to apply combo preset"), { status: 500 });
   }
