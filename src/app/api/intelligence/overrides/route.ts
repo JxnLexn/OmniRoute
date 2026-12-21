@@ -77,7 +77,7 @@ export async function POST(request: NextRequest) {
       },
       { status: 200 }
     );
-  } catch (err) {
+  } catch (err: unknown) {
     return NextResponse.json({ error: sanitizeErrorMessage(err) }, { status: 500 });
   }
 }
@@ -92,9 +92,11 @@ export async function DELETE(request: NextRequest) {
 
   if (model === null || category === null) {
     try {
-      const body = (await request.json()) as { model?: string; category?: string };
-      if (typeof body.model === "string") model = body.model;
-      if (typeof body.category === "string") category = body.category;
+      const body: unknown = await request.json();
+      if (body !== null && typeof body === "object") {
+        if ("model" in body && typeof body.model === "string") model = body.model;
+        if ("category" in body && typeof body.category === "string") category = body.category;
+      }
     } catch {
       // No JSON body — fall through to 400 below
     }
@@ -127,7 +129,7 @@ export async function DELETE(request: NextRequest) {
     );
 
     return NextResponse.json({ success: true, deleted }, { status: 200 });
-  } catch (err) {
+  } catch (err: unknown) {
     return NextResponse.json({ error: sanitizeErrorMessage(err) }, { status: 500 });
   }
 }
