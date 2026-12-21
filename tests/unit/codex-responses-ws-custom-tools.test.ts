@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { once } from "node:events";
+import { z } from "zod";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-ws-custom-tools-"));
 process.env.DATA_DIR = dataDir;
@@ -40,6 +41,23 @@ test.after(() => {
   fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
+const toolRequest = z.looseObject({
+  tools: z.array(z.unknown()),
+  input: z.union([z.string(), z.array(z.record(z.string(), z.unknown()))]),
+});
+
+async function nextOutput(ws: WebSocket) {
+  const events: unknown[] = await once(ws, "message", { signal: AbortSignal.timeout(5000) });
+  const { data } = z.object({ data: z.string() }).parse(events[0]);
+  const event: unknown = JSON.parse(data);
+  return z
+    .object({
+      type: z.literal("response.completed"),
+      response: z.object({ output: z.array(z.unknown()) }),
+    })
+    .parse(event).response.output;
+}
+
 async function prepare(response: Record<string, unknown>) {
   const result = await POST(
     new Request("http://omniroute.local/api/internal/codex-responses-ws", {
@@ -56,8 +74,9 @@ async function prepare(response: Record<string, unknown>) {
       }),
     })
   );
-  const body = await result.json();
-  assert.equal(result.status, 200, JSON.stringify(body));
+  const raw: unknown = await result.json();
+  assert.equal(result.status, 200, JSON.stringify(raw));
+  const body = z.object({ leaseId: z.string(), response: toolRequest }).parse(raw);
   assert.equal(body.response._nativeCodexPassthrough, undefined);
   // The base's per-account WS lease (non-queued, process-local; landed on
   // release/v3.8.51 after this branch's fork point) holds the connection's
@@ -131,15 +150,16 @@ test("WS prepare retains custom tool call and output on the following turn", asy
     tools: [shell],
   });
   assert.deepEqual(body.tools, [shell]);
-  assert.ok(body.input.some((item: Record<string, unknown>) => item.type === call.type));
+  assert.ok(Array.isArray(body.input));
+  assert.ok(body.input.some((item) => item.type === call.type));
   assert.deepEqual(
-    body.input.find((item: Record<string, unknown>) => item.type === output.type),
+    body.input.find((item) => item.type === output.type),
     output
   );
 });
 
 test("a reused WebSocket preserves a custom tool through call, result and final response", async () => {
-  const sent: Array<Record<string, unknown>> = [];
+  const sent: z.infer<typeof toolRequest>[] = [];
   const call = {
     type: "custom_tool_call",
     call_id: "call_roundtrip",
@@ -157,7 +177,7 @@ test("a reused WebSocket preserves a custom tool through call, result and final 
     onclose: null,
     close() {},
     send(data: string) {
-      sent.push(JSON.parse(data));
+      sent.push(toolRequest.parse(JSON.parse(data)));
       const turn = sent.length;
       setImmediate(() => {
         upstream.onmessage?.({
@@ -193,7 +213,9 @@ test("a reused WebSocket preserves a custom tool through call, result and final 
     // Exercise real auth/preparation and the executor; provider responses and
     // unrelated asynchronous history persistence are deterministic test doubles.
     fetchImpl: (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      if (JSON.parse(String(init?.body)).action === "log") {
+      assert.ok(typeof init?.body === "string");
+      const { action } = z.object({ action: z.string() }).parse(JSON.parse(init.body));
+      if (action === "log") {
         return Promise.resolve(Response.json({ ok: true, logged: true }));
       }
       return POST(new Request(url, init));
@@ -207,7 +229,7 @@ test("a reused WebSocket preserves a custom tool through call, result and final 
   const ws = new WebSocket(`ws://127.0.0.1:${address.port}/v1/responses`);
   try {
     await once(ws, "open", { signal: AbortSignal.timeout(5000) });
-    const first = once(ws, "message", { signal: AbortSignal.timeout(5000) });
+    const first = nextOutput(ws);
     ws.send(
       JSON.stringify({
         type: "response.create",
@@ -217,13 +239,11 @@ test("a reused WebSocket preserves a custom tool through call, result and final 
         tool_choice: "required",
       })
     );
-    const [firstEvent] = await first;
-    const firstResponse = JSON.parse(String(firstEvent.data));
-    assert.equal(firstResponse.type, "response.completed", JSON.stringify(firstResponse));
+    const firstOutput = await first;
     assert.deepEqual(sent[0].tools, [shell]);
-    assert.deepEqual(firstResponse.response.output, [call]);
+    assert.deepEqual(firstOutput, [call]);
 
-    const second = once(ws, "message", { signal: AbortSignal.timeout(5000) });
+    const second = nextOutput(ws);
     ws.send(
       JSON.stringify({
         type: "response.create",
@@ -232,20 +252,21 @@ test("a reused WebSocket preserves a custom tool through call, result and final 
         tools: [shell],
       })
     );
-    const [secondEvent] = await second;
-    const secondResponse = JSON.parse(String(secondEvent.data));
-    assert.equal(secondResponse.type, "response.completed", JSON.stringify(secondResponse));
+    const secondOutput = await second;
     assert.equal(sent.length, 2);
     assert.deepEqual(sent[1].tools, [shell]);
     assert.ok(Array.isArray(sent[1].input));
     assert.deepEqual(
-      sent[1].input.find((item: Record<string, unknown>) => item.type === result.type),
+      sent[1].input.find((item) => item.type === result.type),
       result
     );
-    assert.equal(secondResponse.response.output[0].content[0].text, result.output);
+    const message = z
+      .object({ content: z.array(z.object({ text: z.string() })).min(1) })
+      .parse(secondOutput[0]);
+    assert.equal(message.content[0].text, result.output);
     assert.ok(sent.every((body) => !("_nativeCodexPassthrough" in body)));
   } finally {
-    const closed = once(ws, "close", { signal: AbortSignal.timeout(5000) });
+    const closed: Promise<unknown[]> = once(ws, "close", { signal: AbortSignal.timeout(5000) });
     ws.close();
     await closed;
     await new Promise<void>((resolve) => server.close(() => resolve()));
