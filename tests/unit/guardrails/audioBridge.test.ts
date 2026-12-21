@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { resetDbInstance } from "../../../src/lib/db/core.ts";
 import {
   AudioBridgeGuardrail,
   type AudioBridgeDependencies,
@@ -10,6 +11,8 @@ import {
   resetGuardrailsForTests,
 } from "../../../src/lib/guardrails/registry.ts";
 import { buildModalityBridgeHeader } from "../../../src/lib/guardrails/modalityBridge/bridgeStats.ts";
+
+test.after(() => resetDbInstance());
 
 const audioPayload = () => ({
   model: "example/text-only",
@@ -114,6 +117,33 @@ test("text-only targets receive the STT transcript in place of audio", async () 
   assert.equal(result.meta?.clipsProcessed, 1);
   assert.equal(result.meta?.sttModel, "deepgram/nova-3");
   assert.equal(typeof result.meta?.processingTimeMs, "number");
+});
+
+test("transcription warnings pair each clip with its rejection message", async () => {
+  const warnings: string[] = [];
+  const guardrail = createGuardrail({
+    getSettings: async () => ({
+      modalityBridgeAudioEnabled: true,
+      modalityBridgeAudioModel: "deepgram/nova-3",
+      modalityBridgeCacheEnabled: false,
+    }),
+    callTranscription: async (part) => {
+      if (part.partIndex === 0) throw new Error("unsupported format");
+      return Promise.reject("timeout");
+    },
+  });
+
+  await guardrail.preCall(twoAudioPayload(), {
+    log: {
+      warn: (tag: string, message: string) => {
+        if (tag === "AUDIO_BRIDGE") warnings.push(message);
+      },
+    },
+  });
+  assert.deepEqual(warnings, [
+    "Failed to transcribe audio 1: unsupported format",
+    "Failed to transcribe audio 2: timeout",
+  ]);
 });
 
 test("all STT failures become explicit stubs for a proven text-only target", async () => {

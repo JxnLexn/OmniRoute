@@ -134,8 +134,8 @@ export class AudioBridgeGuardrail extends BaseGuardrail {
 
     const transcripts = settled.map((result, index): string | null => {
       if (result.status === "fulfilled") return result.value;
-      const message =
-        result.reason instanceof Error ? result.reason.message : String(result.reason);
+      const reason: unknown = result.reason;
+      const message = reason instanceof Error ? reason.message : String(reason);
       context.log?.warn?.("AUDIO_BRIDGE", `Failed to transcribe audio ${index + 1}: ${message}`);
       recordBridgeUse("audio", { failure: true });
       return null;
