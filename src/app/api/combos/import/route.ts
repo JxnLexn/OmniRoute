@@ -65,7 +65,7 @@ export async function POST(request: Request) {
       removed: result.removed,
       warnings,
     });
-  } catch (error) {
+  } catch (error: unknown) {
     if (error instanceof ComboInvariantError) {
       return importError("COMBO_008", sanitizeErrorMessage(error.message));
     }
@@ -83,7 +83,7 @@ async function syncToCloudIfEnabled() {
   try {
     if (!(await isCloudEnabled())) return;
     await syncToCloud(await getConsistentMachineId());
-  } catch (error) {
+  } catch (error: unknown) {
     console.log("Error syncing to cloud:", error);
   }
 }
