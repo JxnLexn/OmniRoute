@@ -13,6 +13,7 @@ import {
   applyAvalancheSuppressionHeaders,
   evaluateAvalancheRisk,
   formatAntiAvalancheMessage,
+  resolveAvalancheCooldownMs,
   resolveAvalancheSettings,
   DEFAULT_AVALANCHE_BURST_COOLDOWN_MS,
 } from "../../open-sse/services/accountFallback/antiAvalanche.ts";
@@ -266,6 +267,40 @@ test("Anti-Avalanche: resolveAvalancheSettings respects the cooldown env", () =>
     if (previous === undefined) delete process.env.OMNIROUTE_AVALANCHE_BURST_COOLDOWN_MS;
     else process.env.OMNIROUTE_AVALANCHE_BURST_COOLDOWN_MS = previous;
   }
+});
+
+test("Anti-Avalanche: a 429 without error text leaves fallback available", () => {
+  const result = evaluateAvalancheRisk({ status: 429, errorText: null, promptTokens: 100000 });
+  assert.equal(result.shouldSuppressFallback, false);
+  assert.equal(result.suggestedCooldownMs, 0);
+});
+
+test("Anti-Avalanche: invalid burst settings retain the default TPM cooldown", () => {
+  const key = "OMNIROUTE_AVALANCHE_BURST_COOLDOWN_MS";
+  const previous = process.env[key];
+  try {
+    for (const raw of ["  ", "0", "-1", "45000ms", "Infinity"]) {
+      process.env[key] = raw;
+      const result = evaluateAvalancheRisk({ status: 429, errorText: OPENAI_TPM_ERROR });
+      assert.equal(result.suggestedCooldownMs, DEFAULT_AVALANCHE_BURST_COOLDOWN_MS, raw);
+    }
+  } finally {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  }
+});
+
+test("Anti-Avalanche: distinguish absent reset hints from an immediate reset", () => {
+  assert.equal(resolveAvalancheCooldownMs(undefined, null), null);
+  assert.equal(resolveAvalancheCooldownMs(null, 0), 0);
+  assert.equal(resolveAvalancheCooldownMs(undefined, 1500), 1500);
+  assert.equal(resolveAvalancheCooldownMs(1500, undefined), 1500);
+});
+
+test("Anti-Avalanche: generic guidance omits Gemini routing and absent upstream details", () => {
+  const message = formatAntiAvalancheMessage("openai", "gpt-4o", 500, "explicit_tpm_limit");
+  assert.match(message, /reducing context size/);
+  assert.doesNotMatch(message, /agy\/|Upstream error/);
 });
 
 test("Anti-Avalanche: suppression headers are best-effort on an immutable response", () => {
