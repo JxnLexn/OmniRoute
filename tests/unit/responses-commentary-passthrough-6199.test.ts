@@ -24,6 +24,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-commentary-6199-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -34,7 +35,7 @@ const { createSSEStream } = await import("../../open-sse/utils/stream.ts");
 const textEncoder = new TextEncoder();
 
 async function readTransformed(chunks: string[], options: object): Promise<string> {
-  const source = new ReadableStream({
+  const source = new ReadableStream<Uint8Array>({
     start(controller) {
       for (const chunk of chunks) {
         controller.enqueue(textEncoder.encode(chunk));
@@ -57,6 +58,28 @@ const FINAL_TEXT = "The final answer visible to the user.";
 
 function sse(event: object): string {
   return `data: ${JSON.stringify(event)}\n\n`;
+}
+
+const completedEvent = z.object({
+  type: z.literal("response.completed"),
+  response: z.looseObject({
+    id: z.string(),
+    output: z.array(z.looseObject({ id: z.string().optional(), phase: z.string().optional() })),
+    usage: z.looseObject({
+      input_tokens: z.number(),
+      output_tokens: z.number(),
+      total_tokens: z.number(),
+    }),
+  }),
+});
+
+function readCompletedEvent(output: string) {
+  const line = output
+    .split(/\r?\n/)
+    .find((line) => line.startsWith("data:") && line.includes('"response.completed"'));
+  assert.ok(line, "the terminal Responses event must be forwarded");
+  const event: unknown = JSON.parse(line.slice(5).trim());
+  return completedEvent.parse(event);
 }
 
 // A realistic Responses SSE sequence: a commentary item (index 0) followed by a
@@ -213,12 +236,7 @@ test("response.completed always includes total_tokens for strict Codex clients",
     PASSTHROUGH_RESPONSES_OPTIONS
   );
 
-  const completedLine = output
-    .split(/\r?\n/)
-    .find((line) => line.startsWith("data:") && line.includes('"response.completed"'));
-  assert.ok(completedLine, "the terminal Responses event must be forwarded");
-
-  const completed = JSON.parse(completedLine.slice(5).trim());
+  const completed = readCompletedEvent(output);
   assert.deepEqual(completed.response.usage, {
     input_tokens: 88,
     output_tokens: 6,
@@ -253,12 +271,7 @@ test("response.completed normalizes usage when lifecycle echoes are stripped", a
     PASSTHROUGH_RESPONSES_OPTIONS
   );
 
-  const completedLine = output
-    .split(/\r?\n/)
-    .find((line) => line.startsWith("data:") && line.includes('"response.completed"'));
-  assert.ok(completedLine, "the terminal Responses event must be forwarded");
-
-  const completed = JSON.parse(completedLine.slice(5).trim());
+  const completed = readCompletedEvent(output);
   assert.equal("instructions" in completed.response, false);
   // #8990 (commit c996dc93c2) deliberately stopped stripping `tools` from the
   // TERMINAL snapshot — Codex CLI rebuilds its tool list from response.completed.
@@ -276,11 +289,7 @@ test("response.completed synthesizes zero usage when upstream omits usage", asyn
     [`data: ${JSON.stringify(completed)}`],
     PASSTHROUGH_RESPONSES_OPTIONS
   );
-  const completedLine = output
-    .split(/\r?\n/)
-    .find((line) => line.startsWith("data:") && line.includes('"response.completed"'));
-  assert.ok(completedLine, "the terminal Responses event must be forwarded");
-  const forwarded = JSON.parse(completedLine.slice(5).trim());
+  const forwarded = readCompletedEvent(output);
   assert.deepEqual(forwarded.response.usage, {
     input_tokens: 0,
     output_tokens: 0,
@@ -302,12 +311,7 @@ test("buffered response.completed normalizes IDs and usage independently", async
     [`data: ${JSON.stringify(completed)}`],
     PASSTHROUGH_RESPONSES_OPTIONS
   );
-  const completedLine = output
-    .split(/\r?\n/)
-    .find((line) => line.startsWith("data:") && line.includes('"response.completed"'));
-  assert.ok(completedLine, "the buffered terminal Responses event must be forwarded");
-
-  const forwarded = JSON.parse(completedLine.slice(5).trim());
+  const forwarded = readCompletedEvent(output);
   assert.equal(forwarded.response.id, "12345");
   assert.deepEqual(forwarded.response.usage, {
     input_tokens: 12,
@@ -355,11 +359,7 @@ test("Claude to Responses translation includes canonical Codex usage", async () 
       body: { model: "agentrouter/gpt-5.6-sol" },
     }
   );
-  const completedLine = output
-    .split(/\r?\n/)
-    .find((line) => line.startsWith("data:") && line.includes('"response.completed"'));
-  assert.ok(completedLine, "the translated terminal event must be emitted");
-  const completed = JSON.parse(completedLine.slice(5).trim());
+  const completed = readCompletedEvent(output);
   assert.equal(completed.response.usage.input_tokens, 88);
   assert.equal(completed.response.usage.output_tokens, 6);
   assert.equal(completed.response.usage.total_tokens, 94);
@@ -410,17 +410,13 @@ test("response.completed strips a commentary item the upstream echoes back non-e
     "the commentary item id must not appear anywhere in the forwarded stream"
   );
 
-  const completedLine = output
-    .split(/\r?\n/)
-    .find((line) => line.startsWith("data:") && line.includes('"response.completed"'));
-  assert.ok(completedLine, "the terminal Responses event must be forwarded");
-  const completed = JSON.parse(completedLine.slice(5).trim());
+  const completed = readCompletedEvent(output);
   assert.ok(
-    !completed.response.output.some((item: { phase?: string }) => item.phase === "commentary"),
+    !completed.response.output.some((item) => item.phase === "commentary"),
     "BUG #10156: response.completed.response.output must not retain the commentary item once its live SSE frames were suppressed — live stream and terminal snapshot must stay consistent"
   );
   assert.ok(
-    completed.response.output.some((item: { id?: string }) => item.id === "msg_final"),
+    completed.response.output.some((item) => item.id === "msg_final"),
     "the final answer item must still be present in the terminal snapshot"
   );
 });
