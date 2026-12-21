@@ -16,13 +16,6 @@ import {
 } from "@/shared/constants/providers";
 import { REGISTRY } from "@omniroute/open-sse/config/providerRegistry.ts";
 
-type ProviderConnectionLike = {
-  id?: string;
-  provider?: string;
-  name?: string | null;
-  isActive?: boolean | null;
-};
-
 type CircuitBreakerLike = {
   name?: string;
   state?: string;
@@ -70,13 +63,13 @@ function providerCapabilities(providerId: string): string[] {
     capabilities.add("embeddings");
     capabilities.add("rerank");
   }
-  if (Object.prototype.hasOwnProperty.call(SEARCH_PROVIDERS, providerId)) {
+  if (Object.hasOwn(SEARCH_PROVIDERS, providerId)) {
     capabilities.add("search");
   }
-  if (Object.prototype.hasOwnProperty.call(AUDIO_ONLY_PROVIDERS, providerId)) {
+  if (Object.hasOwn(AUDIO_ONLY_PROVIDERS, providerId)) {
     capabilities.add("audio");
   }
-  if (Object.prototype.hasOwnProperty.call(LOCAL_PROVIDERS, providerId)) {
+  if (Object.hasOwn(LOCAL_PROVIDERS, providerId)) {
     capabilities.add("local");
     capabilities.add("chat");
   }
@@ -125,18 +118,14 @@ export async function executeProviderDiscovery(task: A2ATask): Promise<ProviderD
   ]);
 
   const requestedCapability = detectCapability(task);
-  const connections = ((await getProviderConnections().catch(() => [])) ||
-    []) as ProviderConnectionLike[];
-  const activeProviders = new Set(
-    connections
-      .filter((connection) => connection.provider && connection.isActive !== false)
-      .map((connection) => connection.provider as string)
-  );
-  const configuredProviders = new Set(
-    connections
-      .filter((connection) => connection.provider)
-      .map((connection) => connection.provider as string)
-  );
+  const connections = (await getProviderConnections().catch((): [] => [])) || [];
+  const activeProviders = new Set<string>();
+  const configuredProviders = new Set<string>();
+  for (const { provider, isActive } of connections) {
+    if (typeof provider !== "string" || !provider) continue;
+    configuredProviders.add(provider);
+    if (isActive !== false) activeProviders.add(provider);
+  }
   const breakers = new Map(
     getAllCircuitBreakerStatuses().map((breaker: CircuitBreakerLike) => [
       breaker.name || "",
@@ -144,12 +133,14 @@ export async function executeProviderDiscovery(task: A2ATask): Promise<ProviderD
     ])
   );
 
-  const candidates = Object.entries(AI_PROVIDERS)
+  const candidates = Object.entries<unknown>(AI_PROVIDERS)
     .map(([providerId, provider]) => {
       const capabilities = providerCapabilities(providerId);
+      const name =
+        provider && typeof provider === "object" && "name" in provider ? provider.name : undefined;
       return {
         id: providerId,
-        name: provider.name || providerId,
+        name: typeof name === "string" && name ? name : providerId,
         capabilities,
         configured: configuredProviders.has(providerId),
         active: activeProviders.has(providerId),
