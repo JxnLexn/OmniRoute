@@ -45,7 +45,7 @@ export async function getLKGP(comboName: string, modelId: string): Promise<LKGPR
     .get(key) as { value?: string } | undefined;
   if (!row?.value) return null;
   try {
-    const parsed = JSON.parse(row.value);
+    const parsed: unknown = JSON.parse(row.value);
     if (typeof parsed === "object" && parsed !== null && "provider" in parsed) {
       return parsed as LKGPRecord;
     }
@@ -147,9 +147,9 @@ export async function deleteLKGPByConnectionIds(connectionIds: string[]): Promis
       continue;
     }
 
-    if (typeof parsed !== "object" || parsed === null) continue;
+    if (typeof parsed !== "object" || parsed === null || !("connectionId" in parsed)) continue;
 
-    const connectionId = (parsed as LKGPRecord).connectionId;
+    const { connectionId } = parsed;
     if (typeof connectionId === "string" && deletedConnectionIds.has(connectionId)) {
       staleKeys.push(row.key);
     }
