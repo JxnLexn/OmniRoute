@@ -206,3 +206,55 @@ test("R11: the shared provider execution pipeline restates before building the e
     /createErrorResult\(\s*restatement\.status,\s*message,\s*restatement\.retryAfterMs/
   );
 });
+
+test("a circular body leaves the original status intact unless the message identifies quota exhaustion", () => {
+  const body: Record<string, unknown> = {};
+  body.self = body;
+  const input = { provider: "agentrouter", status: 400, body, retryAfterMs: 1200 };
+  assert.deepEqual(applyStatusRestatement({ ...input, message: null }), {
+    status: 400,
+    fromStatus: 400,
+    retryAfterMs: 1200,
+    ruleId: null,
+  });
+  assert.deepEqual(applyStatusRestatement({ ...input, message: "额度不足" }), {
+    status: 429,
+    fromStatus: 400,
+    retryAfterMs: 1200,
+    ruleId: "agentrouter-quota-misstatus",
+  });
+});
+
+test("a plain text quota body uses the provider default when the retry delay is non-positive", () => {
+  const input = {
+    provider: "AgentRouter",
+    status: 400,
+    message: undefined,
+    body: "用户额度不足",
+    retryAfterMs: 0,
+  };
+  assert.deepEqual(applyStatusRestatement(input), {
+    status: 429,
+    fromStatus: 400,
+    retryAfterMs: 60000,
+    ruleId: "agentrouter-quota-misstatus",
+  });
+  assert.deepEqual(applyStatusRestatement({ ...input, provider: null }), {
+    status: 400,
+    fromStatus: 400,
+    retryAfterMs: 0,
+    ruleId: null,
+  });
+});
+
+test("an explicit model access error takes precedence over a quota marker in the body", () => {
+  assert.deepEqual(
+    applyStatusRestatement({
+      provider: "agentrouter",
+      status: 403,
+      message: "无权访问模型",
+      body: "额度不足",
+    }),
+    { status: 403, fromStatus: 403, retryAfterMs: null, ruleId: null }
+  );
+});
