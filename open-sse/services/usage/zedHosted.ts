@@ -104,10 +104,8 @@ function readFiniteNumber(value: unknown): number | null {
 
 async function readJsonObject(res: Response): Promise<Record<string, unknown> | null> {
   try {
-    const body = await res.json();
-    return body && typeof body === "object" && !Array.isArray(body)
-      ? (body as Record<string, unknown>)
-      : {};
+    const body: unknown = await res.json();
+    return toRecord(body);
   } catch {
     return null;
   }
@@ -155,9 +153,14 @@ function readCached(key: string | null): unknown {
   return entry.value;
 }
 
+function isCreditBlockList(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
 /** Future periods carry a null balance; the current period is the first block whose balance is a real number. */
 function findCurrentCreditBlock(ledger: Record<string, unknown>): Record<string, unknown> | null {
-  const blocks = Array.isArray(ledger.credit_blocks) ? ledger.credit_blocks : [];
+  const blocks = ledger.credit_blocks;
+  if (!isCreditBlockList(blocks)) return null;
   for (const raw of blocks) {
     const block = toRecord(raw);
     if (readFiniteNumber(block.balance) !== null) return block;
@@ -248,7 +251,7 @@ export async function getZedHostedUsage(connectionId: string, providerSpecificDa
     if (cacheKey)
       successCache.set(cacheKey, { value: result, expiresAt: Date.now() + CACHE_TTL_MS });
     return result;
-  } catch (error) {
+  } catch (error: unknown) {
     // Fixed strings only: raw error text can carry request details.
     return { message: isTimeoutError(error) ? TIMEOUT_MESSAGE : FAILED_MESSAGE };
   }

@@ -499,6 +499,16 @@ test.describe("getZedHostedUsage", () => {
     assert.ok(result.message?.includes(UNEXPECTED_MESSAGE), `got ${result.message}`);
   });
 
+  for (const body of [null, 42, [{ customer: {} }]]) {
+    test(`rejects a non-object customer response (${JSON.stringify(body)}) before fetching the ledger`, async () => {
+      const calls = mockFetch(() => jsonResponse(body));
+      const result = await getZedHostedUsage("conn-non-object", { billingPortalUrl: TOKEN });
+      assert.ok(result && typeof result === "object" && "message" in result);
+      assert.ok(typeof result.message === "string" && result.message.includes(UNEXPECTED_MESSAGE));
+      assert.equal(calls.length, 1);
+    });
+  }
+
   test("reports malformed customer ids as an unexpected response without using them in a path", async () => {
     const calls = mockFetch(() =>
       jsonResponse({ customer: { id: "../evil", pricing_unit: { id: PRICING_UNIT_ID } } })
