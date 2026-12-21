@@ -260,6 +260,31 @@ test("OCR pricing validates page counts, preserves free rates, and separates ann
   );
 });
 
+test("OCR pricing keeps measured pages when the requested tariff is missing", async () => {
+  await updatePricing({ mistral: { "plain-only-ocr": { ocr_cost_per_page: 0.125 } } });
+  const usage = { pages_processed: 4 };
+  const unknown = { pages: 4, costUsd: null, unitPriceUsd: null };
+  assert.deepEqual(await calculateOcrPageCost("mistral", "plain-only-ocr", usage), {
+    pages: 4,
+    costUsd: 0.5,
+    unitPriceUsd: 0.125,
+  });
+  assert.deepEqual(await calculateOcrPageCost("mistral", "plain-only-ocr", usage, true), unknown);
+  assert.deepEqual(await calculateOcrPageCost("mistral", "unlisted-ocr", usage), unknown);
+});
+
+test("OCR pricing retains page counts but drops an overflowing total", async () => {
+  await updatePricing({ mistral: { "large-rate-ocr": { ocr_cost_per_page: Number.MAX_VALUE } } });
+  const price = (pages: number) =>
+    calculateOcrPageCost("mistral", "large-rate-ocr", { pages_processed: pages });
+  assert.deepEqual(await price(1), {
+    pages: 1,
+    costUsd: Number.MAX_VALUE,
+    unitPriceUsd: Number.MAX_VALUE,
+  });
+  assert.deepEqual(await price(2), { pages: 2, costUsd: null, unitPriceUsd: null });
+});
+
 test("LiteLLM's annotated OCR tariff reaches route billing while operator overrides stay authoritative", async () => {
   const { key } = await seed("mistral", "mistral-ocr-4-1", { ocr_cost_per_page: 0.004 });
   saveSyncedPricing(
