@@ -21,8 +21,8 @@ function readProviderStatusRows(): ProviderStatusRow[] {
 export async function buildOmniRouteStatus() {
   const [connections, circuitModule, quotaMonitorModule] = await Promise.all([
     Promise.resolve(readProviderStatusRows()),
-    import("@/shared/utils/circuitBreaker").catch(() => null),
-    import("../../open-sse/services/quotaMonitor").catch(() => null),
+    import("@/shared/utils/circuitBreaker").catch((): null => null),
+    import("../../open-sse/services/quotaMonitor").catch((): null => null),
   ]);
   const pools = listPools().items;
   const circuitStatuses = circuitModule?.getAllCircuitBreakerStatuses() ?? null;
