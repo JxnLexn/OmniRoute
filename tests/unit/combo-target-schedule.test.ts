@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { handleComboChat } from "../../open-sse/services/combo.ts";
+import {
+  createComboScheduleMatcher,
+  type ComboTargetSchedule,
+} from "../../open-sse/services/combo/targetSchedule.ts";
 import { resetDbInstance } from "../../src/lib/db/core.ts";
 import { normalizeComboModels } from "../../src/lib/combos/steps.ts";
 import { createComboSchema, updateComboSchema } from "../../src/shared/validation/schemas/combo.ts";
@@ -102,4 +106,61 @@ test("a combo with every target outside its schedule returns 503 without dispatc
   assert.deepEqual(calls, []);
   assert.equal(response.status, 503);
   assert.equal((await response.json()).error.code, "combo_schedule_inactive");
+});
+
+test("daytime windows include the start and exclude the end in each target zone", () => {
+  const schedule: ComboTargetSchedule = {
+    timezone: "UTC",
+    windows: [{ days: ["Mon"], start: "09:00", end: "10:00" }],
+  };
+  const atStart = createComboScheduleMatcher(Date.parse("2026-01-05T09:00:00Z"));
+  assert.equal(atStart(undefined), true);
+  assert.equal(atStart(schedule), true);
+  assert.equal(atStart({ ...schedule, timezone: "Europe/Berlin" }), false);
+  assert.equal(
+    atStart({ ...schedule, windows: [{ days: ["Tue"], start: "09:00", end: "10:00" }] }),
+    false
+  );
+  assert.equal(createComboScheduleMatcher(Date.parse("2026-01-05T10:00:00Z"))(schedule), false);
+});
+
+test("ICU hour 24 matches midnight and reuses the clock across windows in the same zone", (t) => {
+  const format = t.mock.method(Intl.DateTimeFormat.prototype, "formatToParts", () => [
+    { type: "weekday", value: "Sun" },
+    { type: "hour", value: "24" },
+    { type: "minute", value: "00" },
+  ]);
+  const matches = createComboScheduleMatcher(Date.parse("2026-01-04T00:00:00Z"));
+  assert.equal(
+    matches({ timezone: "UTC", windows: [{ days: ["Sat"], start: "23:00", end: "01:00" }] }),
+    true
+  );
+  assert.equal(
+    matches({ timezone: "UTC", windows: [{ days: ["Sun"], start: "00:00", end: "00:01" }] }),
+    true
+  );
+  assert.equal(format.mock.callCount(), 1);
+});
+
+test("unreadable local clocks exclude scheduled targets while unscheduled ones stay eligible", (t) => {
+  const schedule: ComboTargetSchedule = {
+    timezone: "UTC",
+    windows: [{ days: ["Mon"], start: "00:00", end: "24:00" }],
+  };
+  let parts: Intl.DateTimeFormatPart[] = [];
+  t.mock.method(Intl.DateTimeFormat.prototype, "formatToParts", () => parts);
+  for (const [hour, minute] of [
+    ["09", "00"],
+    ["??", "00"],
+    ["09", "??"],
+  ]) {
+    parts = [
+      { type: "hour", value: hour },
+      { type: "minute", value: minute },
+    ];
+    if (hour === "??" || minute === "??") parts.push({ type: "weekday", value: "Mon" });
+    const matches = createComboScheduleMatcher(Date.UTC(2026, 0, 5, 9));
+    assert.equal(matches(schedule), false);
+    assert.equal(matches(undefined), true);
+  }
 });
