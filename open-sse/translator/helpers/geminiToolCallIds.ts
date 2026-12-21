@@ -23,9 +23,7 @@ export function createGeminiToolCallIdPairing(newId: () => string) {
   return {
     /** Call once per Gemini `content`, before its parts. */
     beginContent(content: { role?: unknown; parts?: unknown }): void {
-      const madeCalls =
-        Array.isArray(content?.parts) &&
-        content.parts.some((part) => Boolean((part as { functionCall?: unknown })?.functionCall));
+      const madeCalls = partsOf(content).some((part) => Boolean(field(part, "functionCall")));
       if (madeCalls && roundEnded) openCalls.clear();
       if (madeCalls) roundEnded = false;
       else if (content?.role !== "model") roundEnded = true;
@@ -33,8 +31,9 @@ export function createGeminiToolCallIdPairing(newId: () => string) {
 
     /** Id for a `functionCall` part: its own id, or a generated one. */
     callId(call: { id?: unknown; name?: unknown }): string {
-      const generated = !(typeof call.id === "string" && call.id);
-      const id = generated ? newId() : (call.id as string);
+      const supplied = call.id;
+      const generated = typeof supplied !== "string" || supplied.length === 0;
+      const id = generated ? newId() : supplied;
       const name = typeof call.name === "string" ? call.name : "";
       const open = openCalls.get(name) ?? [];
       open.push({ id, generated });
@@ -60,20 +59,28 @@ export function createGeminiToolCallIdPairing(newId: () => string) {
   };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object";
+}
+
+function field(value: unknown, key: string): unknown {
+  return isRecord(value) ? value[key] : undefined;
+}
+
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
 function partsOf(content: unknown): unknown[] {
-  const parts = (content as { parts?: unknown } | null)?.parts;
-  return Array.isArray(parts) ? parts : [];
+  return asArray(field(content, "parts"));
 }
 
 /** The ids the client set on a part's `functionCall` or `functionResponse`. */
 function partIds(part: unknown): string[] {
-  const record = part as {
-    functionCall?: { id?: unknown };
-    functionResponse?: { id?: unknown };
-  } | null;
-  return [record?.functionCall?.id, record?.functionResponse?.id].filter(
-    (id): id is string => typeof id === "string" && id.length > 0
-  );
+  return [
+    field(field(part, "functionCall"), "id"),
+    field(field(part, "functionResponse"), "id"),
+  ].filter((id): id is string => typeof id === "string" && id.length > 0);
 }
 
 /**
@@ -83,9 +90,7 @@ function partIds(part: unknown): string[] {
  * `contents` is reserved first, so a generated id never collides with one already in the history.
  */
 export function createStableGeminiCallIdFactory(contents: unknown): () => string {
-  const reserved = new Set(
-    Array.isArray(contents) ? contents.flatMap(partsOf).flatMap(partIds) : []
-  );
+  const reserved = new Set(asArray(contents).flatMap(partsOf).flatMap(partIds));
   let seq = 0;
   return () => {
     let id = `call_gemini_${seq++}`;
