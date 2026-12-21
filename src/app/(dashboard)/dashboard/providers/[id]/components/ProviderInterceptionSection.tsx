@@ -43,10 +43,11 @@ async function throwOnErrorResponse(res: Response): Promise<void> {
 async function fetchInterceptionToggles(providerId: string): Promise<InterceptionToggles> {
   const res = await fetch(`/api/providers/${providerId}/interception-rules`);
   await throwOnErrorResponse(res);
-  const data = await res.json();
+  const data: unknown = await res.json();
+  if (typeof data !== "object" || data === null) return { ...DEFAULT_TOGGLES };
   return {
-    interceptSearch: data?.interceptSearch === true,
-    interceptFetch: data?.interceptFetch === true,
+    interceptSearch: "interceptSearch" in data && data.interceptSearch === true,
+    interceptFetch: "interceptFetch" in data && data.interceptFetch === true,
   };
 }
 
@@ -70,10 +71,10 @@ function errorMessage(err: unknown): string {
 // sets state after the await (no synchronous setState reachable from the effect).
 async function fetchInterceptionTogglesSafe(
   providerId: string
-): Promise<{ ok: boolean; toggles?: InterceptionToggles; error?: string }> {
+): Promise<{ ok: true; toggles: InterceptionToggles } | { ok: false; error: string }> {
   try {
     return { ok: true, toggles: await fetchInterceptionToggles(providerId) };
-  } catch (err) {
+  } catch (err: unknown) {
     return { ok: false, error: errorMessage(err) };
   }
 }
@@ -93,7 +94,7 @@ function useProviderInterceptionToggles(providerId: string, t: Translate) {
   useEffect(() => {
     const run = async () => {
       const outcome = await fetchInterceptionTogglesSafe(providerId);
-      if (outcome.ok) {
+      if (outcome.ok === true) {
         setToggles(outcome.toggles);
       } else {
         notify.error(t("interceptionLoadError", { error: outcome.error }));
@@ -110,7 +111,7 @@ function useProviderInterceptionToggles(providerId: string, t: Translate) {
       try {
         await putInterceptionToggles(providerId, next);
         setToggles(next);
-      } catch (err) {
+      } catch (err: unknown) {
         notify.error(t("interceptionSaveError", { error: errorMessage(err) }));
       } finally {
         setSavingKey(null);
