@@ -58,3 +58,17 @@ test("settings PATCH schema accepts quotaProviderOrder and rejects bad payloads"
   );
   assert.equal(updateSettingsSchema.safeParse({ quotaProviderOrder: "claude" }).success, false);
 });
+
+test("only distinct valid IDs count toward the quota display limit", () => {
+  const expected = Array.from(
+    { length: QUOTA_PROVIDER_ORDER_MAX_ENTRIES },
+    (_, index) => "provider-" + index
+  );
+  const raw = expected.flatMap((id) => [null, [id], " " + id + " ", id, 42]);
+  Object.defineProperty(raw, raw.length, {
+    get() {
+      throw new Error("read beyond the last accepted provider");
+    },
+  });
+  assert.deepEqual(sanitizeQuotaProviderOrder(raw), expected);
+});

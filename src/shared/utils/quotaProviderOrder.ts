@@ -21,9 +21,10 @@ export const QUOTA_PROVIDER_ID_MAX_LENGTH = 64;
  */
 export function sanitizeQuotaProviderOrder(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
+  const entries: readonly unknown[] = raw;
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const entry of raw) {
+  for (const entry of entries) {
     if (typeof entry !== "string") continue;
     const id = entry.trim();
     if (!id || id.length > QUOTA_PROVIDER_ID_MAX_LENGTH || seen.has(id)) continue;
