@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { z } from "zod";
 import { useTranslations } from "next-intl";
 import {
   Table,
@@ -14,18 +15,30 @@ import GuardedAction from "@/shared/components/GuardedAction";
 import Input from "@/shared/components/Input";
 import NumberInput from "@/shared/components/NumberInput";
 
-interface Row {
-  engine: string;
-  meanSavingsPercent: number;
-  meanRetention: number;
-  totalCompressedTokens: number;
-}
-interface VerifyResult {
-  id: string;
-  verdict: string | null;
-  usdCost: number;
-  skippedCapped: boolean;
-}
+const rowSchema = z.object({
+  engine: z.string(),
+  meanSavingsPercent: z.number(),
+  meanRetention: z.number(),
+  totalCompressedTokens: z.number(),
+});
+const comparisonSchema = z.object({ rows: z.array(rowSchema.nullable().catch(null)) });
+const previewSchema = z.object({
+  original: z.unknown().optional(),
+  compressed: z.unknown().optional(),
+});
+const verdictSchema = z.object({
+  id: z.string(),
+  verdict: z.string().nullish(),
+  skippedCapped: z.boolean().optional(),
+});
+const verificationSchema = z.object({
+  results: z.array(verdictSchema.nullable().catch(null)),
+  totalUsd: z.unknown().optional(),
+  capped: z.unknown().optional(),
+});
+type Row = z.infer<typeof rowSchema>;
+type VerifyResult = z.infer<typeof verdictSchema>;
+
 export interface CompareViewProps {
   text: string;
 }
@@ -42,8 +55,12 @@ async function runFidelityCheck(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ messages: [{ role: "user", content: text }], engineId: r.engine }),
       });
-      const d = await res.json();
-      return { id: r.engine, original: d.original ?? "", compressed: d.compressed ?? "" };
+      const preview = previewSchema.parse(await res.json());
+      return {
+        id: r.engine,
+        original: preview.original ?? "",
+        compressed: preview.compressed ?? "",
+      };
     })
   );
   const vres = await fetch("/api/compression/compare/verify", {
@@ -56,10 +73,13 @@ async function runFidelityCheck(
       costCapUsd: opts.capUsd,
     }),
   });
-  const vdata = await vres.json();
-  if (vres.ok && Array.isArray(vdata.results)) {
+  const verification = verificationSchema.safeParse(await vres.json());
+  if (vres.ok && verification.success) {
+    const vdata = verification.data;
     const map: Record<string, VerifyResult> = {};
-    for (const v of vdata.results) map[v.id] = v;
+    for (const v of vdata.results) {
+      if (v) map[v.id] = v;
+    }
     return {
       verdicts: map,
       spent: typeof vdata.totalUsd === "number" ? vdata.totalUsd : 0,
@@ -210,8 +230,8 @@ export function CompareView({ text }: CompareViewProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ messages: [{ role: "user", content: text }] }),
       });
-      const data = await res.json();
-      if (res.ok) setRows(Array.isArray(data.rows) ? data.rows : []);
+      const comparison = comparisonSchema.safeParse(await res.json());
+      if (res.ok) setRows(comparison.data?.rows.filter((row) => row !== null) ?? []);
     } finally {
       setLoading(false);
     }
