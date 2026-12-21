@@ -291,7 +291,7 @@ function compileUserPreservePatterns(patterns: string[]): {
   for (const pattern of patterns) {
     try {
       compiled.push(new RegExp(pattern, "g"));
-    } catch (error) {
+    } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
       warnings.push(`Invalid preservePatterns regex ignored: ${pattern} (${message})`);
     }
