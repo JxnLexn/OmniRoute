@@ -55,8 +55,9 @@ test("trimOversizedToolEnums: 300-value enum is capped to 200 with a note", () =
   assert.equal(values.length, 200);
   assert.equal(values[0], "value_0");
   assert.equal(values[199], "value_199");
-  const description = tools[0].function.parameters.properties.choice.description;
-  assert.match(description, /\+100 more values allowed/);
+  const choice = tools[0].function.parameters.properties.choice;
+  assert.ok("description" in choice && typeof choice.description === "string");
+  assert.match(choice.description, /\+100 more values allowed/);
 });
 
 test("trimOversizedToolEnums: long combined chars trigger even below 250 values", () => {
@@ -101,4 +102,16 @@ test("OpencodeExecutor.transformRequest: VSCode-shaped 300-enum tool is trimmed 
   assert.ok(Array.isArray(transformed.tools), "expected tools to survive");
   const values = enumOf((transformed.tools as EnumTestTool[])[0]);
   assert.equal(values.length, 200);
+});
+
+test("shared enum nodes in cyclic tool arrays are trimmed only once", () => {
+  const values = Array.from({ length: 251 }, (_, index) => index);
+  const shared = { enum: values, description: "Options" };
+  const children: unknown[] = [null, 1, { items: shared }];
+  children.push(children);
+  const tools = [{ oneOf: children }, [shared]];
+  assert.equal(trimOversizedToolEnums(tools), 1);
+  assert.deepEqual(shared.enum, values.slice(0, 200));
+  assert.match(shared.description, /^Options \(\+51 more values/);
+  assert.equal(trimOversizedToolEnums(tools), 0);
 });

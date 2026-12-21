@@ -30,19 +30,26 @@ function combinedEnumLength(values: unknown[]): number {
   return total;
 }
 
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
+function isSchemaContainer(value: unknown): value is Record<string, unknown> | unknown[] {
+  return value !== null && typeof value === "object";
+}
+
 function trimNode(node: unknown, seen: Set<unknown>): number {
-  if (!node || typeof node !== "object" || seen.has(node)) return 0;
+  if (!isSchemaContainer(node) || seen.has(node)) return 0;
   seen.add(node);
-  if (Array.isArray(node)) {
+  if (isUnknownArray(node)) {
     let count = 0;
     for (const item of node) count += trimNode(item, seen);
     return count;
   }
-  const record = node as Record<string, unknown>;
   let count = 0;
-  const values = record.enum;
+  const values = node.enum;
   if (
-    Array.isArray(values) &&
+    isUnknownArray(values) &&
     (values.length > OPENCODE_ENUM_TRIGGER_VALUES ||
       combinedEnumLength(values) > OPENCODE_ENUM_TRIGGER_CHARS)
   ) {
@@ -51,17 +58,17 @@ function trimNode(node: unknown, seen: Set<unknown>): number {
       kept = kept.slice(0, -1);
     }
     const omitted = values.length - kept.length;
-    record.enum = kept;
+    node.enum = kept;
     const note = `(+${omitted} more values allowed; list truncated for provider limits)`;
-    record.description =
-      typeof record.description === "string" && record.description.length > 0
-        ? `${record.description} ${note}`
+    node.description =
+      typeof node.description === "string" && node.description.length > 0
+        ? `${node.description} ${note}`
         : note;
     count += 1;
   }
-  for (const key of Object.keys(record)) {
+  for (const key of Object.keys(node)) {
     if (key === "enum") continue;
-    count += trimNode(record[key], seen);
+    count += trimNode(node[key], seen);
   }
   return count;
 }
@@ -71,7 +78,7 @@ function trimNode(node: unknown, seen: Set<unknown>): number {
  * @returns the number of trimmed enum properties.
  */
 export function trimOversizedToolEnums(tools: unknown): number {
-  if (!Array.isArray(tools)) return 0;
+  if (!isUnknownArray(tools)) return 0;
   const seen = new Set<unknown>();
   let trimmed = 0;
   for (const tool of tools) trimmed += trimNode(tool, seen);
