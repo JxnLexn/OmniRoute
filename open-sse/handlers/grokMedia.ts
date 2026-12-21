@@ -58,11 +58,18 @@ function failure(error: unknown): { success: false; status: number; error: strin
   };
 }
 
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 async function requireSuccess(response: Response): Promise<void> {
   if (response.ok) return;
-  const payload = await response.json().catch(() => null);
+  const payload: unknown = await response.json().catch(() => null);
+  const error = isJsonObject(payload) ? payload.error : undefined;
   const message =
-    payload?.error?.message || payload?.message || `Grok media upstream error (${response.status})`;
+    (isJsonObject(error) && error.message) ||
+    (isJsonObject(payload) && payload.message) ||
+    `Grok media upstream error (${response.status})`;
   throw requestError(sanitizeErrorMessage(String(message)), response.status);
 }
 
@@ -111,7 +118,7 @@ export async function handleGrokImageGeneration({
       images: data.data,
       responseBody: { images_count: data.data.length },
     });
-  } catch (error) {
+  } catch (error: unknown) {
     const result = failure(error);
     return saveImageErrorResult({
       provider: "grok-cli",
@@ -170,7 +177,7 @@ export async function handleGrokSpeech(
     });
     await requireSuccess(response);
     return audioStreamResponse(response);
-  } catch (error) {
+  } catch (error: unknown) {
     const result = failure(error);
     return errorResponse(result.status, result.error);
   }
@@ -211,15 +218,15 @@ export async function handleGrokTranscription(
       redirect: "error",
     });
     await requireSuccess(response);
-    const data = await response.json();
-    if (typeof data?.text !== "string")
+    const data: unknown = await response.json();
+    if (!isJsonObject(data) || typeof data.text !== "string")
       throw requestError("Grok transcription response contained no text", 502);
     return format === "text"
       ? new Response(data.text, {
           headers: { ...CORS_HEADERS, "Content-Type": "text/plain; charset=utf-8" },
         })
       : Response.json(data, { headers: { ...CORS_HEADERS } });
-  } catch (error) {
+  } catch (error: unknown) {
     const result = failure(error);
     return errorResponse(result.status, result.error);
   }
