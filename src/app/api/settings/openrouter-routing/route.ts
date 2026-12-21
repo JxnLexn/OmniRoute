@@ -14,7 +14,7 @@ export async function GET(request: Request) {
   try {
     const routing = await readOpenRouterRouting();
     if (routing.success) return Response.json(routing.data);
-  } catch (error) {
+  } catch (error: unknown) {
     console.error("[OPENROUTER] Could not load routing settings", error);
   }
   return errorResponse(503, "OpenRouter routing policy is unavailable");
@@ -36,7 +36,7 @@ export async function PUT(request: Request) {
   try {
     await updateSettings({ [OPENROUTER_ROUTING_SETTING]: routing.data });
     return Response.json(routing.data);
-  } catch (error) {
+  } catch (error: unknown) {
     console.error("[OPENROUTER] Could not save routing settings", error);
     return errorResponse(500, "Could not save OpenRouter routing policy");
   }
