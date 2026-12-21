@@ -111,6 +111,10 @@ export const FACTOR_LABELS: Record<keyof IntelligentRoutingWeights, string> = {
   reliability: "Observed Reliability",
 };
 
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
 function isRecord(value: unknown): value is JsonRecord {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
@@ -126,7 +130,7 @@ function toPositiveNumber(value: unknown): number | undefined {
 }
 
 export function isIntelligentStrategy(strategy: unknown): boolean {
-  return typeof strategy === "string" && INTELLIGENT_STRATEGIES.includes(strategy as never);
+  return INTELLIGENT_STRATEGIES.some((option) => option === strategy);
 }
 
 export function getStrategyCategory(strategy: unknown): "intelligent" | "deterministic" {
@@ -134,10 +138,7 @@ export function getStrategyCategory(strategy: unknown): "intelligent" | "determi
 }
 
 export function normalizeIntelligentRoutingFilter(value: unknown): IntelligentRoutingFilter {
-  if (typeof value === "string" && INTELLIGENT_ROUTING_FILTERS.includes(value as never)) {
-    return value as IntelligentRoutingFilter;
-  }
-  return "all";
+  return INTELLIGENT_ROUTING_FILTERS.find((filter) => filter === value) ?? "all";
 }
 
 export function filterCombosByStrategyCategory<T extends { strategy?: unknown }>(
@@ -158,7 +159,7 @@ export function normalizeIntelligentRoutingConfig(config: unknown): IntelligentR
   const slaHardConstraints = configRecord.slaHardConstraints ?? rawSla.hardConstraints;
 
   return {
-    candidatePool: Array.isArray(configRecord.candidatePool)
+    candidatePool: isUnknownArray(configRecord.candidatePool)
       ? configRecord.candidatePool.filter((value): value is string => typeof value === "string")
       : [],
     explorationRate: Math.min(1, Math.max(0, toFiniteNumber(configRecord.explorationRate) ?? 0.05)),
