@@ -105,7 +105,7 @@ export function isEmergencyFallbackEnvEnabled(): boolean {
   let value: boolean;
   try {
     value = emergencyFallbackFeatureFlagResolver(EMERGENCY_FALLBACK_FLAG_KEY);
-  } catch (error) {
+  } catch (error: unknown) {
     console.warn(
       "[emergencyFallback] Feature flag resolution failed; falling back to raw env:",
       error instanceof Error ? error.message : error

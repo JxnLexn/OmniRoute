@@ -193,6 +193,25 @@ test("raw env fallback is used when feature flag resolution throws", () => {
   });
 });
 
+test("a non-Error flag failure is logged intact and the environment result is cached", (t) => {
+  const reason = { code: "unavailable" };
+  const warn = t.mock.method(console, "warn", () => {});
+  t.mock.method(Date, "now", () => 1000);
+  withEnv("true", () => {
+    setEmergencyFallbackFeatureFlagResolverForTest(() => {
+      throw reason;
+    });
+    try {
+      assert.equal(isEmergencyFallbackEnvEnabled(), true);
+      assert.equal(isEmergencyFallbackEnvEnabled(), true);
+      assert.equal(warn.mock.callCount(), 1);
+      assert.equal(warn.mock.calls[0].arguments[1], reason);
+    } finally {
+      setEmergencyFallbackFeatureFlagResolverForTest(null);
+    }
+  });
+});
+
 test("explicit truthy values keep the fallback enabled", () => {
   withEnv("true", () => {
     assert.equal(isEmergencyFallbackEnvEnabled(), true);
