@@ -35,7 +35,7 @@ export function createWakeWatcher({
       if (woke) {
         try {
           onWake();
-        } catch (error) {
+        } catch (error: unknown) {
           console.warn("[WAKE] recovery failed:", error instanceof Error ? error.message : error);
         }
       }

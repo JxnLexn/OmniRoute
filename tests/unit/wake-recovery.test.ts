@@ -59,21 +59,35 @@ test("drift is the gap beyond one heartbeat: exactly 30 s does not fire, 30 s + 
   assert.equal(h.flushes(), 1);
 });
 
-test("a failing recovery callback does not break the watcher", () => {
-  let clock = 0;
-  const watcher = wake.createWakeWatcher({
-    now: () => clock,
-    onWake: () => {
-      throw new Error("flush failed");
-    },
-    heartbeatMs: 5_000,
-    driftThresholdMs: 30_000,
+for (const failure of [new Error("flush failed"), { code: "busy" }]) {
+  const isError = failure instanceof Error;
+  test(`recovery continues after a callback throws ${isError ? "an Error" : "a plain object"}`, (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
+    let clock = 0;
+    let attempts = 0;
+    const watcher = wake.createWakeWatcher({
+      now: () => clock,
+      onWake: () => {
+        attempts += 1;
+        if (attempts === 1) throw failure;
+      },
+      heartbeatMs: 5_000,
+      driftThresholdMs: 30_000,
+    });
+    clock += 60_000;
+    assert.equal(watcher.tick(), true);
+    assert.deepEqual(warn.mock.calls[0].arguments, [
+      "[WAKE] recovery failed:",
+      isError ? failure.message : failure,
+    ]);
+    clock += 5_000;
+    assert.equal(watcher.tick(), false);
+    clock += 60_000;
+    assert.equal(watcher.tick(), true);
+    assert.equal(attempts, 2);
+    assert.equal(warn.mock.callCount(), 1);
   });
-  clock += 60_000;
-  assert.doesNotThrow(() => watcher.tick());
-  clock += 5_000;
-  assert.doesNotThrow(() => watcher.tick());
-});
+}
 
 test("startWakeRecovery is off unless the env flag is set", () => {
   assert.equal(wake.startWakeRecovery({ env: {} }), null);
