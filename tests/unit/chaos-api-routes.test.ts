@@ -146,6 +146,21 @@ test("GET /api/chaos/config — returns defaults, PUT updates, DELETE resets", a
   assert.deepEqual(deleteBody.config, JSON.parse(JSON.stringify(chaosConfig.DEFAULT_CHAOS_CONFIG)));
 });
 
+test("PUT /api/chaos/config rejects non-object JSON without changing the saved configuration", async () => {
+  const url = "http://localhost/api/chaos/config";
+  const saved = await configRoute.PUT(makeRequest("PUT", url, { enabled: true }));
+  assert.equal(saved.status, 200);
+  const before = await chaosConfig.getChaosConfig();
+  assert.equal(before.enabled, true);
+
+  for (const body of [null, [], "disabled"]) {
+    const response = await configRoute.PUT(makeRequest("PUT", url, body));
+    assert.equal(response.status, 400);
+  }
+  chaosConfig.invalidateChaosConfigCache();
+  assert.deepEqual(await chaosConfig.getChaosConfig(), before);
+});
+
 test("PUT /api/chaos/config — 400 on schema validation failure", async () => {
   const res = await configRoute.PUT(
     makeRequest("PUT", "http://localhost/api/chaos/config", {

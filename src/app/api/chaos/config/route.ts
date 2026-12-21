@@ -32,7 +32,7 @@ export async function GET(request: Request) {
   try {
     const config = await getChaosConfig();
     return NextResponse.json({ config });
-  } catch (err) {
+  } catch (err: unknown) {
     const msg = sanitizeErrorMessage(err);
     log.error("chaos", "Error fetching chaos config", err);
     return NextResponse.json(buildErrorBody(500, msg), { status: 500 });
@@ -48,7 +48,7 @@ export async function PUT(request: Request) {
   if (authError) return authError;
 
   try {
-    const rawBody = await request.json();
+    const rawBody: unknown = await request.json();
     const validation = validateBody(chaosConfigSchema, rawBody);
     if (isValidationFailure(validation)) {
       return NextResponse.json(buildErrorBody(400, validation.error.message), {
@@ -58,7 +58,7 @@ export async function PUT(request: Request) {
 
     const config = await setChaosConfig(validation.data);
     return NextResponse.json({ config, message: "Chaos config updated" });
-  } catch (err) {
+  } catch (err: unknown) {
     const msg = sanitizeErrorMessage(err);
     log.error("chaos", "Error updating chaos config", err);
     return NextResponse.json(buildErrorBody(500, msg), { status: 500 });
@@ -76,7 +76,7 @@ export async function DELETE(request: Request) {
   try {
     const config = await resetChaosConfig();
     return NextResponse.json({ config, message: "Chaos config reset to defaults" });
-  } catch (err) {
+  } catch (err: unknown) {
     const msg = sanitizeErrorMessage(err);
     log.error("chaos", "Error resetting chaos config", err);
     return NextResponse.json(buildErrorBody(500, msg), { status: 500 });
