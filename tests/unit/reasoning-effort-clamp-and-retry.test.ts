@@ -1,6 +1,7 @@
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { BaseExecutor } from "../../open-sse/executors/base.ts";
+import { resetDbInstance } from "../../src/lib/db/core.ts";
+import { BaseExecutor, type ExecutorExecuteResult } from "../../open-sse/executors/base.ts";
 import {
   getLearnedReasoningEffort,
   recordLearnedReasoningEffort,
@@ -36,23 +37,36 @@ class SimpleExecutor extends BaseExecutor {
   }
 }
 
+function assertSuccessfulRetry(result: ExecutorExecuteResult) {
+  assert.ok("response" in result, "Expected an executor result with a response");
+  assert.equal(result.response.status, 200);
+}
+
+function readEffort(init: RequestInit): string {
+  assert.ok(typeof init.body === "string", "Expected a JSON request body");
+  const body: unknown = JSON.parse(init.body);
+  assert.ok(body && typeof body === "object" && "reasoning_effort" in body);
+  assert.ok(typeof body.reasoning_effort === "string");
+  return body.reasoning_effort;
+}
+
 beforeEach(() => {
   __test_resetLearnedReasoningEffortCaps();
 });
 
 after(() => {
   __test_resetLearnedReasoningEffortCaps();
+  resetDbInstance();
 });
 
 test("422 'unknown variant xhigh, expected one of ...' clamps reasoning_effort and retries once", async () => {
   const executor = new SimpleExecutor();
   const originalFetch = globalThis.fetch;
-  const capturedBodies: Record<string, unknown>[] = [];
+  const efforts: string[] = [];
 
   globalThis.fetch = async (_url: string | URL | Request, init: RequestInit = {}) => {
-    const body = JSON.parse(String(init.body));
-    capturedBodies.push(body);
-    if (capturedBodies.length === 1) {
+    efforts.push(readEffort(init));
+    if (efforts.length === 1) {
       return new Response(OVH_422_BODY, {
         status: 422,
         headers: { "Content-Type": "application/json" },
@@ -71,18 +85,16 @@ test("422 'unknown variant xhigh, expected one of ...' clamps reasoning_effort a
       stream: false,
       credentials: OVH_CREDENTIALS,
     });
-    assert.equal(capturedBodies.length, 2);
-    assert.equal(capturedBodies[0].reasoning_effort, "xhigh");
-    assert.equal(capturedBodies[1].reasoning_effort, "high");
-    assert.ok(
-      (
-        getLearnedReasoningEffort(
-          "openai-compatible-chat-eaff6869",
-          "qwen3-coder-30b-a3b-instruct"
-        ) as unknown as Set<string>
-      ).has("high")
+    assert.equal(efforts.length, 2);
+    assert.equal(efforts[0], "xhigh");
+    assert.equal(efforts[1], "high");
+    const learned = getLearnedReasoningEffort(
+      "openai-compatible-chat-eaff6869",
+      "qwen3-coder-30b-a3b-instruct"
     );
-    assert.equal(result.response.status, 200);
+    assert.ok(learned instanceof Set);
+    assert.ok(learned.has("high"));
+    assertSuccessfulRetry(result);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -91,11 +103,10 @@ test("422 'unknown variant xhigh, expected one of ...' clamps reasoning_effort a
 test("a second request for the same provider+model sends the learned value on the first try", async () => {
   const executor = new SimpleExecutor();
   const originalFetch = globalThis.fetch;
-  const capturedBodies: Record<string, unknown>[] = [];
+  const efforts: string[] = [];
 
   globalThis.fetch = async (_url: string | URL | Request, init: RequestInit = {}) => {
-    const body = JSON.parse(String(init.body));
-    capturedBodies.push(body);
+    efforts.push(readEffort(init));
     return new Response(JSON.stringify({ ok: true }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
@@ -114,8 +125,8 @@ test("a second request for the same provider+model sends the learned value on th
       stream: false,
       credentials: OVH_CREDENTIALS,
     });
-    assert.equal(capturedBodies.length, 1);
-    assert.equal(capturedBodies[0].reasoning_effort, "high");
+    assert.equal(efforts.length, 1);
+    assert.equal(efforts[0], "high");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -124,7 +135,7 @@ test("a second request for the same provider+model sends the learned value on th
 test("400 please use low, high, or max clamps and retries once (nearest-tier: medium -> high, #11295)", async () => {
   const executor = new SimpleExecutor();
   const originalFetch = globalThis.fetch;
-  const capturedBodies: Record<string, unknown>[] = [];
+  const efforts: string[] = [];
   const BODY_400_PLEASE_USE = JSON.stringify({
     error: {
       message:
@@ -133,9 +144,8 @@ test("400 please use low, high, or max clamps and retries once (nearest-tier: me
   });
 
   globalThis.fetch = async (_url: string | URL | Request, init: RequestInit = {}) => {
-    const body = JSON.parse(String(init.body));
-    capturedBodies.push(body);
-    if (capturedBodies.length === 1) {
+    efforts.push(readEffort(init));
+    if (efforts.length === 1) {
       return new Response(BODY_400_PLEASE_USE, {
         status: 400,
         headers: { "Content-Type": "application/json" },
@@ -154,20 +164,20 @@ test("400 please use low, high, or max clamps and retries once (nearest-tier: me
       stream: false,
       credentials: OVH_CREDENTIALS,
     });
-    assert.equal(capturedBodies.length, 2);
-    assert.equal(capturedBodies[0].reasoning_effort, "medium");
+    assert.equal(efforts.length, 2);
+    assert.equal(efforts[0], "medium");
     // #11295: nearest-tier — smallest accepted >= demand — maps medium(3) to
     // high(4), the smallest accepted rank at or above it (was "low" under the
     // old downgrade-only direction).
-    assert.equal(capturedBodies[1].reasoning_effort, "high");
+    assert.equal(efforts[1], "high");
     const learned = getLearnedReasoningEffort(
       "openai-compatible-chat-eaff6869",
       "x-preview-f-free"
-    ) as unknown as Set<string>;
+    );
     assert.ok(learned instanceof Set);
     assert.ok(learned.has("low"));
     assert.ok(learned.has("high"));
-    assert.equal(result.response.status, 200);
+    assertSuccessfulRetry(result);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -176,15 +186,14 @@ test("400 please use low, high, or max clamps and retries once (nearest-tier: me
 test("400 please use low, medium with ultra retries to medium", async () => {
   const executor = new SimpleExecutor();
   const originalFetch = globalThis.fetch;
-  const capturedBodies: Record<string, unknown>[] = [];
+  const efforts: string[] = [];
   const BODY_400_ULTRA = JSON.stringify({
     error: { message: "please use low, medium" },
   });
 
   globalThis.fetch = async (_url: string | URL | Request, init: RequestInit = {}) => {
-    const body = JSON.parse(String(init.body));
-    capturedBodies.push(body);
-    if (capturedBodies.length === 1) {
+    efforts.push(readEffort(init));
+    if (efforts.length === 1) {
       return new Response(BODY_400_ULTRA, {
         status: 400,
         headers: { "Content-Type": "application/json" },
@@ -203,10 +212,10 @@ test("400 please use low, medium with ultra retries to medium", async () => {
       stream: false,
       credentials: OVH_CREDENTIALS,
     });
-    assert.equal(capturedBodies.length, 2);
-    assert.equal(capturedBodies[0].reasoning_effort, "ultra");
-    assert.equal(capturedBodies[1].reasoning_effort, "medium");
-    assert.equal(result.response.status, 200);
+    assert.equal(efforts.length, 2);
+    assert.equal(efforts[0], "ultra");
+    assert.equal(efforts[1], "medium");
+    assertSuccessfulRetry(result);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -215,15 +224,14 @@ test("400 please use low, medium with ultra retries to medium", async () => {
 test("sub-floor clamp now retries: learned {high,max} with low request clamps up to high (#11295)", async () => {
   const executor = new SimpleExecutor();
   const originalFetch = globalThis.fetch;
-  const capturedBodies: Record<string, unknown>[] = [];
+  const efforts: string[] = [];
   const BODY_400_HIGH_MAX = JSON.stringify({
     error: { message: "please use high, or max" },
   });
 
   globalThis.fetch = async (_url: string | URL | Request, init: RequestInit = {}) => {
-    const body = JSON.parse(String(init.body));
-    capturedBodies.push(body);
-    if (capturedBodies.length === 1) {
+    efforts.push(readEffort(init));
+    if (efforts.length === 1) {
       return new Response(BODY_400_HIGH_MAX, {
         status: 400,
         headers: { "Content-Type": "application/json" },
@@ -246,10 +254,10 @@ test("sub-floor clamp now retries: learned {high,max} with low request clamps up
       stream: false,
       credentials: OVH_CREDENTIALS,
     });
-    assert.equal(capturedBodies.length, 2);
-    assert.equal(capturedBodies[0].reasoning_effort, "low");
-    assert.equal(capturedBodies[1].reasoning_effort, "high");
-    assert.equal(result.response.status, 200);
+    assert.equal(efforts.length, 2);
+    assert.equal(efforts[0], "low");
+    assert.equal(efforts[1], "high");
+    assertSuccessfulRetry(result);
   } finally {
     globalThis.fetch = originalFetch;
   }
