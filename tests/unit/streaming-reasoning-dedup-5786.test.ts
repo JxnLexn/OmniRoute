@@ -25,6 +25,15 @@ import { FORMATS } from "@omniroute/open-sse/translator/formats.ts";
  * The provider (Codex) speaks openai-responses; the client (Claude Code) speaks claude.
  */
 
+test.after(async () => {
+  const { resetDbInstance } = await import("../../src/lib/db/core.ts");
+  resetDbInstance();
+});
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function sse(type: string, obj: Record<string, unknown>): string {
   return `event: ${type}\ndata: ${JSON.stringify({ type, ...obj })}\n\n`;
 }
@@ -41,7 +50,7 @@ type Reconstructed = {
  * line-reassembly buffer, and reconstruct the client-visible Claude text/thinking.
  */
 async function runClaudeFromCodex(rawSSE: string, chunkSize = 1_000_000): Promise<Reconstructed> {
-  const ts = createSSETransformStreamWithLogger(
+  const ts: TransformStream<Uint8Array, unknown> = createSSETransformStreamWithLogger(
     FORMATS.OPENAI_RESPONSES, // targetFormat — provider (Codex)
     FORMATS.CLAUDE, // sourceFormat — client (Claude Code)
     "codex",
@@ -65,6 +74,7 @@ async function runClaudeFromCodex(rawSSE: string, chunkSize = 1_000_000): Promis
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      assert.ok(value instanceof Uint8Array);
       out.push(decoder.decode(value));
     }
     return out.join("");
@@ -83,14 +93,22 @@ async function runClaudeFromCodex(rawSSE: string, chunkSize = 1_000_000): Promis
     if (!line.startsWith("data:")) continue;
     const payload = line.slice(5).trim();
     if (!payload || payload === "[DONE]") continue;
+    let event: unknown;
     try {
-      const evt = JSON.parse(payload);
-      if (evt.type === "content_block_delta") {
-        if (evt.delta?.type === "text_delta") content += evt.delta.text;
-        if (evt.delta?.type === "thinking_delta") thinking += evt.delta.thinking;
-      }
+      event = JSON.parse(payload);
     } catch {
-      // ignore metadata comment lines / non-JSON
+      // Ignore metadata comment lines and non-JSON payloads.
+      continue;
+    }
+    if (!isObject(event) || event.type !== "content_block_delta") continue;
+    const { delta } = event;
+    if (!isObject(delta)) continue;
+    if (delta.type === "text_delta") {
+      assert.ok(typeof delta.text === "string");
+      content += delta.text;
+    } else if (delta.type === "thinking_delta") {
+      assert.ok(typeof delta.thinking === "string");
+      thinking += delta.thinking;
     }
   }
   return { raw, content, thinking };
