@@ -47,7 +47,7 @@ export async function GET(request: Request) {
     }
     const result = await listGlmResetCards(parsed.data);
     return NextResponse.json({ ok: true, ...result });
-  } catch (error) {
+  } catch (error: unknown) {
     return buildErrorResponse(error);
   }
 }
@@ -57,7 +57,7 @@ export async function POST(request: Request) {
   if (authError) return authError;
 
   try {
-    const raw = await request.json().catch(() => ({}));
+    const raw: unknown = await request.json().catch(() => ({}));
     const parsed = GlmResetCardBodySchema.safeParse(raw);
     if (!parsed.success) {
       return NextResponse.json(
@@ -72,7 +72,7 @@ export async function POST(request: Request) {
       parsed.data.creditId
     );
     return NextResponse.json({ ok: true, ...result });
-  } catch (error) {
+  } catch (error: unknown) {
     return buildErrorResponse(error);
   }
 }
