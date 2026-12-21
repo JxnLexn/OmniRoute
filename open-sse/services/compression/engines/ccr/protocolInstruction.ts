@@ -35,8 +35,7 @@ const CCR_RETRIEVE_TOOL_NAME_SEPARATORS = ["__", ".", "/", ":", "_"];
  * `.includes()`/unqualified `.endsWith()` — that would also match an unrelated
  * near-miss name like `omniroute_ccr_retrieve_v2`.
  */
-function matchesCcrRetrieveToolName(name: string | undefined): boolean {
-  if (typeof name !== "string") return false;
+function matchesCcrRetrieveToolName(name: string): boolean {
   if (name === CCR_RETRIEVE_TOOL_NAME) return true;
   return CCR_RETRIEVE_TOOL_NAME_SEPARATORS.some((separator) =>
     name.endsWith(`${separator}${CCR_RETRIEVE_TOOL_NAME}`)
@@ -81,11 +80,17 @@ const DEDUP_ONLY_INSTRUCTION =
   `like \`${DEDUP_MARKER_PREFIX}...]\`, which means that content already appeared earlier — ` +
   `look back in the message history for it.`;
 
-type ToolLike = {
-  type?: unknown;
-  name?: unknown;
-  function?: { name?: unknown } | null;
-};
+function isList(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
+function isToolLike(value: unknown): value is { name?: unknown; function?: unknown } {
+  return typeof value === "function" || isObject(value);
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object";
+}
 
 /**
  * Scan a request body's `tools[]` for the CCR retrieve tool name, across the
@@ -97,14 +102,16 @@ type ToolLike = {
  */
 export function resolveCcrRetrieveToolName(body: Record<string, unknown>): string | null {
   const tools = body["tools"];
-  if (!Array.isArray(tools)) return null;
+  if (!isList(tools)) return null;
 
   for (const tool of tools) {
-    const t = tool as ToolLike;
-    const flatName = typeof t?.name === "string" ? t.name : undefined;
-    if (matchesCcrRetrieveToolName(flatName)) return flatName as string;
-    const nestedName = typeof t?.function?.name === "string" ? t.function.name : undefined;
-    if (matchesCcrRetrieveToolName(nestedName)) return nestedName as string;
+    if (!isToolLike(tool)) continue;
+    const flatName = tool.name;
+    if (typeof flatName === "string" && matchesCcrRetrieveToolName(flatName)) return flatName;
+    const nested = tool.function;
+    if (!isToolLike(nested)) continue;
+    const nestedName = nested.name;
+    if (typeof nestedName === "string" && matchesCcrRetrieveToolName(nestedName)) return nestedName;
   }
   return null;
 }
@@ -125,15 +132,9 @@ type MessageWithContent = {
 function messageTextContent(message: MessageWithContent): string {
   const content = message?.content;
   if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
+  if (isList(content)) {
     return content
-      .map((part) =>
-        part &&
-        typeof part === "object" &&
-        typeof (part as Record<string, unknown>)["text"] === "string"
-          ? ((part as Record<string, unknown>)["text"] as string)
-          : ""
-      )
+      .map((part) => (isObject(part) && typeof part.text === "string" ? part.text : ""))
       .join("\n");
   }
   return "";
@@ -209,7 +210,7 @@ export function applyCcrProtocolInstruction(body: Record<string, unknown>): {
     const injected = injectCcrProtocolInstruction(typed, body);
     if (injected === typed) return { body, injected: false };
     return { body: { ...body, messages: injected }, injected: true };
-  } catch (err) {
+  } catch (err: unknown) {
     // Defensive: a malformed body must never throw into the request pipeline.
     // Surface it the same way the CCR gate does, so a future regression in the
     // helpers is visible instead of silently skipping the protocol note forever.
