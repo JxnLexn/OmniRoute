@@ -9,6 +9,10 @@ import {
 } from "@/shared/constants/providers";
 import { collapseProviderPrefix } from "@/shared/utils/modelIdPrefix";
 
+function isModelRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object";
+}
+
 function isCustomCompatibleProvider(providerId: string): boolean {
   return isOpenAICompatibleProvider(providerId) || isAnthropicCompatibleProvider(providerId);
 }
@@ -19,8 +23,8 @@ function isCustomCompatibleProvider(providerId: string): boolean {
  * The picker only renders alias and custom rows for passthrough providers.
  */
 function isLiveCatalogProvider(providerId: string): boolean {
-  const uiEntry = (AI_PROVIDERS as Record<string, { passthroughModels?: boolean }>)[providerId];
-  if (!uiEntry || uiEntry.passthroughModels) return false;
+  const uiEntry: unknown = AI_PROVIDERS[providerId];
+  if (!uiEntry || (isModelRecord(uiEntry) && uiEntry.passthroughModels)) return false;
   const entry = getRegistryEntry(providerId);
   if (!entry) return false;
   if (providerId === "nous-research") return true;
@@ -51,9 +55,8 @@ export type LiveModelEntry = {
   source: "auto";
 };
 
-function readLiveModel(raw: unknown): { id: string; name?: string } | null {
-  if (!raw || typeof raw !== "object") return null;
-  const model = raw as Record<string, unknown>;
+function readLiveModel(model: unknown): { id: string; name?: string } | null {
+  if (!isModelRecord(model)) return null;
   const id = model.id || model.slug || model.model || model.name;
   if (typeof id !== "string" || !id) return null;
   const name = model.name || model.displayName;
@@ -68,7 +71,7 @@ function readLiveModel(raw: unknown): { id: string; name?: string } | null {
 export function buildLiveModelEntries(opts: {
   liveModels: unknown[];
   prefix: string;
-  existingIds: Iterable<string>;
+  existingIds: Iterable<string, unknown, unknown>;
   isHidden: (modelId: string) => boolean;
 }): LiveModelEntry[] {
   // Catalogs cached before normalization can still carry the Nous prefix.

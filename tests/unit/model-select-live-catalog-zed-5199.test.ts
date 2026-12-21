@@ -124,3 +124,24 @@ test("buildLiveModelEntries: falls back across id fields and dedups repeated ids
     ]
   );
 });
+
+test("buildLiveModelEntries preserves field precedence for mixed types", () => {
+  const entries = buildLiveModelEntries({
+    liveModels: [
+      "not a row",
+      { id: 42, slug: "ignored" },
+      { id: "", slug: "fallback", name: true, displayName: "ignored" },
+      { id: "valid", name: "", displayName: "Label" },
+    ],
+    prefix: "node",
+    existingIds: [],
+    isHidden: () => false,
+  });
+  assert.deepEqual(
+    entries.map(({ id, name }) => [id, name]),
+    [
+      ["fallback", "fallback"],
+      ["valid", "Label"],
+    ]
+  );
+});
