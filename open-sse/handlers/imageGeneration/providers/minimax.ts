@@ -86,10 +86,18 @@ async function handleMinimaxUpstreamError(
   return { success: false as const, status: response.status, error: errorText };
 }
 
-/** Extracts and validates the `image_urls` array from a MiniMax response payload. */
+function hasImageUrls(value: unknown): value is { image_urls: unknown[] } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "image_urls" in value &&
+    Array.isArray(value.image_urls)
+  );
+}
+
 function extractMinimaxImageUrls(data: unknown): unknown[] {
-  const record = data as { data?: { image_urls?: unknown } } | undefined;
-  return Array.isArray(record?.data?.image_urls) ? (record?.data?.image_urls as unknown[]) : [];
+  if (!data || typeof data !== "object" || !("data" in data)) return [];
+  return hasImageUrls(data.data) ? data.data.image_urls : [];
 }
 
 interface MinimaxResultCtx {
@@ -191,7 +199,7 @@ export async function handleMinimaxImageGeneration({
       });
     }
 
-    const data = await response.json();
+    const data: unknown = await response.json();
     const imageUrls = extractMinimaxImageUrls(data);
     const ctx: MinimaxResultCtx = { provider, model, startTime };
 
