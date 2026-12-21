@@ -32,6 +32,10 @@ export type NanUsageResult = {
   message?: string;
 };
 
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -72,7 +76,7 @@ function toQuota(row: unknown, seen: Record<string, UsageQuota>): [string, Usage
 export function formatNanUsage(report: unknown): NanUsageResult {
   const unavailable = { plan: PLAN, message: UNAVAILABLE_MESSAGE };
   const rows = isRecord(report) ? report.models : undefined;
-  if (!Array.isArray(rows) || rows.length === 0) return unavailable;
+  if (!isUnknownArray(rows) || rows.length === 0) return unavailable;
 
   const quotas: Record<string, UsageQuota> = Object.create(null);
   for (const row of rows) {
@@ -101,7 +105,7 @@ export async function getNanUsage(apiKey: string): Promise<NanUsageResult> {
     }
 
     return formatNanUsage(await res.json());
-  } catch (error) {
+  } catch (error: unknown) {
     return {
       plan: PLAN,
       message: `NaN.Builders connected. Unable to fetch usage: ${sanitizeErrorMessage(
