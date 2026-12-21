@@ -14,9 +14,16 @@ export async function codexDesktopCatalogResponse(response: Response) {
   headers.delete("etag");
   headers.set("cache-control", "private, no-store");
   try {
-    const codexDir = path.dirname(getCliConfigPaths("codex").config);
-    const template = JSON.parse(await fs.readFile(getCodexDesktopTemplatePath(codexDir), "utf8"));
-    const models = readCatalogChatModels(await response.json());
+    const config = getCliConfigPaths("codex")?.config;
+    if (typeof config !== "string") throw new TypeError("Missing Codex configuration path");
+    const codexDir = path.dirname(config);
+    const template: unknown = JSON.parse(
+      await fs.readFile(getCodexDesktopTemplatePath(codexDir), "utf8")
+    );
+    const listing: unknown = await response.json();
+    const models = readCatalogChatModels(
+      listing !== null && typeof listing === "object" && "data" in listing ? listing : {}
+    );
     const catalog = buildCodexModelCatalog(template, models);
     return Response.json(catalog, { headers });
   } catch {
