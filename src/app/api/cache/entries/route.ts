@@ -45,7 +45,7 @@ export async function GET(req: NextRequest) {
         totalPages: Math.ceil(total / limit),
       },
     });
-  } catch (error) {
+  } catch (error: unknown) {
     return NextResponse.json({ error: sanitizeErrorMessage(error) }, { status: 500 });
   }
 }
@@ -71,7 +71,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     return NextResponse.json({ error: "Provide signature or model parameter" }, { status: 400 });
-  } catch (error) {
+  } catch (error: unknown) {
     return NextResponse.json({ error: sanitizeErrorMessage(error) }, { status: 500 });
   }
 }

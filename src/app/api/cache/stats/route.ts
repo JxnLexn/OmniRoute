@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
 
   try {
     return NextResponse.json(getMemoryCacheStats());
-  } catch (error) {
+  } catch (error: unknown) {
     return NextResponse.json({ error: sanitizeErrorMessage(error) }, { status: 500 });
   }
 }
@@ -25,7 +25,7 @@ export async function DELETE(req: NextRequest) {
   try {
     clearMemoryCache();
     return NextResponse.json({ success: true, message: "Cache cleared" });
-  } catch (error) {
+  } catch (error: unknown) {
     return NextResponse.json({ error: sanitizeErrorMessage(error) }, { status: 500 });
   }
 }
