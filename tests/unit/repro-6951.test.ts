@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 
 // #6951 — Codex Responses API strict mode forces every tool property into
 // `required`, so the model always emits *some* value for "optional" params.
@@ -17,6 +18,12 @@ const { extractToolSchemaMap } =
   await import("../../open-sse/translator/response/openai-responses/toolSchemas.ts");
 const { openaiResponsesToOpenAIResponse } =
   await import("../../open-sse/translator/response/openai-responses.ts");
+
+function parseToolArguments(value: unknown) {
+  assert.ok(typeof value === "string", "expected serialized tool arguments");
+  const parsed: unknown = JSON.parse(value);
+  return z.record(z.string(), z.unknown()).parse(parsed);
+}
 
 const AGENT_SCHEMA = {
   type: "object",
@@ -51,10 +58,10 @@ test("6951: drop-if-default — forced value equal to the schema default is stri
     isolation: "local", // matches schema default -> indistinguishable from omission
     cloud_base_branch: "",
   });
-  const cleaned = JSON.parse(stripEmptyOptionalToolArgs(raw, "Agent", AGENT_SCHEMA));
-  assert.equal(Object.prototype.hasOwnProperty.call(cleaned, "isolation"), false);
+  const cleaned = parseToolArguments(stripEmptyOptionalToolArgs(raw, "Agent", AGENT_SCHEMA));
+  assert.equal(Object.hasOwn(cleaned, "isolation"), false);
   // cloud_base_branch is required by this schema -> must NOT be stripped just for being empty.
-  assert.equal(Object.prototype.hasOwnProperty.call(cleaned, "cloud_base_branch"), true);
+  assert.equal(Object.hasOwn(cleaned, "cloud_base_branch"), true);
 });
 
 test("6951: generalized drop-if-empty — empty optional prop stripped for ANY tool when not in schema.required", () => {
@@ -64,9 +71,9 @@ test("6951: generalized drop-if-empty — empty optional prop stripped for ANY t
     required: [], // both optional
   };
   const raw = JSON.stringify({ note: "", tags: [] });
-  const cleaned = JSON.parse(stripEmptyOptionalToolArgs(raw, "SomeOtherTool", schema));
-  assert.equal(Object.prototype.hasOwnProperty.call(cleaned, "note"), false);
-  assert.equal(Object.prototype.hasOwnProperty.call(cleaned, "tags"), false);
+  const cleaned = parseToolArguments(stripEmptyOptionalToolArgs(raw, "SomeOtherTool", schema));
+  assert.equal(Object.hasOwn(cleaned, "note"), false);
+  assert.equal(Object.hasOwn(cleaned, "tags"), false);
 });
 
 test("6951: required-by-schema empty prop is preserved (safety — not indistinguishable from omission)", () => {
@@ -76,13 +83,13 @@ test("6951: required-by-schema empty prop is preserved (safety — not indisting
     required: ["note"],
   };
   const raw = JSON.stringify({ note: "" });
-  const cleaned = JSON.parse(stripEmptyOptionalToolArgs(raw, "SomeOtherTool", schema));
-  assert.equal(Object.prototype.hasOwnProperty.call(cleaned, "note"), true);
+  const cleaned = parseToolArguments(stripEmptyOptionalToolArgs(raw, "SomeOtherTool", schema));
+  assert.equal(Object.hasOwn(cleaned, "note"), true);
 });
 
 test("6951: no schema supplied — behavior unchanged (allowlist + empty-only, backward compatible)", () => {
   const raw = JSON.stringify({ query: "", tags: [] });
-  assert.equal(stripEmptyOptionalToolArgs(raw, "SomeOtherTool"), raw);
+  assert.equal(stripEmptyOptionalToolArgs(raw, "SomeOtherTool", undefined), raw);
 });
 
 test("6951: extractToolSchemaMap builds a name->schema map from Chat Completions tools[]", () => {
@@ -116,7 +123,7 @@ test("6951: RED->GREEN — schema threaded end-to-end strips the default-valued 
     },
     state
   );
-  const done = openaiResponsesToOpenAIResponse(
+  const done: unknown = openaiResponsesToOpenAIResponse(
     {
       type: "response.output_item.done",
       item: {
@@ -137,7 +144,10 @@ test("6951: RED->GREEN — schema threaded end-to-end strips the default-valued 
     state
   );
 
-  const args = JSON.parse(done.choices[0].delta.tool_calls[0].function.arguments);
-  assert.equal(Object.prototype.hasOwnProperty.call(args, "isolation"), false);
+  const toolCall = z.object({ function: z.object({ arguments: z.string() }) });
+  const choice = z.object({ delta: z.object({ tool_calls: z.array(toolCall).min(1) }) });
+  const { choices } = z.object({ choices: z.array(choice).min(1) }).parse(done);
+  const args = parseToolArguments(choices[0].delta.tool_calls[0].function.arguments);
+  assert.equal(Object.hasOwn(args, "isolation"), false);
   assert.equal(args.description, "d");
 });
