@@ -10,6 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import type { LogExportDestinationType } from "../../src/lib/logExport/types.ts";
 import { nativeCoverageArgs } from "../_helpers/nativeCoverageArgs.ts";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omni-log-export-ext-"));
@@ -26,26 +27,28 @@ const runner = await import("../../src/lib/logExport/runner.ts");
 const presenter = await import("../../src/lib/logExport/presenter.ts");
 
 /** A minimal third-party destination, the shape a Datadog or Grafana plugin would take. */
-const sent: unknown[][] = [];
+const sent: { id: string }[][] = [];
 let prepareCalls = 0;
 
-const fakeDestination = {
+const destinationConfig = z.object({ endpoint: z.string().min(1), apiToken: z.string().min(1) });
+const fakeDestination: LogExportDestinationType = {
   id: "unit-test-sink",
   labelFallback: "Unit Test Sink",
   descriptionFallback: "In-memory destination used to prove the pipeline is generic.",
-  secretFields: ["apiToken"] as const,
+  secretFields: ["apiToken"],
   fields: [
-    { key: "endpoint", labelFallback: "Endpoint", type: "text" as const, required: true },
+    { key: "endpoint", labelFallback: "Endpoint", type: "text", required: true },
     {
       key: "apiToken",
       labelFallback: "API token",
-      type: "password" as const,
+      type: "password",
       required: true,
       secret: true,
     },
   ],
-  configSchema: z.object({ endpoint: z.string().min(1), apiToken: z.string().min(1) }),
-  createClient(config: { endpoint: string; apiToken: string }) {
+  configSchema: destinationConfig,
+  createClient(raw) {
+    const config = destinationConfig.parse(raw);
     return {
       async test() {
         return { ok: true, detail: `reachable at ${config.endpoint}` };
@@ -53,7 +56,7 @@ const fakeDestination = {
       async prepare() {
         prepareCalls += 1;
       },
-      async send(records: readonly unknown[]) {
+      async send(records) {
         sent.push([...records]);
       },
     };
@@ -78,7 +81,7 @@ test.beforeEach(() => {
   fs.mkdirSync(TEST_DATA_DIR, { recursive: true });
   sent.length = 0;
   prepareCalls = 0;
-  registry.__registerLogExportDestinationTypeForTest(fakeDestination as never);
+  registry.__registerLogExportDestinationTypeForTest(fakeDestination);
 });
 
 test.afterEach(() => {
@@ -111,9 +114,15 @@ test("runner_ThirdPartyDestination_DrivesTheWholePipelineWithNoBigQueryCode", as
     coveragePreload,
   });
   const result = await runner.runDestinationExport(destination);
-  const childOutput = JSON.parse(
+  const raw: unknown = JSON.parse(
     fs.readFileSync(path.join(TEST_DATA_DIR, "ext-sent.json"), "utf8")
-  ) as { sent: unknown[][]; prepareCalls: number };
+  );
+  const childOutput = z
+    .object({
+      sent: z.array(z.array(z.object({ id: z.string() }))),
+      prepareCalls: z.number().int(),
+    })
+    .parse(raw);
   sent.push(...childOutput.sent);
   prepareCalls = childOutput.prepareCalls;
 
@@ -123,6 +132,10 @@ test("runner_ThirdPartyDestination_DrivesTheWholePipelineWithNoBigQueryCode", as
   assert.deepEqual(
     sent.map((batch) => batch.length),
     [2, 2, 1]
+  );
+  assert.deepEqual(
+    sent.flat().map((row) => row.id),
+    ["ext-log-0", "ext-log-1", "ext-log-2", "ext-log-3", "ext-log-4"]
   );
   assert.equal(destinationsDb.getLogExportDestination(destination.id)?.exportedTotal, 5);
 });
