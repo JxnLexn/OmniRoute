@@ -82,8 +82,16 @@ function normalizeZedProvider(value: unknown, model: unknown): ZedProviderName {
   return ZED_PROVIDER.openai;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isList(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
 function asMutableRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
+  return isRecord(value) ? value : null;
 }
 
 // Zed's Google proxy enums are narrower than Google's own (#13363): the safety
@@ -100,7 +108,7 @@ const ZED_FUNCTION_CALLING_MODES: Record<string, string> = {
 function adaptGeminiRequestForZed(request: unknown): unknown {
   const record = asMutableRecord(request);
   if (!record) return request;
-  if (Array.isArray(record.safetySettings)) {
+  if (isList(record.safetySettings)) {
     for (const entry of record.safetySettings) {
       const setting = asMutableRecord(entry);
       if (setting?.threshold === "OFF") setting.threshold = "BLOCK_NONE";
@@ -122,7 +130,7 @@ function adaptGeminiRequestForZed(request: unknown): unknown {
 // "developer" (#13362) — so developer-role input items go back to system.
 function adaptResponsesRequestForZed(request: unknown): unknown {
   const input = asMutableRecord(request)?.input;
-  if (!Array.isArray(input)) return request;
+  if (!isList(input)) return request;
   for (const entry of input) {
     const item = asMutableRecord(entry);
     if (item?.role === "developer") item.role = "system";
@@ -160,7 +168,7 @@ function buildProviderRequest(
 function initProviderState(
   provider: ZedProviderName,
   model: string,
-  options?: { toolNameMap?: Map<string, string> | null }
+  options?: { toolNameMap?: ReadonlyMap<string, unknown> | null }
 ): Record<string, unknown> {
   let state: Record<string, unknown>;
   if (provider === ZED_PROVIDER.anthropic) state = initState(FORMATS.CLAUDE);
@@ -201,10 +209,7 @@ function boundedFailureText(value: unknown): string | null {
 }
 
 function extractZedFailureMessage(failed: Record<string, unknown>): string {
-  const nestedError =
-    failed.error && typeof failed.error === "object" && !Array.isArray(failed.error)
-      ? (failed.error as Record<string, unknown>)
-      : null;
+  const nestedError = isRecord(failed.error) && !Array.isArray(failed.error) ? failed.error : null;
   const candidates = [
     failed.message,
     nestedError?.message,
@@ -240,7 +245,7 @@ type SseProcessTarget = Pick<TransformStreamDefaultController<Uint8Array>, "enqu
 function serializeSseObject(chunk: unknown): string {
   if (!chunk) return "";
   let serialized = "";
-  const items = Array.isArray(chunk) ? chunk : [chunk];
+  const items = isList(chunk) ? chunk : [chunk];
   for (const item of items) {
     if (!item) continue;
     serialized += `data: ${JSON.stringify(item)}\n\n`;
@@ -266,11 +271,11 @@ function unwrapZedLine(line: string): ZedLine {
   if (text.startsWith("data:")) text = text.slice(5).trimStart();
   if (text === "[DONE]") return { done: true };
   try {
-    const parsed = JSON.parse(text);
-    if (parsed && Object.prototype.hasOwnProperty.call(parsed, "event")) {
+    const parsed: unknown = JSON.parse(text);
+    if (isRecord(parsed) && Object.hasOwn(parsed, "event")) {
       return { event: parsed.event };
     }
-    if (parsed && Object.prototype.hasOwnProperty.call(parsed, "status")) {
+    if (isRecord(parsed) && Object.hasOwn(parsed, "status")) {
       return { status: parsed.status };
     }
     return { event: parsed };
@@ -282,11 +287,11 @@ function unwrapZedLine(line: string): ZedLine {
 function normalizeStatus(status: unknown): Record<string, unknown> | null {
   if (!status) return null;
   if (typeof status === "string") return { type: status };
-  if (typeof status === "object") {
-    const rec = status as Record<string, unknown>;
-    const key = Object.keys(rec)[0];
-    if (key && typeof rec[key] === "object") return { type: key, ...(rec[key] as object) };
-    return rec;
+  if (isRecord(status)) {
+    const key = Object.keys(status)[0];
+    const detail = status[key];
+    if (key && typeof detail === "object") return { type: key, ...detail };
+    return status;
   }
   return null;
 }
@@ -314,7 +319,7 @@ function wrapZedCompletionStream(
   response: Response,
   provider: ZedProviderName,
   model: string,
-  options?: { suppressThinkClose?: boolean; toolNameMap?: Map<string, string> | null }
+  options?: { suppressThinkClose?: boolean; toolNameMap?: ReadonlyMap<string, unknown> | null }
 ): Response {
   if (!response.ok || !response.body) return response;
 
@@ -381,9 +386,7 @@ function wrapZedCompletionStream(
       const status = normalizeStatus(payload.status);
       if (status?.type === "failed" || status?.failed) {
         const failed =
-          status.failed && typeof status.failed === "object" && !Array.isArray(status.failed)
-            ? (status.failed as Record<string, unknown>)
-            : status;
+          isRecord(status.failed) && !Array.isArray(status.failed) ? status.failed : status;
         if (providerOutputForwarded) {
           pendingFailure = Object.assign(new Error(ZED_STREAM_FAILURE_PUBLIC_MESSAGE), {
             statusCode: 502,
@@ -396,7 +399,7 @@ function wrapZedCompletionStream(
         enqueueSseObject(controller, encoder, createErrorChunk(extractZedFailureMessage(failed)));
         done = true;
         controller.terminate();
-      } else if (status?.type === "stream_ended" || status === ("stream_ended" as unknown)) {
+      } else if (status?.type === "stream_ended") {
         finish(controller);
       }
       return;
@@ -458,11 +461,11 @@ function wrapZedCompletionStream(
           return;
         }
         controller.close();
-      } catch (error) {
+      } catch (error: unknown) {
         if (!guardedStreamCancelled) controller.error(error);
       }
     },
-    cancel(reason) {
+    cancel(reason: unknown) {
       cancelTransformedReader(reason);
     },
   });
@@ -503,7 +506,7 @@ export class ZedHostedExecutor extends BaseExecutor {
         raw,
         provider: normalizeZedProvider(raw?.provider, model),
       };
-    } catch (error) {
+    } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
       log?.warn?.("ZED", `model catalog unavailable, inferring provider for ${model}: ${message}`);
       return { raw: null, provider: normalizeZedProvider(null, model) };
@@ -528,7 +531,7 @@ export class ZedHostedExecutor extends BaseExecutor {
     const zedCredentials = credentials as ZedCredentials;
     const { provider } = await this.resolveModel(model, zedCredentials, signal, log);
     const providerRequest = buildProviderRequest(provider, model, body, stream, credentials);
-    const bodyRecord = (body ?? {}) as Record<string, unknown>;
+    const bodyRecord = asMutableRecord(body) ?? {};
     const payload = {
       thread_id: bodyRecord.thread_id || (credentials as Record<string, unknown>)?._clientSessionId,
       prompt_id: bodyRecord.prompt_id,
@@ -562,17 +565,17 @@ export class ZedHostedExecutor extends BaseExecutor {
     // headers (same policy as chatCore / GLM, #5245 / kimi-coding leak).
     const suppressThinkClose = resolveZedSuppressThinkClose(clientHeaders, clientResponseFormat);
 
-    const toolNameMap =
-      (providerRequest as Record<string, unknown>)?._toolNameMap instanceof Map
-        ? ((providerRequest as Record<string, unknown>)._toolNameMap as Map<string, string>)
+    const names = asMutableRecord(providerRequest)?._toolNameMap;
+    const toolNameMap: ReadonlyMap<string, unknown> | null =
+      names instanceof Map
+        ? names
         : (() => {
-            const b = body as Record<string, unknown> | null;
-            if (b?.tools && Array.isArray(b.tools)) {
+            const tools = bodyRecord.tools;
+            if (isList(tools)) {
               const m = new Map<string, string>();
-              for (const t of b.tools) {
-                const fn = (t as Record<string, unknown>)?.function
-                  ? ((t as Record<string, unknown>).function as Record<string, unknown>)?.name
-                  : (t as Record<string, unknown>)?.name;
+              for (const t of tools) {
+                const tool = asMutableRecord(t);
+                const fn = tool?.function ? asMutableRecord(tool.function)?.name : tool?.name;
                 if (typeof fn === "string" && fn) {
                   m.set("proxy_" + fn, fn);
                   m.set(fn, fn);
@@ -597,13 +600,13 @@ export class ZedHostedExecutor extends BaseExecutor {
   parseError(response: Response, bodyText: string): { status: number; message: string } {
     let parsed: Record<string, unknown> | null = null;
     try {
-      parsed = JSON.parse(bodyText || "{}");
+      parsed = asMutableRecord(JSON.parse(bodyText || "{}"));
     } catch {
       parsed = null;
     }
 
-    const errorObj = (parsed?.error as Record<string, unknown>) || undefined;
-    const code = (parsed?.code as string) || (errorObj?.code as string) || "";
+    const errorObj = asMutableRecord(parsed?.error);
+    const code = parsed?.code || errorObj?.code || "";
     const rawMessage =
       (parsed?.message as string) ||
       (errorObj?.message as string) ||
