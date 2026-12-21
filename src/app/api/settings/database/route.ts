@@ -6,7 +6,6 @@ import { databaseSettingsSchema } from "@/shared/validation/settingsSchemas";
 import { backupDbFileAwaited } from "@/lib/db/backup";
 import { getDatabaseSettings, updateDatabaseSettings } from "@/lib/db/databaseSettings";
 import { redactCacheSecrets } from "@/lib/db/cacheSecrets";
-import type { UserDatabaseSettings } from "@/lib/db/databaseSettings";
 
 function publicDatabaseSettings() {
   const settings = getDatabaseSettings();
@@ -32,7 +31,7 @@ export async function GET(request: NextRequest) {
 
   try {
     return NextResponse.json(publicDatabaseSettings());
-  } catch (error) {
+  } catch (error: unknown) {
     console.error("Error getting database settings:", error);
     return NextResponse.json({ error: "Failed to load database settings" }, { status: 500 });
   }
@@ -44,7 +43,7 @@ export async function PATCH(request: NextRequest) {
   }
 
   try {
-    const rawBody = await request.json();
+    const rawBody: unknown = await request.json();
     const validation = validateBody(databaseSettingsPatchSchema, rawBody);
 
     if (isValidationFailure(validation)) {
@@ -59,11 +58,11 @@ export async function PATCH(request: NextRequest) {
         error instanceof Error ? error.message : error
       );
     });
-    updateDatabaseSettings(validation.data as Partial<UserDatabaseSettings>);
+    updateDatabaseSettings(validation.data);
 
     // Return merged settings (GET response pattern)
     return NextResponse.json(publicDatabaseSettings());
-  } catch (error) {
+  } catch (error: unknown) {
     console.error("Error updating database settings:", error);
     return NextResponse.json({ error: "Failed to update database settings" }, { status: 500 });
   }
