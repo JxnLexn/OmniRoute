@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { z } from "zod";
 
 const dataDir = mkdtempSync(join(tmpdir(), "omniroute-kea-9626-data-"));
 const homeDir = mkdtempSync(join(tmpdir(), "omniroute-kea-9626-home-"));
@@ -35,6 +36,41 @@ const toolCall = {
 };
 const completion = { id: "chatcmpl-kea9626", created: 1, model };
 const usage = { prompt_tokens: 25, completion_tokens: 8, total_tokens: 33 };
+
+const requestSchema = z.object({
+  model: z.string(),
+  stream: z.boolean(),
+  max_completion_tokens: z.number().nullish(),
+  max_tokens: z.number().optional(),
+});
+
+const toolArguments = z.object({ arguments: z.string() });
+const frameSchema = z.object({
+  choices: z
+    .array(
+      z.object({
+        delta: z
+          .object({
+            tool_calls: z
+              .array(z.object({ function: toolArguments.partial().optional() }))
+              .optional(),
+          })
+          .optional(),
+        finish_reason: z.string().nullish(),
+      })
+    )
+    .optional(),
+});
+const completionSchema = z.object({
+  choices: z
+    .array(
+      z.object({
+        message: z.object({ tool_calls: z.array(z.object({ function: toolArguments })).min(1) }),
+        finish_reason: z.string(),
+      })
+    )
+    .min(1),
+});
 
 function makeUpstreamResponse(stream: boolean, finishReason: string, args: string): Response {
   const call = { ...toolCall, function: { ...toolCall.function, arguments: args } };
@@ -113,7 +149,7 @@ test("KEA-9626: Chat Completions preserves incomplete finishes and normalizes ot
         async (_url: Parameters<typeof fetch>[0], _init?: RequestInit) =>
           makeUpstreamResponse(upstreamStream, finish.upstream, finish.args)
       );
-      const result = await handleChatCore({
+      const result: unknown = await handleChatCore({
         body: structuredClone(body),
         modelInfo: { provider, model, extendedContext: false },
         credentials: { apiKey: "test-key", providerSpecificData: {} },
@@ -135,28 +171,34 @@ test("KEA-9626: Chat Completions preserves incomplete finishes and normalizes ot
       assert.equal(fetchMock.mock.callCount(), 1);
       const [url, init] = fetchMock.mock.calls[0].arguments;
       assert.equal(String(url), upstreamUrl);
-      const request = JSON.parse(String(init?.body));
+      assert.ok(typeof init?.body === "string");
+      const request = requestSchema.parse(JSON.parse(init.body));
       assert.equal(request.model, model);
       assert.equal(request.stream, stream);
       assert.equal(request.max_completion_tokens ?? request.max_tokens, body.max_tokens);
-      assert.ok(!(result instanceof Response) && result.success && result.response);
-      assert.equal(result.response.status, 200);
+      assert.ok(!(result instanceof Response));
+      const { response } = z
+        .object({ success: z.literal(true), response: z.instanceof(Response) })
+        .parse(result);
+      assert.equal(response.status, 200);
 
       let receivedArguments: string;
       let finishReasons: string[];
       if (stream) {
-        assert.match(result.response.headers.get("content-type") ?? "", /text\/event-stream/);
-        const frames = (await result.response.text())
+        assert.match(response.headers.get("content-type") ?? "", /text\/event-stream/);
+        const frames = (await response.text())
           .split("\n")
           .filter((line) => line.startsWith("data: ") && line !== "data: [DONE]")
-          .map((line) => JSON.parse(line.slice(6)));
+          .map((line) => frameSchema.parse(JSON.parse(line.slice(6))));
         const choices = frames.flatMap((frame) => frame.choices ?? []);
         receivedArguments = choices
           .map((choice) => choice.delta?.tool_calls?.[0]?.function?.arguments)
           .join("");
-        finishReasons = choices.map((choice) => choice.finish_reason).filter(Boolean);
+        finishReasons = choices
+          .map((choice) => choice.finish_reason)
+          .filter((reason): reason is string => Boolean(reason));
       } else {
-        const payload = await result.response.json();
+        const payload = completionSchema.parse(await response.json());
         const choice = payload.choices[0];
         receivedArguments = choice.message.tool_calls[0].function.arguments;
         finishReasons = [choice.finish_reason];
