@@ -16,28 +16,40 @@ const isCount = (value: unknown): value is number =>
 const isCost = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0;
 
+type TokenFields = [number, number, number, number, number];
+type BillingFields = [...TokenFields, number | null, number | null, string | null, string | null];
+
+function isShapeFields(values: unknown[]): values is TokenFields | BillingFields {
+  if (values.length !== 5 && values.length !== 9) return false;
+  for (let index = 0; index < 5; index++) {
+    if (!isCount(values[index])) return false;
+  }
+  if (values.length === 5) return true;
+  return (
+    (values[5] === null || isCost(values[5])) &&
+    (values[6] === null || isCost(values[6])) &&
+    (values[7] === null || typeof values[7] === "string") &&
+    (values[8] === null || typeof values[8] === "string")
+  );
+}
+
+function isShapeMap(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 /** Legacy token shapes have five fields; billing shapes append cost provenance and unit. */
 function parseShapeKey(key: string): TeamCostShape | null {
   const values: unknown = JSON.parse(key);
-  if (
-    !Array.isArray(values) ||
-    ![5, 9].includes(values.length) ||
-    !values.slice(0, 5).every(isCount)
-  )
-    return null;
-  const [input, output, cacheRead, cacheCreation, reasoning] = values.slice(0, 5) as number[];
+  if (!Array.isArray(values) || !isShapeFields(values)) return null;
+  const [input, output, cacheRead, cacheCreation, reasoning] = values;
   const shape: TeamCostShape = { input, output, cacheRead, cacheCreation, reasoning };
   if (values.length === 9) {
-    const [reported, calculated, endpoint, unit] = values.slice(5);
-    if (
-      ![reported, calculated].every((v) => v === null || isCost(v)) ||
-      ![endpoint, unit].every((v) => v === null || typeof v === "string")
-    )
-      return null;
-    if (reported !== null) shape.providerCostUsd = reported as number;
-    if (calculated !== null) shape.calculatedCostUsd = calculated as number;
-    shape.endpoint = endpoint as string | null;
-    shape.billingUnit = unit as string | null;
+    const reported = values[5];
+    const calculated = values[6];
+    if (reported !== null) shape.providerCostUsd = reported;
+    if (calculated !== null) shape.calculatedCostUsd = calculated;
+    shape.endpoint = values[7];
+    shape.billingUnit = values[8];
   }
   return shape;
 }
@@ -91,7 +103,7 @@ export function parseBillingShapeCounts(
   if (!value) return missing;
   try {
     const parsed: unknown = JSON.parse(value);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return invalid;
+    if (!isShapeMap(parsed)) return invalid;
     const state: BillingShapeAccumulator = {
       entries: [],
       total: 0,
