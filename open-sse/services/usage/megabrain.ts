@@ -42,7 +42,8 @@ export function buildMegabrainUsageResult(data: unknown): {
 } {
   const body = toRecord(data);
   const quotas: Record<string, UsageQuota> = {};
-  for (const entry of Array.isArray(body.limits) ? body.limits : []) {
+  const limits: unknown[] = Array.isArray(body.limits) ? body.limits : [];
+  for (const entry of limits) {
     const limit = toRecord(entry);
     if (typeof limit.id !== "string" || !limit.id) continue;
     const used = clampPercentage(toNumber(limit.usedPct, 0));
@@ -85,7 +86,7 @@ export async function getMegabrainUsage(token: string | null | undefined, connec
     response = connectionId
       ? await fetchWithConnectionProxy(connectionId, url, init)
       : await globalThis.fetch(url, init);
-  } catch (error) {
+  } catch (error: unknown) {
     return {
       message: `MegaBrain usage request failed: ${sanitizeErrorMessage(
         error instanceof Error ? error.message : String(error)

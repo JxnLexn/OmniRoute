@@ -35,7 +35,7 @@ export async function getJinaUsage(
       return { message: "Jina API key not available or token balance unavailable." };
     }
 
-    const q = live as JinaQuotaInfo;
+    const q = live;
     const tokens = createJinaPlanQuota(q);
 
     return {
@@ -47,7 +47,7 @@ export async function getJinaUsage(
       totalCredits: q.total,
       limitReached: q.limitReached,
     };
-  } catch (error) {
+  } catch (error: unknown) {
     return {
       message: `Jina usage error: ${sanitizeErrorMessage(
         error instanceof Error ? error.message : String(error)
