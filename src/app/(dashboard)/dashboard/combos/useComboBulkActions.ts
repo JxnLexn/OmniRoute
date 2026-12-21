@@ -16,6 +16,14 @@ type ComboListItem = { id: string; name: string };
 type BulkChange = { kind: "delete" } | { kind: "strategy"; strategy: BulkComboStrategy };
 type BulkFailure = { combo: ComboListItem; referenced: boolean; message: string };
 
+function isComboReferenceError(body: unknown): boolean {
+  if (!body || typeof body !== "object" || !("error" in body)) return false;
+  const { error } = body;
+  return (
+    error !== null && typeof error === "object" && "code" in error && error.code === "COMBO_009"
+  );
+}
+
 async function changeCombo(
   combo: ComboListItem,
   change: BulkChange,
@@ -33,10 +41,10 @@ async function changeCombo(
           });
     if (response.ok) return null;
 
-    const body = await response.json().catch(() => null);
+    const body: unknown = await response.json().catch(() => null);
     return {
       combo,
-      referenced: change.kind === "delete" && body?.error?.code === "COMBO_009",
+      referenced: change.kind === "delete" && isComboReferenceError(body),
       message: resolveServerErrorMessage(body, fallback),
     };
   } catch {
