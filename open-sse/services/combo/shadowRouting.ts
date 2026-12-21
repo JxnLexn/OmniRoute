@@ -30,6 +30,10 @@ import type {
   ShadowRoutingConfig,
 } from "./types.ts";
 
+function isTargetList(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
 function normalizeShadowRoutingConfig(config: Record<string, unknown>): ShadowRoutingConfig {
   const raw = isRecord(config.shadowRouting) ? config.shadowRouting : {};
   const sampleRate = Number(raw.sampleRate ?? 1);
@@ -37,7 +41,7 @@ function normalizeShadowRoutingConfig(config: Record<string, unknown>): ShadowRo
   const timeoutMs = Number(raw.timeoutMs ?? 30000);
   return {
     enabled: raw.enabled === true,
-    targets: Array.isArray(raw.targets) ? raw.targets : [],
+    targets: isTargetList(raw.targets) ? raw.targets : [],
     sampleRate: Number.isFinite(sampleRate) ? Math.max(0, Math.min(1, sampleRate)) : 1,
     maxTargets: Number.isFinite(maxTargets) ? Math.max(1, Math.min(10, Math.floor(maxTargets))) : 2,
     timeoutMs: Number.isFinite(timeoutMs)
@@ -110,7 +114,7 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
         clearTimeout(timer);
         resolve(value);
       },
-      (error) => {
+      (error: unknown) => {
         clearTimeout(timer);
         reject(error);
       }
@@ -120,7 +124,7 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
 
 function cloneRequestBodyForShadowRouting(body: Record<string, unknown>): Record<string, unknown> {
   if (typeof structuredClone === "function") {
-    return structuredClone(body) as Record<string, unknown>;
+    return structuredClone(body);
   }
 
   return JSON.parse(JSON.stringify(body)) as Record<string, unknown>;
@@ -141,7 +145,7 @@ export function scheduleShadowRouting(
   let shadowBaseBody: Record<string, unknown>;
   try {
     shadowBaseBody = cloneRequestBodyForShadowRouting(body);
-  } catch (error) {
+  } catch (error: unknown) {
     log.warn("COMBO", "Shadow routing skipped: failed to clone request body", {
       error: error instanceof Error ? error.message : String(error),
     });
@@ -196,7 +200,7 @@ export function scheduleShadowRouting(
             "COMBO",
             `Shadow target ${target.modelStr} completed with status ${response.status} (${strategy})`
           );
-        } catch (error) {
+        } catch (error: unknown) {
           recordComboShadowRequest(combo.name, target.modelStr, {
             success: false,
             latencyMs: Date.now() - startedAt,
