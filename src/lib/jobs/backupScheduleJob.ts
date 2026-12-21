@@ -81,7 +81,7 @@ async function runScheduledBackup(schedule: BackupSchedule, now: Date): Promise<
       console.error(`[BackupSchedule] Backup failed (exit ${exitCode})`);
       writeLastRunAt(schedule, now, `backup failed (exit ${exitCode})`);
     }
-  } catch (error) {
+  } catch (error: unknown) {
     console.error("[BackupSchedule] Job failed:", error);
     writeLastRunAt(schedule, now, error instanceof Error ? error.message : String(error));
   }
@@ -125,7 +125,7 @@ export function startBackupScheduleJob() {
   }
 
   const run = () => {
-    runBackupScheduleTick().catch((error) => {
+    runBackupScheduleTick().catch((error: unknown) => {
       console.error("[BackupSchedule] Tick failed:", error);
     });
   };
