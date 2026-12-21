@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
+import { z } from "zod";
 
 const bigquery = await import("../../src/lib/logExport/destinations/bigquery.ts");
 const googleAuth = await import("../../src/lib/logExport/googleServiceAccount.ts");
@@ -84,19 +85,20 @@ const RECORD: LogExportRecord = {
   bodiesTruncated: false,
 };
 
-interface InsertRow {
-  insertId: string;
-  json: Record<string, unknown>;
-}
-
-interface RequestBody {
-  rows?: InsertRow[];
-  skipInvalidRows?: boolean;
-  location?: string;
-  timePartitioning?: { type: string; field: string; expirationMs?: string };
-  clustering?: { fields: string[] };
-  schema?: { fields: Array<{ name: string }> };
-}
+// Keep extra fields visible to size and schema assertions.
+const requestBody = z.looseObject({
+  rows: z
+    .array(z.looseObject({ insertId: z.string(), json: z.record(z.string(), z.unknown()) }))
+    .optional(),
+  skipInvalidRows: z.boolean().optional(),
+  location: z.string().optional(),
+  timePartitioning: z
+    .looseObject({ type: z.string(), field: z.string(), expirationMs: z.string().optional() })
+    .optional(),
+  clustering: z.looseObject({ fields: z.array(z.string()) }).optional(),
+  schema: z.looseObject({ fields: z.array(z.looseObject({ name: z.string() })) }).optional(),
+});
+type RequestBody = z.infer<typeof requestBody>;
 
 interface Call {
   headers: Headers;
@@ -108,24 +110,22 @@ interface Call {
 type StubHandler = (call: Call) => { status: number; json: unknown } | null;
 
 function jsonResponse(status: number, json: unknown): Response {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => json,
-  } as unknown as Response;
+  return Response.json(json, { status });
 }
 
 function safeJson(raw: string): RequestBody {
+  let parsed: unknown;
   try {
-    return JSON.parse(raw) as RequestBody;
+    parsed = JSON.parse(raw);
   } catch {
     return {};
   }
+  return requestBody.parse(parsed);
 }
 
 function stubFetch(handlers: StubHandler[]) {
   const calls: Call[] = [];
-  const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+  const fetchImpl: typeof fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
     const call: Call = {
       headers: new Headers(init?.headers),
       url: String(url),
@@ -141,7 +141,7 @@ function stubFetch(handlers: StubHandler[]) {
       if (result) return jsonResponse(result.status, result.json);
     }
     return jsonResponse(404, { error: { message: "Not found" } });
-  }) as unknown as typeof fetch;
+  };
   return { fetchImpl, calls };
 }
 
@@ -423,10 +423,10 @@ test("parseServiceAccountKey_MalformedJson_ThrowsOperatorFacingMessage", () => {
 
 test("getServiceAccountAccessToken_SecondCall_ReusesTheCachedToken", async () => {
   let tokenCalls = 0;
-  const fetchImpl = (async () => {
+  const fetchImpl: typeof fetch = async () => {
     tokenCalls += 1;
     return jsonResponse(200, { access_token: "cached-token", expires_in: 3600 });
-  }) as unknown as typeof fetch;
+  };
 
   const key = googleAuth.parseServiceAccountKey(JSON.stringify(SERVICE_ACCOUNT));
   const first = await googleAuth.getServiceAccountAccessToken(key, "scope-a", fetchImpl);
@@ -675,7 +675,8 @@ test("BigQuery projection retains mixed evidence as JSON", () => {
     { ...RECORD, usageEvidence, estimated: true, tokensCacheRead: null, tokensCacheWrite: 0 },
     "2026-01-01T00:00:00Z"
   );
-  assert.deepEqual(JSON.parse(row.usage_evidence!), usageEvidence);
+  assert.ok(typeof row.usage_evidence === "string");
+  assert.deepEqual(JSON.parse(row.usage_evidence), usageEvidence);
   assert.equal(row.usage_estimated, true);
   assert.equal(row.tokens_cache_read, null);
   assert.equal(row.tokens_cache_write, 0);
@@ -698,12 +699,13 @@ test("autoCreate adds only nullable evidence fields with an etag and preserves m
         return { status: 200, json: { etag: "revision-1", schema: { fields } } };
       if (call.method === "PATCH") {
         assert.equal(call.headers.get("If-Match"), "revision-1");
-        assert.deepEqual(call.body.schema?.fields[0], existing[0]);
-        assert.deepEqual(call.body.schema?.fields.slice(1), [
+        assert.ok(call.body.schema);
+        assert.deepEqual(call.body.schema.fields[0], existing[0]);
+        assert.deepEqual(call.body.schema.fields.slice(1), [
           { name: "usage_evidence", type: "STRING", mode: "NULLABLE" },
           { name: "usage_estimated", type: "BOOL", mode: "NULLABLE" },
         ]);
-        fields = call.body.schema!.fields;
+        fields = call.body.schema.fields;
         return { status: 200, json: { etag: "revision-2", schema: { fields } } };
       }
       return null;
