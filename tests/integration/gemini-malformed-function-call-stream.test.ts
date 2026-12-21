@@ -29,6 +29,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { z } from "zod";
+
+test.after(async () => {
+  const { resetDbInstance } = await import("../../src/lib/db/core.ts");
+  resetDbInstance();
+});
 
 const { geminiToOpenAIResponse } =
   await import("../../open-sse/translator/response/gemini-to-openai.ts");
@@ -48,37 +54,54 @@ const PARALLEL_FIXTURE_PATH = path.join(
   "gemini-malformed-function-call-parallel-real-call-stream.json"
 );
 
-type GeminiChunk = Record<string, unknown>;
-type OpenAIChunk = {
-  choices: Array<{
-    delta: {
-      reasoning_content?: string;
-      tool_calls?: Array<{
-        id: string;
-        type: string;
-        function: { name: string; arguments: string };
-      }>;
-    };
-    finish_reason: string | null;
-  }>;
-  usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
-};
-type ResponsesFunctionCallItem = {
-  type: "function_call";
-  call_id: string;
-  name: string;
-  arguments: string;
-};
-type ResponsesEventData = { type?: string; item?: ResponsesFunctionCallItem };
+const toolCallSchema = z.looseObject({
+  id: z.string(),
+  type: z.string(),
+  function: z.looseObject({ name: z.string(), arguments: z.string() }),
+});
+const openAIChunkSchema = z.looseObject({
+  choices: z.array(
+    z.looseObject({
+      delta: z.looseObject({
+        reasoning_content: z.string().optional(),
+        tool_calls: z.array(toolCallSchema).min(1).optional(),
+      }),
+      finish_reason: z.string().nullable(),
+    })
+  ),
+  usage: z
+    .looseObject({
+      prompt_tokens: z.number(),
+      completion_tokens: z.number(),
+      total_tokens: z.number(),
+    })
+    .optional(),
+});
+type OpenAIChunk = z.infer<typeof openAIChunkSchema>;
+type ResponsesEvent = { event: string | null; data: unknown };
 
-function asResponsesEventData(data: unknown): ResponsesEventData | null {
-  return data && typeof data === "object" ? (data as ResponsesEventData) : null;
+function completedCalls(events: ResponsesEvent[]) {
+  const itemSchema = z.object({
+    type: z.literal("function_call"),
+    call_id: z.string(),
+    name: z.string(),
+    arguments: z.string(),
+  });
+  return events.flatMap(({ event, data }) => {
+    if (event !== "response.output_item.done") return [];
+    const { item } = z.object({ item: z.looseObject({ type: z.string() }) }).parse(data);
+    return item.type === "function_call" ? [itemSchema.parse(item)] : [];
+  });
 }
 
-function loadFixtureChunks(fixturePath: string): GeminiChunk[] {
-  const fixture = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
-  assert.ok(Array.isArray(fixture.chunks) && fixture.chunks.length > 0, "fixture must have chunks");
-  return fixture.chunks;
+function parseFailure(args: string) {
+  return z.object({ error: z.string(), message: z.string() }).parse(JSON.parse(args));
+}
+
+function loadFixtureChunks(fixturePath: string) {
+  const fixture: unknown = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
+  return z.object({ chunks: z.array(z.record(z.string(), z.unknown())).min(1) }).parse(fixture)
+    .chunks;
 }
 
 /** Real Gemini -> OpenAI translation, exactly as the live streaming pipeline runs it. */
@@ -91,16 +114,14 @@ function translateFixtureToOpenAIChunks(fixturePath: string = FIXTURE_PATH): Ope
   };
   const openaiChunks: OpenAIChunk[] = [];
   for (const chunk of loadFixtureChunks(fixturePath)) {
-    const results = geminiToOpenAIResponse(chunk, state);
-    if (results) openaiChunks.push(...(results as OpenAIChunk[]));
+    const results: unknown = geminiToOpenAIResponse(chunk, state);
+    if (results) openaiChunks.push(...z.array(openAIChunkSchema).parse(results));
   }
   return openaiChunks;
 }
 
 /** Feeds already-translated OpenAI chat chunks through the real Responses API transformer. */
-async function transformToResponsesEvents(
-  openaiChunks: OpenAIChunk[]
-): Promise<Array<{ event: string | null; data: unknown }>> {
+async function transformToResponsesEvents(openaiChunks: OpenAIChunk[]): Promise<ResponsesEvent[]> {
   const stream = createResponsesApiTransformStream();
   const writer = stream.writable.getWriter();
   const reader = stream.readable.getReader();
@@ -132,9 +153,10 @@ async function transformToResponsesEvents(
       const eventLine = lines.find((l) => l.startsWith("event: "));
       const dataLine = lines.find((l) => l.startsWith("data: "));
       const rawData = dataLine ? dataLine.slice("data: ".length) : null;
+      const data: unknown = rawData && rawData !== "[DONE]" ? JSON.parse(rawData) : rawData;
       return {
         event: eventLine ? eventLine.slice("event: ".length) : null,
-        data: rawData && rawData !== "[DONE]" ? JSON.parse(rawData) : rawData,
+        data,
       };
     });
 }
@@ -156,17 +178,19 @@ test("Chat Completions: malformed-tool-call stream ends in a client-usable tool_
 
   const toolCallChunk = openaiChunks.find((c) => c.choices?.[0]?.delta?.tool_calls);
   assert.ok(toolCallChunk, "expected a synthesized tool_calls delta chunk");
-  const toolCall = toolCallChunk!.choices[0].delta.tool_calls[0];
+  const toolCall = toolCallChunk.choices[0].delta.tool_calls?.[0];
+  assert.ok(toolCall);
   assert.equal(toolCall.type, "function");
   assert.equal(typeof toolCall.id, "string");
-  const parsedArgs = JSON.parse(toolCall.function.arguments);
+  const parsedArgs = parseFailure(toolCall.function.arguments);
   assert.equal(parsedArgs.error, "MALFORMED_FUNCTION_CALL");
   assert.match(parsedArgs.message, /Malformed function call/);
   // Sanitized fixture content, not the real incident's personal paths/URLs.
   assert.doesNotMatch(parsedArgs.message, /\/home\/ping\//);
   assert.doesNotMatch(parsedArgs.message, /academicwork|senterprise|hiq\.se/);
 
-  const finalChunk = openaiChunks.at(-1)!;
+  const finalChunk = openaiChunks.at(-1);
+  assert.ok(finalChunk);
   assert.equal(
     finalChunk.choices[0].finish_reason,
     "tool_calls",
@@ -189,20 +213,15 @@ test("Responses API: malformed-tool-call stream ends in a real function_call out
   const eventTypes = events.map((e) => e.event).filter(Boolean);
   assert.ok(eventTypes.includes("response.output_item.added"), "expected an output item to open");
 
-  const functionCallDone = events.find(
-    (e) =>
-      e.event === "response.output_item.done" &&
-      asResponsesEventData(e.data)?.item?.type === "function_call"
-  );
-  assert.ok(functionCallDone, "expected a completed function_call output item");
-  const funcItem = asResponsesEventData(functionCallDone!.data)!.item!;
+  const [funcItem] = completedCalls(events);
+  assert.ok(funcItem, "expected a completed function_call output item");
   assert.equal(typeof funcItem.call_id, "string");
-  const parsedArgs = JSON.parse(funcItem.arguments);
+  const parsedArgs = parseFailure(funcItem.arguments);
   assert.equal(parsedArgs.error, "MALFORMED_FUNCTION_CALL");
 
   const completed = events.find((e) => e.event === "response.completed");
   assert.ok(completed, "expected a normal response.completed terminal event, not an error");
-  assert.notEqual(asResponsesEventData(completed!.data)?.type, "response.failed");
+  assert.notEqual(z.object({ type: z.string() }).parse(completed.data).type, "response.failed");
 
   // The transformer must never surface this as an in-band error event either â€”
   // that would be the same class of "client sees nothing actionable" failure
@@ -222,11 +241,7 @@ test("both surfaces agree: exactly one synthesized tool call, sourced from the s
   assert.equal(toolCallChunks.length, 1, "expected exactly one synthesized tool_calls chunk");
 
   const events = await transformToResponsesEvents(openaiChunks);
-  const functionCallItems = events.filter(
-    (e) =>
-      e.event === "response.output_item.done" &&
-      asResponsesEventData(e.data)?.item?.type === "function_call"
-  );
+  const functionCallItems = completedCalls(events);
   assert.equal(functionCallItems.length, 1, "expected exactly one function_call output item");
 });
 
@@ -244,16 +259,19 @@ test("Chat Completions: a real tool call alongside a malformed one keeps BOTH â€
   const toolCallChunks = openaiChunks.filter((c) => c.choices?.[0]?.delta?.tool_calls);
   assert.equal(toolCallChunks.length, 2, "expected the real call AND the synthesized failure");
 
-  const realCall = toolCallChunks[0].choices[0].delta.tool_calls![0];
+  const realCall = toolCallChunks[0].choices[0].delta.tool_calls?.[0];
+  assert.ok(realCall);
   assert.equal(realCall.function.name, "check_status");
 
-  const syntheticCall = toolCallChunks[1].choices[0].delta.tool_calls![0];
+  const syntheticCall = toolCallChunks[1].choices[0].delta.tool_calls?.[0];
+  assert.ok(syntheticCall);
   assert.equal(syntheticCall.function.name, "malformed_tool_call");
-  const parsedArgs = JSON.parse(syntheticCall.function.arguments);
+  const parsedArgs = parseFailure(syntheticCall.function.arguments);
   assert.equal(parsedArgs.error, "MALFORMED_FUNCTION_CALL");
   assert.match(parsedArgs.message, /exec/);
 
-  const finalChunk = openaiChunks.at(-1)!;
+  const finalChunk = openaiChunks.at(-1);
+  assert.ok(finalChunk);
   assert.equal(finalChunk.choices[0].finish_reason, "tool_calls");
 });
 
@@ -261,13 +279,7 @@ test("Responses API: a real tool call alongside a malformed one produces TWO fun
   const openaiChunks = translateFixtureToOpenAIChunks(PARALLEL_FIXTURE_PATH);
   const events = await transformToResponsesEvents(openaiChunks);
 
-  const functionCallItems = events
-    .filter(
-      (e) =>
-        e.event === "response.output_item.done" &&
-        asResponsesEventData(e.data)?.item?.type === "function_call"
-    )
-    .map((e) => asResponsesEventData(e.data)!.item!);
+  const functionCallItems = completedCalls(events);
 
   assert.equal(
     functionCallItems.length,
