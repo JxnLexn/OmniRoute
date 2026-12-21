@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { z } from "zod";
 import {
   SEARCH_PROVIDERS,
   getSearchCredentialFallbacks,
@@ -22,6 +23,18 @@ test.after(async () => {
   const { resetDbInstance } = await import("../../src/lib/db/core.ts");
   resetDbInstance();
 });
+
+function parseSearchBody(body: RequestInit["body"]) {
+  assert.ok(typeof body === "string");
+  const parsed: unknown = JSON.parse(body);
+  return z
+    .looseObject({
+      model: z.string(),
+      instructions: z.string(),
+      reasoning: z.looseObject({ effort: z.string() }),
+    })
+    .parse(parsed);
+}
 
 const config = SEARCH_PROVIDERS["codex-search"];
 const params = { query: "Hermes release", maxResults: 5, token: "synthetic-token" };
@@ -89,7 +102,7 @@ test("request targets the responses URL once and uses Codex/account headers and 
     Accept: "text/event-stream",
     "chatgpt-account-id": "synthetic-account",
   });
-  const body = JSON.parse(String(init.body));
+  const body = parseSearchBody(init.body);
   assert.equal(body.model, "gpt-6-luna");
   assert.deepEqual(body.reasoning, { effort: "low" });
   assert.deepEqual(body.input, [
@@ -120,7 +133,7 @@ test("model overrides prefer request model, then connection searchModel; incompa
       providerOptions: { model: "request-model", reasoning_effort: effort },
       providerSpecificData: { searchModel: "connection-model" },
     });
-    const body = JSON.parse(String(request.init.body));
+    const body = parseSearchBody(request.init.body);
     assert.equal(body.model, "request-model");
     assert.equal(
       body.reasoning.effort,
@@ -128,28 +141,24 @@ test("model overrides prefer request model, then connection searchModel; incompa
     );
   }
   assert.equal(
-    JSON.parse(
-      String(
-        buildCodexSearchRequest(config, {
-          ...params,
-          providerSpecificData: { searchModel: "connection-model" },
-        }).init.body
-      )
+    parseSearchBody(
+      buildCodexSearchRequest(config, {
+        ...params,
+        providerSpecificData: { searchModel: "connection-model" },
+      }).init.body
     ).model,
     "connection-model"
   );
 });
 
 test("news, time range, and include/exclude domains are instruction hints, not unsupported fields", () => {
-  const body = JSON.parse(
-    String(
-      buildCodexSearchRequest(config, {
-        ...params,
-        searchType: "news",
-        timeRange: "week",
-        domainFilter: ["example.com", "-excluded.example"],
-      }).init.body
-    )
+  const body = parseSearchBody(
+    buildCodexSearchRequest(config, {
+      ...params,
+      searchType: "news",
+      timeRange: "week",
+      domainFilter: ["example.com", "-excluded.example"],
+    }).init.body
   );
   assert.match(body.instructions, /recent news/);
   assert.match(body.instructions, /last week/);
@@ -301,7 +310,7 @@ const search = (overrides: Partial<Parameters<typeof handleSearch>[0]> = {}) =>
 
 test("dedicated SSE dispatch returns unified citations and actual search count", async () => {
   await withFetch(
-    async (url, init) => {
+    async (url: RequestInfo | URL, init?: RequestInit) => {
       assert.equal(String(url), config.baseUrl);
       assert.equal(new Headers(init?.headers).get("authorization"), "Bearer synthetic-oauth");
       return new Response(fixture("real_en_ref_param.sse"));
@@ -345,8 +354,8 @@ test("stream read is capped at 4 MB and cancels the reader", async () => {
   await withFetch(
     async () =>
       new Response(
-        new ReadableStream({
-          start(controller) {
+        new ReadableStream<Uint8Array>({
+          start(controller: ReadableStreamDefaultController<Uint8Array>) {
             controller.enqueue(new Uint8Array(CODEX_SEARCH_MAX_BYTES + 1));
           },
           cancel() {
