@@ -98,7 +98,7 @@ export async function listGrokResetCredits(connectionId: string): Promise<GrokRe
     let connection = await loadGrokConnection(connectionId);
     connection = await refreshGrokConnectionIfNeeded(connection);
     return await listGrokResetCreditTokens(requireAccessToken(connection));
-  } catch (error) {
+  } catch (error: unknown) {
     if (error instanceof GrokResetCreditError) throw error;
     throw new GrokResetCreditError(
       500,
@@ -133,13 +133,15 @@ export async function consumeGrokResetCredit(
       allowRotatingRefresh: true,
     });
     // The credit is already spent upstream: a failed local release must not turn it into a 500.
-    await releaseGrokCooldownAfterResetCredit(connectionId, refreshed.usage).catch((error) => {
-      console.warn(
-        `[GrokResetCredits] Cooldown release failed for ${connectionId}: ${sanitizeErrorMessage(error)}`
-      );
-    });
+    await releaseGrokCooldownAfterResetCredit(connectionId, refreshed.usage).catch(
+      (error: unknown) => {
+        console.warn(
+          `[GrokResetCredits] Cooldown release failed for ${connectionId}: ${sanitizeErrorMessage(error)}`
+        );
+      }
+    );
     return { outcome, usage: refreshed.usage };
-  } catch (error) {
+  } catch (error: unknown) {
     if (error instanceof GrokResetCreditError) throw error;
     throw new GrokResetCreditError(
       500,
