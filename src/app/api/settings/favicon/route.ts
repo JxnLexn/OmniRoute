@@ -54,7 +54,7 @@ export async function GET(request: NextRequest) {
       }
     } else if (customFaviconUrl) {
       try {
-        const response = await safeOutboundFetch(customFaviconUrl, {
+        const response: Response = await safeOutboundFetch(customFaviconUrl, {
           ...SAFE_OUTBOUND_FETCH_PRESETS.validationRead,
           guard: "public-only",
           timeoutMs: FETCH_TIMEOUT,
@@ -80,7 +80,7 @@ export async function GET(request: NextRequest) {
             }
           }
         }
-      } catch (error) {
+      } catch (error: unknown) {
         console.error("Failed to fetch custom favicon:", error);
       }
     }
@@ -104,7 +104,7 @@ export async function GET(request: NextRequest) {
         "Cache-Control": `public, max-age=${CACHE_DURATION}`,
       },
     });
-  } catch (error) {
+  } catch (error: unknown) {
     console.error("Favicon API error:", error);
     return buildDefaultIconRedirect(request);
   }
@@ -149,7 +149,7 @@ async function serveDefaultIconFile(): Promise<NextResponse> {
     return new NextResponse(body, {
       headers: { "Content-Type": "image/svg+xml" },
     });
-  } catch (error) {
+  } catch (error: unknown) {
     console.error("Favicon API error:", error);
     return new NextResponse("Not found", { status: 404 });
   }
