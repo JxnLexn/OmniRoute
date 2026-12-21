@@ -18,43 +18,35 @@ export interface HandoffPayload {
   createdAt?: string;
 }
 
-type JsonRecord = Record<string, unknown>;
-
-interface StatementLike<TRow = unknown> {
-  get: (...params: unknown[]) => TRow | undefined;
-  all: (...params: unknown[]) => TRow[];
-  run: (...params: unknown[]) => { changes: number };
-}
-
-interface DbLike {
-  prepare: <TRow = unknown>(sql: string) => StatementLike<TRow>;
-}
-
 const CLEANUP_THROTTLE_MS = 30 * 60 * 1000;
 
 let lastCleanupAt = 0;
 
+function isList(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
+function listStrings(items: readonly unknown[]): string[] {
+  return items.map((item) => (typeof item === "string" ? item : String(item))).filter(Boolean);
+}
+
 function parseJsonArray(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return value.map((item) => (typeof item === "string" ? item : String(item))).filter(Boolean);
-  }
+  if (isList(value)) return listStrings(value);
 
   if (typeof value !== "string" || value.trim().length === 0) {
     return [];
   }
 
   try {
-    const parsed = JSON.parse(value);
-    return Array.isArray(parsed)
-      ? parsed.map((item) => (typeof item === "string" ? item : String(item))).filter(Boolean)
-      : [];
+    const parsed: unknown = JSON.parse(value);
+    return isList(parsed) ? listStrings(parsed) : [];
   } catch {
     return [];
   }
 }
 
 function toHandoffPayload(row: unknown): HandoffPayload | null {
-  const camel = rowToCamel(row) as JsonRecord | null;
+  const camel = rowToCamel(row);
   if (!camel) return null;
 
   return {
@@ -79,7 +71,7 @@ function toHandoffPayload(row: unknown): HandoffPayload | null {
 }
 
 export function upsertHandoff(payload: HandoffPayload): void {
-  const db = getDbInstance() as unknown as DbLike;
+  const db = getDbInstance();
   const createdAt = new Date().toISOString();
 
   db.prepare(
@@ -120,7 +112,7 @@ export function upsertHandoff(payload: HandoffPayload): void {
 }
 
 export function getHandoff(sessionId: string, comboName: string): HandoffPayload | null {
-  const db = getDbInstance() as unknown as DbLike;
+  const db = getDbInstance();
   const now = new Date().toISOString();
   const row = db
     .prepare(
@@ -136,7 +128,7 @@ export function getHandoff(sessionId: string, comboName: string): HandoffPayload
 }
 
 export function deleteHandoff(sessionId: string, comboName: string): void {
-  const db = getDbInstance() as unknown as DbLike;
+  const db = getDbInstance();
   db.prepare("DELETE FROM context_handoffs WHERE session_id = ? AND combo_name = ?").run(
     sessionId,
     comboName
@@ -149,7 +141,7 @@ export function cleanupExpiredHandoffs(): number {
     return 0;
   }
 
-  const db = getDbInstance() as unknown as DbLike;
+  const db = getDbInstance();
   const now = new Date(nowMs).toISOString();
   const result = db.prepare("DELETE FROM context_handoffs WHERE expires_at <= ?").run(now);
   lastCleanupAt = nowMs;
@@ -157,7 +149,7 @@ export function cleanupExpiredHandoffs(): number {
 }
 
 export function hasActiveHandoff(sessionId: string, comboName: string): boolean {
-  const db = getDbInstance() as unknown as DbLike;
+  const db = getDbInstance();
   const now = new Date().toISOString();
   const row = db
     .prepare(
@@ -187,7 +179,7 @@ export function recordSessionModelUsage(
   provider: string,
   connectionId?: string
 ): void {
-  const db = getDbInstance() as unknown as DbLike;
+  const db = getDbInstance();
   db.prepare(
     `INSERT INTO session_model_history
       (session_id, combo_name, model_str, provider, connection_id)
@@ -204,16 +196,16 @@ export function recordSessionModelUsage(
  * @returns The model string, or null if no record exists.
  */
 export function getLastSessionModel(sessionId: string, comboName: string): string | null {
-  const db = getDbInstance() as unknown as DbLike;
+  const db = getDbInstance();
   const row = db
-    .prepare(
+    .prepare<{ model_str: string }>(
       `SELECT model_str
        FROM session_model_history
        WHERE session_id = ? AND combo_name = ?
        ORDER BY used_at DESC, id DESC
        LIMIT 1`
     )
-    .get(sessionId, comboName) as { model_str: string } | undefined;
+    .get(sessionId, comboName);
 
   return row?.model_str ?? null;
 }
@@ -235,19 +227,19 @@ export function getLastSessionModelUsage(
   sessionId: string,
   comboName: string
 ): { modelStr: string; usedAtMs: number | null; sinceMs: number | null } | null {
-  const db = getDbInstance() as unknown as DbLike;
+  const db = getDbInstance();
   const row = db
-    .prepare(
+    .prepare<{ model_str: string; used_at: string | null }>(
       `SELECT model_str, used_at
        FROM session_model_history
        WHERE session_id = ? AND combo_name = ?
        ORDER BY used_at DESC, id DESC
        LIMIT 1`
     )
-    .get(sessionId, comboName) as { model_str: string; used_at: string | null } | undefined;
+    .get(sessionId, comboName);
   if (!row?.model_str) return null;
   const since = db
-    .prepare(
+    .prepare<{ since: string | null }>(
       `SELECT MIN(used_at) AS since
        FROM session_model_history
        WHERE session_id = ? AND combo_name = ? AND model_str = ?
@@ -256,8 +248,7 @@ export function getLastSessionModelUsage(
             WHERE session_id = ? AND combo_name = ? AND model_str <> ?),
            0)`
     )
-    .get(sessionId, comboName, row.model_str, sessionId, comboName, row.model_str) as
-    { since: string | null } | undefined;
+    .get(sessionId, comboName, row.model_str, sessionId, comboName, row.model_str);
   return {
     modelStr: row.model_str,
     usedAtMs: parseSqliteUtcMs(row.used_at),
@@ -273,7 +264,7 @@ export function getLastSessionModelUsage(
  * @returns The number of deleted entries.
  */
 export function clearSessionModelHistoryForCombo(comboName: string): number {
-  const db = getDbInstance() as unknown as DbLike;
+  const db = getDbInstance();
   const result = db
     .prepare("DELETE FROM session_model_history WHERE combo_name = ?")
     .run(comboName);
@@ -295,7 +286,7 @@ export function clearSessionModelHistoryForCombo(comboName: string): number {
  * @returns The number of deleted entries.
  */
 export function deleteSessionModelHistory(sessionId: string, comboName: string): number {
-  const db = getDbInstance() as unknown as DbLike;
+  const db = getDbInstance();
   const result = db
     .prepare("DELETE FROM session_model_history WHERE session_id = ? AND combo_name = ?")
     .run(sessionId, comboName);
