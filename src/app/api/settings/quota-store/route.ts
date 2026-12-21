@@ -29,6 +29,10 @@ import { resetQuotaStoreSingleton } from "@/lib/quota/QuotaStore";
 
 export const dynamic = "force-dynamic";
 
+function isSettingsRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 export async function GET(request: Request): Promise<Response> {
   const authError = await requireManagementAuth(request);
   if (authError) return authError;
@@ -39,10 +43,9 @@ export async function GET(request: Request): Promise<Response> {
     let driver: string = process.env.QUOTA_STORE_DRIVER ?? "sqlite";
     let redisUrlConfigured = Boolean(process.env.QUOTA_STORE_REDIS_URL);
 
-    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-      const obj = raw as Record<string, unknown>;
-      if (typeof obj.driver === "string") driver = obj.driver;
-      if (typeof obj.redisUrl === "string" && obj.redisUrl.length > 0) {
+    if (isSettingsRecord(raw)) {
+      if (typeof raw.driver === "string") driver = raw.driver;
+      if (typeof raw.redisUrl === "string" && raw.redisUrl.length > 0) {
         redisUrlConfigured = true;
       }
     }
@@ -55,7 +58,7 @@ export async function GET(request: Request): Promise<Response> {
       // Explicit: URL is redacted, never returned
       redisUrl: null,
     });
-  } catch (err) {
+  } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to read quota store settings";
     return NextResponse.json(buildErrorBody(500, message), { status: 500 });
   }
@@ -66,7 +69,7 @@ export async function PUT(request: Request): Promise<Response> {
   if (authError) return authError;
 
   try {
-    const body = await request.json().catch(() => null);
+    const body: unknown = await request.json().catch(() => null);
     const parsed = QuotaStoreSettingsSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(buildErrorBody(400, parsed.error.message), { status: 400 });
@@ -109,7 +112,7 @@ export async function PUT(request: Request): Promise<Response> {
       redisUrlConfigured: Boolean(redisUrl),
       redisUrl: null,
     });
-  } catch (err) {
+  } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to update quota store settings";
     return NextResponse.json(buildErrorBody(500, message), { status: 500 });
   }
