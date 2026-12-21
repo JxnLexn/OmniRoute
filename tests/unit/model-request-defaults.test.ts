@@ -10,6 +10,8 @@ process.env.OMNIROUTE_PLUGINS_DIR = path.join(dir, "plugins");
 const { getModelCompatOverrides } = await import("../../src/lib/db/models.ts");
 const { indexModelRequestDefaults } = await import("../../open-sse/config/modelRequestDefaults.ts");
 const { GET, PUT } = await import("../../src/app/api/provider-models/route.ts");
+const { applyModelRequestDefaults } =
+  await import("../../open-sse/services/modelRequestDefaults.ts");
 const { prepareUpstreamBody } = await import("../../open-sse/handlers/chatCore/upstreamBody.ts");
 
 test.after(cleanup);
@@ -235,4 +237,97 @@ test("the normal chat path sends the stored profile in the serialized upstream r
   assert.equal(upstreamBodies[0].seed, 0);
   assert.equal(upstreamBodies[0].top_p, 0.25);
   assert.ok(await waitForCallLogSaves(30_000));
+});
+
+test("Claude keeps explicit sampling and drops conflicting defaults", () => {
+  const options = {
+    provider: "anthropic",
+    model: "claude-sonnet-4-5",
+    format: "claude",
+    defaults: { temperature: 0.6, topP: 0.9 },
+  };
+  assert.deepEqual(applyModelRequestDefaults({}, options), { temperature: 0.6 });
+  assert.deepEqual(applyModelRequestDefaults({ top_p: 0 }, options), { top_p: 0 });
+  assert.deepEqual(applyModelRequestDefaults({ temperature: 0 }, options), { temperature: 0 });
+});
+
+test("Claude output defaults cannot consume a manual thinking budget or leave too little room for a reply", () => {
+  const options = {
+    provider: "anthropic",
+    model: "claude-sonnet-4-5",
+    format: "claude",
+    spec: { supportsThinking: true },
+    defaults: { maxTokens: 4096, thinking: "deep" as const },
+  };
+  const thinking = { type: "enabled", budget_tokens: 2048 };
+  assert.deepEqual(applyModelRequestDefaults({ thinking }, { ...options, outputLimit: 2048 }), {
+    thinking,
+  });
+  assert.deepEqual(applyModelRequestDefaults({}, { ...options, outputLimit: 2047 }), {
+    max_tokens: 2047,
+  });
+  const tool_choice = { type: "any" };
+  assert.deepEqual(applyModelRequestDefaults({ tool_choice }, options), {
+    tool_choice,
+    max_tokens: 4096,
+  });
+});
+
+test("Gemini level defaults respect explicit source aliases and forced reasoning", () => {
+  const options = {
+    provider: "gemini",
+    model: "gemini-3-custom",
+    format: "gemini",
+    spec: { geminiThinkingLevels: ["medium", "high"], maxOutputTokens: 512 },
+    defaults: { thinking: "deep" as const, maxTokens: 1024, topP: 0.8 },
+  };
+  const body = { generationConfig: { topP: 0 } };
+  const result = applyModelRequestDefaults(body, options);
+  assert.deepEqual(result.generationConfig, {
+    topP: 0,
+    maxOutputTokens: 512,
+    thinkingConfig: { thinkingLevel: "HIGH", includeThoughts: true },
+  });
+  assert.deepEqual(body, { generationConfig: { topP: 0 } });
+  const source = { generation_config: { top_p: 0, thinking_config: { thinking_budget: 0 } } };
+  assert.deepEqual(applyModelRequestDefaults({}, { ...options, source }), {
+    generationConfig: { maxOutputTokens: 512 },
+  });
+  assert.deepEqual(applyModelRequestDefaults(body, { ...options, hasForcedReasoning: true }), {
+    generationConfig: { topP: 0, maxOutputTokens: 512 },
+  });
+});
+
+test("OpenAI chat defaults distinguish unlisted reasoning, pro and chat model variants", () => {
+  const options = {
+    provider: "openai",
+    format: "openai",
+    defaults: { thinking: "deep" as const },
+  };
+  assert.deepEqual(applyModelRequestDefaults({}, { ...options, model: "gpt-5.2-custom" }), {
+    reasoning_effort: "high",
+  });
+  assert.deepEqual(applyModelRequestDefaults({}, { ...options, model: "gpt-5.2-chat-custom" }), {});
+  const disabled = { thinking: "disabled" as const };
+  assert.deepEqual(
+    applyModelRequestDefaults({}, { ...options, model: "gpt-5.2-pro-custom", defaults: disabled }),
+    {}
+  );
+  assert.deepEqual(
+    applyModelRequestDefaults({}, { ...options, model: "gpt-5.2-custom", defaults: disabled }),
+    { reasoning_effort: "none" }
+  );
+});
+
+test("unknown wire formats leave the request untouched", () => {
+  const body = { messages: [], temperature: 0 };
+  assert.deepEqual(
+    applyModelRequestDefaults(body, {
+      provider: "custom",
+      model: "example",
+      format: "unknown",
+      defaults: { maxTokens: 512, temperature: 1, thinking: "deep" },
+    }),
+    body
+  );
 });
