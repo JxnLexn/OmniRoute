@@ -58,13 +58,12 @@ interface MatchedSkill {
 
 /** Probes every catalog CLI tool in parallel via getCliRuntimeStatus(). */
 async function detectInstalledTools(): Promise<Record<string, DetectedTool>> {
-  const toolIds = CLI_TOOL_IDS as readonly string[];
   const detectedTools: Record<string, DetectedTool> = {};
 
   await Promise.allSettled(
-    toolIds.map(async (toolId) => {
+    CLI_TOOL_IDS.map(async (toolId) => {
       try {
-        const result = await getCliRuntimeStatus(toolId);
+        const result: DetectedTool = await getCliRuntimeStatus(toolId);
         detectedTools[toolId] = {
           installed: result.installed,
           runnable: result.runnable,
@@ -158,7 +157,7 @@ export async function GET(request: NextRequest) {
       totalMatched: matchedSkills.length,
       searchErrors: (errors?.length ?? 0) > 0 ? errors : undefined,
     });
-  } catch (err) {
+  } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     return NextResponse.json(buildErrorBody(500, msg), { status: 500 });
   }
