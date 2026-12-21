@@ -381,3 +381,31 @@ test("handleUcImageGeneration rejects an empty prompt with 400 (both surfaces)",
   assert.equal(result.success, false);
   assert.equal(result.status, 400);
 });
+
+test("UC direct keeps valid image fields and prefers a nonempty URL", () => {
+  assert.deepEqual(
+    extractUcDirectImages({
+      data: [
+        null,
+        1,
+        { url: 42, b64_json: false },
+        { url: "", b64_json: "encoded" },
+        { url: "https://example.com/image", b64_json: "ignored" },
+      ],
+    }),
+    [{ b64_json: "encoded" }, { url: "https://example.com/image" }]
+  );
+});
+
+test("UC direct maps non-Error transport failures to 502", async () => {
+  const result = await handleUcImageGeneration({
+    model: "uc-direct/seedream-v5",
+    provider: "uc",
+    body: { prompt: "x" },
+    credentials: DIRECT_CRED,
+    fetchImpl: async () => Promise.reject("offline"),
+  });
+  assert.equal(result.success, false);
+  assert.ok("status" in result);
+  assert.equal(result.status, 502);
+});

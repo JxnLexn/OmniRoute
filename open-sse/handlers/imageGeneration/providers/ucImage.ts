@@ -112,17 +112,14 @@ export function ucAspectToSize(aspectOrSize: unknown): {
 
 /** Extract OpenAI image data[] items from a uc-direct REST response. */
 export function extractUcDirectImages(json: unknown): Array<{ url?: string; b64_json?: string }> {
-  const data =
-    json && typeof json === "object" && Array.isArray((json as Record<string, unknown>).data)
-      ? ((json as Record<string, unknown>).data as unknown[])
-      : [];
+  const data: unknown[] =
+    json && typeof json === "object" && "data" in json && Array.isArray(json.data) ? json.data : [];
   const out: Array<{ url?: string; b64_json?: string }> = [];
   for (const it of data) {
     if (it && typeof it === "object") {
-      const rec = it as Record<string, unknown>;
-      if (typeof rec.url === "string" && rec.url) out.push({ url: rec.url });
-      else if (typeof rec.b64_json === "string" && rec.b64_json)
-        out.push({ b64_json: rec.b64_json });
+      if ("url" in it && typeof it.url === "string" && it.url) out.push({ url: it.url });
+      else if ("b64_json" in it && typeof it.b64_json === "string" && it.b64_json)
+        out.push({ b64_json: it.b64_json });
     }
   }
   return out;
@@ -253,7 +250,7 @@ async function handleUcPersonaImage(
       body: JSON.stringify(requestBody),
       signal,
     });
-  } catch (err) {
+  } catch (err: unknown) {
     const errorText = sanitizeErrorMessage(err instanceof Error ? err.message : String(err));
     log?.error?.("IMAGE", `${provider} uc-image (persona) transport error: ${errorText}`);
     return saveImageErrorResult({
@@ -295,8 +292,8 @@ async function handleUcPersonaImage(
   }
 
   const resultUrl =
-    json && typeof json === "object" && typeof (json as Record<string, unknown>).url === "string"
-      ? ((json as Record<string, unknown>).url as string)
+    json && typeof json === "object" && "url" in json && typeof json.url === "string"
+      ? json.url
       : "";
   if (!resultUrl) {
     return saveImageErrorResult({
@@ -369,7 +366,7 @@ async function pollUcResultUrl(
     let resp: Response;
     try {
       resp = await fetchImpl(url, { method: "GET", signal });
-    } catch (err) {
+    } catch (err: unknown) {
       return {
         state: "failed",
         status: 502,
@@ -435,7 +432,7 @@ async function handleUcDirectImage(
       body: JSON.stringify(requestBody),
       signal,
     });
-  } catch (err) {
+  } catch (err: unknown) {
     const errorText = sanitizeErrorMessage(err instanceof Error ? err.message : String(err));
     log?.error?.("IMAGE", `${provider} uc-image (direct) transport error: ${errorText}`);
     return saveImageErrorResult({
@@ -491,10 +488,8 @@ async function handleUcDirectImage(
   }
 
   const created =
-    json &&
-    typeof json === "object" &&
-    typeof (json as Record<string, unknown>).created === "number"
-      ? ((json as Record<string, unknown>).created as number)
+    json && typeof json === "object" && "created" in json && typeof json.created === "number"
+      ? json.created
       : null;
 
   return saveImageSuccessResult({
