@@ -33,7 +33,19 @@ export function resolveNoAuthProviderId(
     : null;
 }
 
-function toLiveModel(item: Record<string, unknown>): { id: string; name: string } | null {
+function isCatalogRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object";
+}
+
+function readCatalogRows(body: unknown): unknown[] | null {
+  if (body == null) return null;
+  if (!isCatalogRecord(body)) return [];
+  const rows = body.data || body.models || [];
+  return Array.isArray(rows) ? rows : null;
+}
+
+function toLiveModel(item: unknown): { id: string; name: string } | null {
+  if (!isCatalogRecord(item)) return null;
   const itemId = typeof item.id === "string" ? item.id.trim() : "";
   if (!itemId) return null;
   const itemName =
@@ -62,7 +74,7 @@ async function fetchLiveNoAuthModels(
   chatOnly: boolean
 ): Promise<NoAuthLiveOutcome> {
   try {
-    const liveResponse = await safeOutboundFetch(modelsUrl, {
+    const liveResponse: Response = await safeOutboundFetch(modelsUrl, {
       ...SAFE_OUTBOUND_FETCH_PRESETS.modelsDiscovery,
       guard: getProviderOutboundGuard(),
       method: "GET",
@@ -70,10 +82,10 @@ async function fetchLiveNoAuthModels(
     });
     if (!liveResponse.ok) return { kind: "failed", failure: { status: liveResponse.status } };
 
-    const data = await liveResponse.json();
-    const liveModels: Array<{ id: string; name: string }> = (
-      (data.data || data.models || []) as Array<Record<string, unknown>>
-    )
+    const rows = readCatalogRows(await liveResponse.json());
+    // A null row invalidates the response, unlike a row with a missing ID.
+    if (!rows || rows.includes(null)) return { kind: "failed", failure: {} };
+    const liveModels = rows
       .map(toLiveModel)
       .filter((model): model is { id: string; name: string } => model !== null);
     if (liveModels.length === 0) return { kind: "failed", failure: { code: "EMPTY_CATALOG" } };
