@@ -18,7 +18,7 @@ import { isDegradedDiscovery } from "@/app/api/providers/[id]/sync-models/degrad
  */
 export function extractImportWarning(data: unknown): string | null {
   if (data && typeof data === "object" && "warning" in data) {
-    const warning = (data as { warning?: unknown }).warning;
+    const warning = data.warning;
     if (typeof warning === "string" && warning.trim()) return warning;
   }
   return null;
@@ -33,7 +33,7 @@ export function extractImportWarning(data: unknown): string | null {
  */
 export function extractImportCause(data: unknown): string | null {
   if (data && typeof data === "object" && "error" in data) {
-    const cause = (data as { error?: unknown }).error;
+    const cause = data.error;
     if (typeof cause === "string" && cause.trim()) return cause.trim();
   }
   return null;
@@ -190,16 +190,18 @@ export type ModelSyncOutcome =
   | { kind: "no-listing"; warning: string | null; addedModelIds: string[] }
   | { kind: "synced"; addedModelIds: string[]; removedModelIds: string[] };
 
+function isRecord(data: unknown): data is Record<string, unknown> {
+  return data !== null && typeof data === "object" && !Array.isArray(data);
+}
+
 function record(data: unknown): Record<string, unknown> {
-  return data && typeof data === "object" && !Array.isArray(data)
-    ? (data as Record<string, unknown>)
-    : {};
+  return isRecord(data) ? data : {};
 }
 
 function idList(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value.filter((id): id is string => typeof id === "string" && id.length > 0)
-    : [];
+  if (!Array.isArray(value)) return [];
+  const ids: unknown[] = value;
+  return ids.filter((id): id is string => typeof id === "string" && id.length > 0);
 }
 
 function failureMessage(data: Record<string, unknown>, status: number): string {
