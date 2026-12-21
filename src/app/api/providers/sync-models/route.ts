@@ -9,6 +9,9 @@ import { POST as syncConnectionModels } from "../[id]/sync-models/route";
 
 const requestSchema = z.object({ providers: z.array(z.string().trim().min(1)).min(1) });
 
+type ProviderSyncOutcome =
+  PromiseFulfilledResult<BulkModelSyncResult> | { status: "rejected"; reason: unknown };
+
 async function syncProvider(
   request: Request,
   provider: string,
@@ -25,7 +28,7 @@ async function syncProvider(
         { params: Promise.resolve({ id }) }
       );
       if (result.ok) synced++;
-    } catch (error) {
+    } catch (error: unknown) {
       console.error("[BulkModelSync] Unable to sync connection", id, error);
     }
   }
@@ -60,7 +63,7 @@ export async function POST(request: Request) {
     const selected = new Set(parsed.data.providers);
     const targets = await getSyncTargets(selected);
     const providers = [...selected];
-    const settled = await settleBoundedSyncRequests(providers, (provider) =>
+    const settled: ProviderSyncOutcome[] = await settleBoundedSyncRequests(providers, (provider) =>
       syncProvider(request, provider, targets.get(provider) ?? [])
     );
     const results = settled.map((result, index) => {
@@ -70,7 +73,7 @@ export async function POST(request: Request) {
       return { provider, synced: 0, failed: targets.get(provider)?.length ?? 0 };
     });
     return NextResponse.json({ results });
-  } catch (error) {
+  } catch (error: unknown) {
     console.error("[BulkModelSync] Unable to load sync targets", error);
     return NextResponse.json(buildErrorBody(500, "Failed to sync provider catalogs"), {
       status: 500,
