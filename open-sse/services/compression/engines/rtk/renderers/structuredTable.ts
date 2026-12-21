@@ -20,21 +20,10 @@ const PRIORITY_KEYS = ["name", "id", "status", "type", "kind"];
  */
 export function renderStructuredTable(
   text: string,
-  _detection: CommandDetectionResult,
+  _detection: CommandDetectionResult
 ): RenderResult {
-  const parsed = tryParse(text.trim());
-  if (!parsed) return NO_RENDER(text);
-
-  // Must be an array of ≥2 objects
-  if (!Array.isArray(parsed) || parsed.length < 2) return NO_RENDER(text);
-
-  const items = parsed as unknown[];
-  // Every item must be a non-null, non-array object
-  if (!items.every((item) => item !== null && typeof item === "object" && !Array.isArray(item))) {
-    return NO_RENDER(text);
-  }
-
-  const objects = items as Record<string, unknown>[];
+  const objects = tryParse(text.trim());
+  if (!isList(objects) || objects.length < 2 || !objects.every(isRow)) return NO_RENDER(text);
 
   // Collect scalar keys across all objects, count occurrences
   const keyCount: Record<string, number> = {};
@@ -67,13 +56,19 @@ export function renderStructuredTable(
   const extra = objects.length > MAX_TABLE_ROWS ? objects.length - MAX_TABLE_ROWS : 0;
 
   const header = columns.join("\t");
-  const body = rows
-    .map((obj) => columns.map((k) => String(obj[k] ?? "")).join("\t"))
-    .join("\n");
+  const body = rows.map((obj) => columns.map((k) => String(obj[k] ?? "")).join("\t")).join("\n");
 
   const out = extra > 0 ? `${header}\n${body}\n… (+${extra} more)` : `${header}\n${body}`;
 
   return { text: out, changed: true, renderer: "structured-table" };
+}
+
+function isList(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
+function isRow(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function tryParse(text: string): unknown {
