@@ -17,13 +17,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import pkg from "../../electron/package.json" with { type: "json" };
+
 const electronDir = join(import.meta.dirname, "../../electron");
 const CREATOR_NAME = "Diego Souza";
 const CREATOR_URL = "https://github.com/diegosouzapw";
 
 describe("Electron desktop app creator credit", () => {
-  const pkg = JSON.parse(readFileSync(join(electronDir, "package.json"), "utf8"));
-
   it("names the creator as author, links the profile and keeps the maintainer email", () => {
     assert.deepEqual(pkg.author, {
       name: CREATOR_NAME,

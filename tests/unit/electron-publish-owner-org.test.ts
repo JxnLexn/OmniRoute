@@ -8,14 +8,10 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+import pkg from "../../electron/package.json" with { type: "json" };
 
 test("electron-builder publishes and auto-updates from cheaper-inference/OmniRoute", () => {
-  const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "electron/package.json"), "utf8"));
   assert.deepEqual(pkg.build.publish, {
     provider: "github",
     owner: "cheaper-inference",
