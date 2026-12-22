@@ -38,8 +38,8 @@ async function withDataDir(prefix: string, fn: (dir: string) => Promise<void>) {
 }
 
 async function quietly(fn: () => Promise<unknown>) {
-  const out = process.stdout.write.bind(process.stdout);
-  const err = process.stderr.write.bind(process.stderr);
+  const out = process.stdout.write;
+  const err = process.stderr.write;
   process.stdout.write = () => true;
   process.stderr.write = () => true;
   try {
@@ -52,13 +52,13 @@ async function quietly(fn: () => Promise<unknown>) {
 
 async function runChat(args: string[]) {
   const origFetch = globalThis.fetch;
-  globalThis.fetch = (() =>
+  globalThis.fetch = () =>
     Promise.resolve(
       new Response(JSON.stringify(FAKE_RESPONSE), {
         status: 200,
         headers: { "content-type": "application/json" },
       })
-    )) as typeof fetch;
+    );
   try {
     const { registerChat } = await import("../../bin/cli/commands/chat.mjs");
     const program = new Command().exitOverride();
@@ -79,8 +79,8 @@ test("chat --no-history does not write cli-history.jsonl", async () => {
 test("chat without --no-history still records the exchange", async () => {
   await withDataDir("chat-history-", async (dir) => {
     await runChat(["keep this"]);
-    const line = JSON.parse(readFileSync(join(dir, "cli-history.jsonl"), "utf8").trim());
-    assert.equal(line.prompt, "keep this");
+    const line: unknown = JSON.parse(readFileSync(join(dir, "cli-history.jsonl"), "utf8").trim());
+    assert.partialDeepStrictEqual(line, { prompt: "keep this" });
   });
 });
 
@@ -106,11 +106,18 @@ async function exportContexts(dir: string, args: string[]) {
   return readFileSync(outFile, "utf8");
 }
 
+function assertRemoteContext(json: string) {
+  const exported: unknown = JSON.parse(json);
+  assert.partialDeepStrictEqual(exported, {
+    contexts: { remote: { baseUrl: "https://omniroute.example" } },
+  });
+}
+
 test("contexts export --no-secrets leaves the token and API key out", async () => {
   await withDataDir("ctx-no-secrets-", async (dir) => {
     const json = await exportContexts(dir, ["--no-secrets"]);
     assert.doesNotMatch(json, /oma_SECRET_TOKEN|sk-SECRET-KEY/);
-    assert.equal(JSON.parse(json).contexts.remote.baseUrl, "https://omniroute.example");
+    assertRemoteContext(json);
   });
 });
 
@@ -118,7 +125,7 @@ test("contexts export without flags omits credentials by default", async () => {
   await withDataDir("ctx-default-secrets-", async (dir) => {
     const json = await exportContexts(dir, []);
     assert.doesNotMatch(json, /oma_SECRET_TOKEN|sk-SECRET-KEY/);
-    assert.equal(JSON.parse(json).contexts.remote.baseUrl, "https://omniroute.example");
+    assertRemoteContext(json);
   });
 });
 
@@ -135,11 +142,11 @@ test("serve --no-recovery reaches runServe as recovery === false", async () => {
   const program = new Command().exitOverride();
   registerServe(program);
   let parsed: Record<string, unknown> | undefined;
-  program.commands
-    .find((cmd) => cmd.name() === "serve")!
-    .action((opts: Record<string, unknown>) => {
-      parsed = opts;
-    });
+  const serve = program.commands.find((cmd) => cmd.name() === "serve");
+  assert.ok(serve);
+  serve.action((opts: Record<string, unknown>) => {
+    parsed = opts;
+  });
 
   await program.parseAsync(["serve", "--no-recovery"], { from: "user" });
 
