@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-protected-diag-"));
 const previousDataDir = process.env.DATA_DIR;
@@ -57,10 +58,12 @@ async function run(primaryFails: boolean) {
     settings: null,
     allCombos: null,
   });
+  const traceId = response.headers.get("x-omniroute-combo-trace");
+  assert.ok(traceId, "expected a combo trace ID");
   return {
     response,
     calls,
-    trace: getComboTrace(response.headers.get("x-omniroute-combo-trace")!),
+    trace: getComboTrace(traceId),
   };
 }
 
@@ -73,8 +76,13 @@ test("protected fallback refusal must not record a successful terminal trace", a
 
 test("protected fallback refusal preserves evidence of the earlier upstream failure", async () => {
   const { response } = await run(true);
-  const body = await response.json();
   assert.equal(response.status, 503, "keep the protected-stop policy status");
+  const body = z
+    .object({
+      error: z.object({ message: z.string() }),
+      diagnostics: z.object({ attempted: z.number(), terminalReason: z.string() }),
+    })
+    .parse(await response.json());
   assert.match(body.error.message, /claude\/reserve.*unavailable/);
   assert.match(body.error.message, /openai\/primary.*502/);
   assert.equal(body.diagnostics.attempted, 1);
@@ -86,5 +94,10 @@ test("healthy primary still returns its original response and a successful trace
   assert.equal(response.status, 200);
   assert.equal(trace?.terminal?.status, 200);
   assert.deepEqual(calls, ["openai/primary"]);
-  assert.equal((await response.json()).choices[0].message.content, "ok");
+  const body = z
+    .object({
+      choices: z.array(z.object({ message: z.object({ content: z.string() }) })),
+    })
+    .parse(await response.json());
+  assert.equal(body.choices[0]?.message.content, "ok");
 });
