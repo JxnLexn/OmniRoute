@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-rerank-test-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -15,18 +16,9 @@ const { getCallLogs, getCallLogById, waitForCallLogSaves } =
   await import("../../src/lib/usage/callLogs.ts");
 const { POST } = await import("../../src/app/api/v1/rerank/route.ts");
 
-interface RerankSuccessResponse {
-  results: Array<{ index: number; relevance_score: number }>;
-}
-
-interface CallLogRow {
-  id: string;
-  model: string;
-  provider: string;
-  status: number;
-  error?: string;
-  connectionId?: string;
-}
+const rerankSuccess = z.object({
+  results: z.array(z.object({ index: z.number(), relevance_score: z.number() })),
+});
 
 test.describe("Local rerank provider logging and fallback", () => {
   const originalFetch = globalThis.fetch;
@@ -68,7 +60,9 @@ test.describe("Local rerank provider logging and fallback", () => {
 
     globalThis.fetch = async (url: string | URL | Request, init?: RequestInit) => {
       assert.equal(String(url), "http://127.0.0.1:8000/v1/rerank");
-      const parsedBody = JSON.parse(String(init?.body || "{}"));
+      const parsedBody = z
+        .record(z.string(), z.unknown())
+        .parse(JSON.parse(String(init?.body || "{}")));
       assert.equal(parsedBody.model, "BAAI/bge-reranker-v2-m3");
       assert.equal(parsedBody.query, "test query");
       assert.deepEqual(parsedBody.documents, ["doc1", "doc2"]);
@@ -94,17 +88,18 @@ test.describe("Local rerank provider logging and fallback", () => {
       }),
     });
 
-    const res = await POST(req, {} as Record<string, unknown>);
+    const res: unknown = await POST(req, {});
+    assert.ok(res instanceof Response);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("x-omniroute-provider"), "vram");
     assert.equal(res.headers.get("x-omniroute-model"), "BAAI/bge-reranker-v2-m3");
 
-    const json = (await res.json()) as RerankSuccessResponse;
+    const json = rerankSuccess.parse(await res.json());
     assert.equal(json.results.length, 2);
 
     await waitForCallLogSaves(15000);
 
-    const logs = (await getCallLogs({ limit: 10 })) as unknown as CallLogRow[];
+    const logs = await getCallLogs({ limit: 10 });
     const logEntry = logs.find((l) => l.model === "vram/BAAI/bge-reranker-v2-m3");
     assert.ok(logEntry, "Expected call log entry for local rerank");
     assert.equal(logEntry.provider, "vram");
@@ -173,7 +168,8 @@ test.describe("Local rerank provider logging and fallback", () => {
       }),
     });
 
-    const res = await POST(req, {} as Record<string, unknown>);
+    const res: unknown = await POST(req, {});
+    assert.ok(res instanceof Response);
     assert.equal(res.status, 200);
     assert.deepEqual(urlsAttempted, [
       "http://127.0.0.1:7997/v1/rerank",
@@ -199,12 +195,13 @@ test.describe("Local rerank provider logging and fallback", () => {
       }),
     });
 
-    const res = await POST(req, {} as Record<string, unknown>);
+    const res: unknown = await POST(req, {});
+    assert.ok(res instanceof Response);
     assert.equal(res.status, 500);
 
     await waitForCallLogSaves(15000);
 
-    const logs = (await getCallLogs({ limit: 10 })) as unknown as CallLogRow[];
+    const logs = await getCallLogs({ limit: 10 });
     const logEntry = logs.find(
       (l) => l.model === "vram/BAAI/bge-reranker-v2-m3" && l.status === 500
     );
