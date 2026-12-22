@@ -4,6 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import en from "../../src/i18n/messages/en.json" with { type: "json" };
+
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const pagePath = path.join(
   repoRoot,
@@ -13,7 +15,6 @@ const clientPath = path.join(
   repoRoot,
   "src/app/(dashboard)/dashboard/tools/traffic-inspector/TrafficInspectorPageClient.tsx"
 );
-const enPath = path.join(repoRoot, "src/i18n/messages/en.json");
 
 test("Traffic Inspector page passes translated title, subtitle, and purpose", () => {
   const pageSource = fs.readFileSync(pagePath, "utf8");
@@ -31,7 +32,6 @@ test("Traffic Inspector client renders purpose-first header when props are provi
 });
 
 test("Traffic Inspector beginner i18n keys exist in en.json", () => {
-  const en = JSON.parse(fs.readFileSync(enPath, "utf8"));
   assert.equal(en.sidebar.trafficInspector, "Traffic Inspector");
   assert.equal(
     en.sidebar.trafficInspectorSubtitle,
