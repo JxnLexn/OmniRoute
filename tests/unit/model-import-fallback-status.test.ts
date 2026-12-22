@@ -9,9 +9,11 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import { extractImportWarning, resolveNoNewModelsPhase } from "../../src/app/(dashboard)/dashboard/providers/[id]/hooks/modelImportWarning.ts";
+import messages from "../../src/i18n/messages/en.json" with { type: "json" };
+import {
+  extractImportWarning,
+  resolveNoNewModelsPhase,
+} from "../../src/app/(dashboard)/dashboard/providers/[id]/hooks/modelImportWarning.ts";
 
 // ── extractImportWarning ──────────────────────────────────────────────────────
 
@@ -69,15 +71,9 @@ test("#15069: fetched remote catalog with no new models still reaches done (no w
 // ── i18n defects ─────────────────────────────────────────────────────────────
 
 test("#15069: localCatalogFallbackStatus key must be present in messages/en.json", () => {
-  const enJsonPath = path.resolve(process.cwd(), "src/i18n/messages/en.json");
-  const enJson = JSON.parse(fs.readFileSync(enJsonPath, "utf8"));
-
-  // Check its presence in the specific namespace ("providers" or "providerDetail" if appropriate)
-  // Our injection put it as a sibling of "noNewModelsToImport" which exists inside "providers"->"noNewModelsToImport"
-  const hasKey = !!enJson.providers?.localCatalogFallbackStatus;
-
-  assert.ok(
-    hasKey,
-    "The i18n key 'localCatalogFallbackStatus' is missing from 'providers' object in messages/en.json. A missing key breaks the fallback string."
+  assert.match(
+    messages.providers.localCatalogFallbackStatus,
+    /\S/,
+    "The English providers.localCatalogFallbackStatus message must contain visible text"
   );
 });
