@@ -39,27 +39,27 @@ function post(body: unknown, rawText?: string) {
   );
 }
 
+async function readModelError(response: Response) {
+  assert.equal(response.status, 400);
+  const body: unknown = await response.json();
+  assert.ok(body !== null && typeof body === "object" && "status" in body && "error" in body);
+  assert.equal(body.status, "error");
+  assert.ok(typeof body.error === "string", "error must be a string, never an object");
+  return body.error;
+}
+
 test("Zod validation failure returns a STRING error (not an object)", async () => {
   // connectionId "" fails z.string().min(1).optional() -> validation error path
   const res = await post({ providerId: "openai", modelId: "gpt-4o", connectionId: "" });
-  assert.equal(res.status, 400);
-  const body = await res.json();
-  assert.equal(typeof body.error, "string", "error must be a string, never an object");
-  assert.equal(body.status, "error");
-  assert.match(body.error, /Invalid request/i);
+  assert.match(await readModelError(res), /Invalid request/i);
 });
 
 test("missing required field returns a STRING error", async () => {
   const res = await post({ providerId: "openai" }); // no modelId
-  assert.equal(res.status, 400);
-  const body = await res.json();
-  assert.equal(typeof body.error, "string");
+  await readModelError(res);
 });
 
 test("invalid JSON body returns a STRING error (not an object)", async () => {
   const res = await post(undefined, "{ not json ");
-  assert.equal(res.status, 400);
-  const body = await res.json();
-  assert.equal(typeof body.error, "string");
-  assert.match(body.error, /Invalid JSON/i);
+  assert.match(await readModelError(res), /Invalid JSON/i);
 });
