@@ -13,6 +13,10 @@ export type LocalSyncedEndpointRoute = {
   connectionIds: string[];
 };
 
+function isEndpointList(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
 export async function resolveLocalSyncedEndpointRoute(
   modelStr: string,
   endpoint: "embeddings" | "images"
@@ -100,11 +104,11 @@ export async function resolveLocalSyncedEndpointRoute(
           if (candidate.id !== model && candidate.id !== nodePrefixedModel) return false;
           if (endpoint === "embeddings") {
             return (
-              (Array.isArray(overrideEndpoints) && overrideEndpoints.includes(endpoint)) ||
+              (isEndpointList(overrideEndpoints) && overrideEndpoints.includes(endpoint)) ||
               candidate.supportedEndpoints?.includes(endpoint) === true
             );
           }
-          const endpoints = Array.isArray(overrideEndpoints)
+          const endpoints = isEndpointList(overrideEndpoints)
             ? overrideEndpoints
             : Array.isArray(candidate.supportedEndpoints)
               ? candidate.supportedEndpoints

@@ -45,6 +45,11 @@ const RAW_MODEL_ID = "/models/Qwen3-Embedding-4B-Q8_0.gguf";
 const ALIAS_MODEL_ID = `${ALIAS}/${RAW_MODEL_ID}`;
 const CONNECTION_ID = "c7e7371e-709d-4f3d-a704-b0767bf7f1bc";
 
+test.after(() => {
+  core.resetDbInstance();
+  fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
+});
+
 beforeEach(() => {
   core
     .getDbInstance()
@@ -78,7 +83,7 @@ test("updateCustomModel: createIfMissing upserts instead of 404ing on a never-im
   );
 
   assert.ok(result, "must return the created/updated model, not null");
-  assert.deepEqual(result!.supportedEndpoints, ["embeddings"]);
+  assert.deepEqual(result.supportedEndpoints, ["embeddings"]);
 
   const after = await modelsDb.getCustomModels(PROVIDER);
   assert.equal(after.length, 1);
@@ -115,9 +120,9 @@ test("resolveLocalSyncedEndpointRoute: an operator override rescues a model with
 
   const afterOverride = await resolveLocalSyncedEndpointRoute(ALIAS_MODEL_ID, "embeddings");
   assert.ok(afterOverride, "the explicit override must make the route resolve");
-  assert.equal(afterOverride!.provider, PROVIDER);
-  assert.equal(afterOverride!.model, RAW_MODEL_ID);
-  assert.deepEqual(afterOverride!.connectionIds, [CONNECTION_ID]);
+  assert.equal(afterOverride.provider, PROVIDER);
+  assert.equal(afterOverride.model, RAW_MODEL_ID);
+  assert.deepEqual(afterOverride.connectionIds, [CONNECTION_ID]);
 });
 
 test("resolveLocalSyncedEndpointRoute: an override for a different model does not leak onto this one", async () => {
@@ -151,13 +156,13 @@ test("resolveLocalSyncedEndpointRoute: a caller who collapses the double slash t
 
   const route = await resolveLocalSyncedEndpointRoute(singleSlashId, "embeddings");
   assert.ok(route, "the single-slash form must still resolve to the same model/connection");
-  assert.equal(route!.provider, PROVIDER);
+  assert.equal(route.provider, PROVIDER);
   assert.equal(
-    route!.model,
+    route.model,
     RAW_MODEL_ID,
     "the resolved model id must be the real leading-slash form"
   );
-  assert.deepEqual(route!.connectionIds, [CONNECTION_ID]);
+  assert.deepEqual(route.connectionIds, [CONNECTION_ID]);
 });
 
 test("resolveLocalSyncedEndpointRoute: a model's own genuine supportedEndpoints still work with no override needed", async () => {
@@ -180,7 +185,7 @@ test("resolveLocalSyncedEndpointRoute: a model's own genuine supportedEndpoints 
 
   const route = await resolveLocalSyncedEndpointRoute(ALIAS_MODEL_ID, "embeddings");
   assert.ok(route, "a genuinely-annotated synced entry must resolve without needing an override");
-  assert.deepEqual(route!.connectionIds, [CONNECTION_ID]);
+  assert.deepEqual(route.connectionIds, [CONNECTION_ID]);
 });
 
 test("resolveLocalSyncedEndpointRoute: raw model overrides do not broaden embeddings routing", async () => {
@@ -219,7 +224,7 @@ test("resolveLocalSyncedEndpointRoute: a non-embedding manual row does not hide 
   const route = await resolveLocalSyncedEndpointRoute(ALIAS_MODEL_ID, "embeddings");
 
   assert.ok(route, "existing synced embedding support remains authoritative for embeddings");
-  assert.deepEqual(route!.connectionIds, [CONNECTION_ID]);
+  assert.deepEqual(route.connectionIds, [CONNECTION_ID]);
 });
 
 test("resolveLocalSyncedEndpointRoute: a bare-stored override row (node write-path normalization) still resolves", async () => {
@@ -238,7 +243,30 @@ test("resolveLocalSyncedEndpointRoute: a bare-stored override row (node write-pa
 
   const resolved = await resolveLocalSyncedEndpointRoute(ALIAS_MODEL_ID, "embeddings");
   assert.ok(resolved, "the bare-stored override must make the route resolve");
-  assert.equal(resolved!.provider, PROVIDER);
-  assert.equal(resolved!.model, RAW_MODEL_ID);
-  assert.deepEqual(resolved!.connectionIds, [CONNECTION_ID]);
+  assert.equal(resolved.provider, PROVIDER);
+  assert.equal(resolved.model, RAW_MODEL_ID);
+  assert.deepEqual(resolved.connectionIds, [CONNECTION_ID]);
+});
+
+test("only exact array entries enable an embedding override", async () => {
+  seedSyncedModelWithNoCapabilityData();
+  const write = core
+    .getDbInstance()
+    .prepare(
+      "INSERT OR REPLACE INTO key_value (namespace, key, value) VALUES ('customModels', ?, ?)"
+    );
+  for (const supportedEndpoints of [
+    "embeddings",
+    [null, "other-embeddings"],
+    { embeddings: true },
+  ]) {
+    write.run(PROVIDER, JSON.stringify([{ id: ALIAS_MODEL_ID, supportedEndpoints }]));
+    assert.equal(await resolveLocalSyncedEndpointRoute(ALIAS_MODEL_ID, "embeddings"), null);
+  }
+  write.run(
+    PROVIDER,
+    JSON.stringify([{ id: ALIAS_MODEL_ID, supportedEndpoints: [null, "embeddings"] }])
+  );
+  const route = await resolveLocalSyncedEndpointRoute(ALIAS_MODEL_ID, "embeddings");
+  assert.deepEqual(route?.connectionIds, [CONNECTION_ID]);
 });
