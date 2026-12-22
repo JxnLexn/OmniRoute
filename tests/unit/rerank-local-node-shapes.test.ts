@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-rerank-shapes-test-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -22,6 +23,9 @@ const { invalidateDbCache } = await import("../../src/lib/db/readCache.ts");
 const { createProviderNode, createProviderConnection } =
   await import("../../src/lib/db/providers.ts");
 const { POST } = await import("../../src/app/api/v1/rerank/route.ts");
+
+const { waitForCallLogSaves } = await import("../../src/lib/usage/callLogs.ts");
+const jsonObject = z.record(z.string(), z.unknown());
 
 const DOCS = ["a cat is a small animal", "the stock market fell", { text: "cats purr" }];
 
@@ -202,37 +206,40 @@ test.describe("POST /v1/rerank against a TEI-shaped local node", () => {
     globalThis.fetch = originalFetch;
   });
 
-  test.after(() => {
+  test.after(async () => {
+    const saved = await waitForCallLogSaves(5000);
     core.resetDbInstance();
     try {
       fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     } catch {
       // ignore
     }
+    assert.ok(saved, "call logs should finish before database cleanup");
   });
 
   test("404 on /v1/rerank → /rerank with `texts`; bare TEI array is normalized", async () => {
     const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
     globalThis.fetch = async (url: string | URL | Request, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body || "{}"));
+      const body = jsonObject.parse(JSON.parse(String(init?.body || "{}")));
       calls.push({ url: String(url), body });
       if (String(url).endsWith("/v1/rerank")) {
         return new Response("Not Found", { status: 404 });
       }
       // TEI: requires `texts`, answers a bare array sorted by score, `text` when asked.
-      if (!Array.isArray(body.texts)) {
+      const texts = z.array(z.string()).safeParse(body.texts);
+      if (!texts.success) {
         return new Response(JSON.stringify({ error: "missing field `texts`" }), { status: 422 });
       }
       return new Response(
         JSON.stringify([
-          { index: 0, score: 0.9875887, text: body.texts[0] },
-          { index: 1, score: 0.000016, text: body.texts[1] },
+          { index: 0, score: 0.9875887, text: texts.data[0] },
+          { index: 1, score: 0.000016, text: texts.data[1] },
         ]),
         { status: 200, headers: { "content-type": "application/json" } }
       );
     };
 
-    const res = await POST(
+    const res: unknown = await POST(
       new Request("http://localhost/v1/rerank", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -246,10 +253,9 @@ test.describe("POST /v1/rerank against a TEI-shaped local node", () => {
       {}
     );
 
+    assert.ok(res instanceof Response);
     assert.equal(res.status, 200);
-    const data = (await res.json()) as {
-      results: Array<{ index: number; relevance_score: number; document?: { text: string } }>;
-    };
+    const data: unknown = await res.json();
     // No return_documents in the request → Cohere default (false): bare rows only.
     assert.deepEqual(data, { results: [{ index: 0, relevance_score: 0.9875887 }] });
     assert.deepEqual(
@@ -274,7 +280,7 @@ test.describe("POST /v1/rerank against a TEI-shaped local node", () => {
         { status: 200, headers: { "content-type": "application/json" } }
       );
 
-    const res = await POST(
+    const res: unknown = await POST(
       new Request("http://localhost/v1/rerank", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -287,8 +293,9 @@ test.describe("POST /v1/rerank against a TEI-shaped local node", () => {
       }),
       {}
     );
+    assert.ok(res instanceof Response);
     assert.equal(res.status, 200);
-    const data = (await res.json()) as { results: Array<Record<string, unknown>> };
+    const data = jsonObject.parse(await res.json());
     assert.deepEqual(data.results, [
       { index: 0, relevance_score: 0.98 },
       { index: 1, relevance_score: 0.02 },
