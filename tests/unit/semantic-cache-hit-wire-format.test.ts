@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-cache-wire-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -44,7 +45,7 @@ function lookup(body: Record<string, unknown>, endpoint: string, stream: boolean
     log: null,
     persistAttemptLogs: () => {},
     apiKeyId: "wire-key",
-  } as never);
+  });
 }
 
 function store(body: Record<string, unknown>, translatedResponse: unknown) {
@@ -101,7 +102,8 @@ test("a Responses object is not replayed as JSON to a stream:true Responses clie
   });
   assert.equal(await lookup({ ...body, stream: true }, RESPONSES, true), null);
   const json = await lookup(body, RESPONSES, false);
-  assert.equal(JSON.parse(await json!.response.text()).object, "response");
+  assert.ok(json, "expected a Responses cache hit");
+  z.object({ object: z.literal("response") }).parse(await json.response.json());
 });
 
 test("a chat.completion is not served to a /v1/responses caller with the same text", async () => {
@@ -117,9 +119,15 @@ test("a streamed entry served to a non-stream chat client is a complete chat.com
   storeStreamed({ messages, temperature: 0, stream: true }, "streamed answer");
   const hit = await lookup({ messages, temperature: 0 }, CHAT, false);
   assert.ok(hit, "expected a hit");
-  const served = JSON.parse(await hit.response.text());
-  for (const key of ["id", "object", "created", "model"]) assert.ok(key in served, key);
-  assert.equal(served.object, "chat.completion");
+  const served = z
+    .object({
+      id: z.string(),
+      object: z.literal("chat.completion"),
+      created: z.number(),
+      model: z.string(),
+      choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1),
+    })
+    .parse(await hit.response.json());
   assert.equal(served.choices[0].message.content, "streamed answer");
 });
 
@@ -145,8 +153,9 @@ test("matching formats still HIT: chat SSE replay and a Claude body for a Claude
   const messages = [{ role: "user", content: "wire probe 6" }];
   store({ messages, temperature: 0 }, chatCompletion("chat answer"));
   const sse = await lookup({ messages, temperature: 0, stream: true }, CHAT, true);
-  assert.equal(sse?.response.headers.get("content-type"), "text/event-stream");
-  assert.match(await sse!.response.text(), /chat answer/);
+  assert.ok(sse, "expected a streaming chat cache hit");
+  assert.equal(sse.response.headers.get("content-type"), "text/event-stream");
+  assert.match(await sse.response.text(), /chat answer/);
 
   const claudeBody = {
     system: "s",
@@ -165,5 +174,6 @@ test("matching formats still HIT: chat SSE replay and a Claude body for a Claude
   };
   store(claudeBody, claudeMessage);
   const hit = await lookup(claudeBody, MESSAGES, false);
-  assert.equal(JSON.parse(await hit!.response.text()).type, "message");
+  assert.ok(hit, "expected a Claude Messages cache hit");
+  z.object({ type: z.literal("message") }).parse(await hit.response.json());
 });
