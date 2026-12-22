@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { z } from "zod";
 const TEST_DATA_DIR = mkdtempSync(join(tmpdir(), "preview-bd-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
 process.env.API_KEY_SECRET = process.env.API_KEY_SECRET ?? "test-secret-32-chars-min-aaaaaaaa";
@@ -29,9 +30,7 @@ test("response carries a non-empty engineBreakdown for a single engine", async (
     })
   );
   assert.equal(res.status, 200);
-  const body = await res.json();
-  assert.ok(Array.isArray(body.engineBreakdown));
-  assert.ok(body.engineBreakdown.length >= 1);
-  assert.ok(typeof body.engineBreakdown[0].engine === "string");
-  assert.ok(typeof body.engineBreakdown[0].compressedTokens === "number");
+  const step = z.object({ engine: z.string(), compressedTokens: z.number().int().nonnegative() });
+  const body = z.object({ engineBreakdown: z.array(step).min(1) }).parse(await res.json());
+  assert.equal(body.engineBreakdown[0].engine, "rtk");
 });

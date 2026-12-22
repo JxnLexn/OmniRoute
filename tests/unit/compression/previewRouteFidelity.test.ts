@@ -31,7 +31,8 @@ test("fidelityGate flag is accepted (200) and preview still works", async () => 
     })
   );
   assert.equal(res.status, 200);
-  const body = await res.json();
+  const body: unknown = await res.json();
+  assert.ok(body !== null && typeof body === "object" && "engineBreakdown" in body);
   assert.ok(Array.isArray(body.engineBreakdown));
 });
 

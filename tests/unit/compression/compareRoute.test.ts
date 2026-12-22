@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { z } from "zod";
 const TEST_DATA_DIR = mkdtempSync(join(tmpdir(), "compare-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
 process.env.API_KEY_SECRET = process.env.API_KEY_SECRET ?? "test-secret-32-chars-min-aaaaaaaa";
@@ -33,11 +34,16 @@ test("ranks a high-savings engine above a no-op for repetitive tool output", asy
     makeReq({ messages: [{ role: "user", content: text }], engineIds: ["rtk", "lite"] })
   );
   assert.equal(res.status, 200);
-  const body = await res.json();
-  assert.ok(Array.isArray(body.rows) && body.rows.length === 2);
-  assert.equal(body.rows[0].engine, "rtk");
-  assert.ok(body.rows[0].meanSavingsPercent >= body.rows[1].meanSavingsPercent);
-  assert.ok(typeof body.rows[0].meanRetention === "number");
+  const row = z.object({
+    engine: z.string(),
+    meanSavingsPercent: z.number(),
+    meanRetention: z.number(),
+  });
+  const {
+    rows: [first, second],
+  } = z.object({ rows: z.tuple([row, row]) }).parse(await res.json());
+  assert.equal(first.engine, "rtk");
+  assert.ok(first.meanSavingsPercent >= second.meanSavingsPercent);
 });
 test("400 on empty messages", async () => {
   const res = await route.POST(makeReq({ messages: [] }));

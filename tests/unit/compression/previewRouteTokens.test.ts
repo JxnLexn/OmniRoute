@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { z } from "zod";
 
 const TEST_DATA_DIR = mkdtempSync(join(tmpdir(), "preview-tok-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -32,7 +33,12 @@ test("originalTokens equals countTextTokens, not the *1.33 estimate", async () =
     makeReq({ messages: [{ role: "user", content: text }], mode: "off" })
   );
   assert.equal(res.status, 200);
-  const body = await res.json();
+  const body = z
+    .object({
+      original: z.string(),
+      originalTokens: z.number().int().nonnegative(),
+    })
+    .parse(await res.json());
   assert.equal(body.originalTokens, countTextTokens(body.original));
   const wordEstimate = Math.ceil(body.original.split(/\s+/).filter(Boolean).length * 1.33);
   assert.notEqual(body.originalTokens, wordEstimate);

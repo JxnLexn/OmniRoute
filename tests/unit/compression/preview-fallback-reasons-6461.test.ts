@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { z } from "zod";
 
 const TEST_DATA_DIR = mkdtempSync(join(tmpdir(), "preview-fallback-6461-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -40,9 +41,14 @@ test("#6461 preview exposes fallbackReasons and mirrors it into skippedReasons",
     })
   );
   assert.equal(res.status, 200);
-  const body = await res.json();
-  // Structural contract added by #6461 (absent on the pre-patch response).
-  assert.ok(Array.isArray(body.fallbackReasons), "fallbackReasons must be an array");
+  const body = z
+    .object({
+      fallbackReasons: z.array(z.string()),
+      skippedReasons: z.array(z.string()),
+      fallbackApplied: z.boolean(),
+      fallbackReason: z.string().nullish(),
+    })
+    .parse(await res.json());
   assert.deepEqual(
     body.skippedReasons,
     body.fallbackReasons,

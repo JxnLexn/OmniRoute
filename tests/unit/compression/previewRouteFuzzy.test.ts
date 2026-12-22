@@ -38,7 +38,9 @@ test("fuzzyDedup flag drives the session-dedup lane to produce a CCR marker", as
     })
   );
   assert.equal(res.status, 200);
-  const body = await res.json();
+  const body: unknown = await res.json();
+  assert.ok(body !== null && typeof body === "object" && "compressed" in body);
+  assert.ok(typeof body.compressed === "string");
   assert.match(body.compressed, /\[CCR retrieve hash=[0-9a-f]{24}/);
 });
 

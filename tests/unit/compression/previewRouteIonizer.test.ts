@@ -29,7 +29,9 @@ test("the ionizer lane samples an oversized JSON array into a CCR marker", async
     makeReq({ messages: [{ role: "user", content: big }], engineId: "ionizer" })
   );
   assert.equal(res.status, 200);
-  const body = await res.json();
+  const body: unknown = await res.json();
+  assert.ok(body !== null && typeof body === "object" && "compressed" in body);
+  assert.ok(typeof body.compressed === "string");
   assert.match(
     body.compressed,
     /\[ionizer: kept \d+\/400 rows; full → CCR retrieve hash=[0-9a-f]{24}/
