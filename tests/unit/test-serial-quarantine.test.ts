@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import pkg from "../../package.json" with { type: "json" };
 
 // Quarentena de flakes de concorrência (plano melhorias v3.8.46, P0.3).
 // Os arquivos em tests/unit/serial/ falham sob contenção de CPU (--test-concurrency>1
@@ -11,10 +12,9 @@ import path from "node:path";
 // Este guard garante que a quarentena continua ligada em TODOS os runners.
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const pkg = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8"));
-const scripts: Record<string, string> = pkg.scripts;
+const { scripts } = pkg;
 
-const SERIAL_GLOB = 'tests/unit/serial/**/*.test.ts';
+const SERIAL_GLOB = "tests/unit/serial/**/*.test.ts";
 
 test("test:unit:serial existe e roda o diretório de quarentena com concurrency=1", () => {
   const s = scripts["test:unit:serial"];
@@ -24,7 +24,13 @@ test("test:unit:serial existe e roda o diretório de quarentena com concurrency=
 });
 
 test("todos os runners paralelos terminam com o passo serial", () => {
-  for (const key of ["test", "test:unit", "test:unit:ci", "test:unit:fast", "test:coverage:runner"]) {
+  for (const key of [
+    "test",
+    "test:unit",
+    "test:unit:ci",
+    "test:unit:fast",
+    "test:coverage:runner",
+  ] as const) {
     assert.ok(
       scripts[key].endsWith("&& npm run test:unit:serial"),
       `${key} deve encadear o passo serial no fim`

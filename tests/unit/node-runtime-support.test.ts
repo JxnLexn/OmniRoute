@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import pkg from "../../package.json" with { type: "json" };
 
 import {
   SUPPORTED_NODE_RANGE,
@@ -88,6 +88,5 @@ test("package.json engines.node equals SUPPORTED_NODE_RANGE (install gate == run
   // Regression guard for #7446: npm consults `engines.node` at install time while the
   // runtime rejects anything outside SUPPORTED_NODE_RANGE. If the two drift, npm installs
   // OmniRoute on a Node version the runtime then refuses to run (the Node 22.0.0–22.22.1 gap).
-  const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
   assert.equal(pkg.engines.node, SUPPORTED_NODE_RANGE);
 });
