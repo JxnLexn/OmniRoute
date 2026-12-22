@@ -158,7 +158,7 @@ async function runTranscription(
         signal
       );
     return await (runAccounts ? runAccounts(send, signal) : send(credentials));
-  } catch (error) {
+  } catch (error: unknown) {
     if (clientSignal?.aborted) return errorResponse(499, "Codex transcription cancelled");
     if (deadline.signal.aborted) return errorResponse(504, "Codex transcription timed out");
     if (error instanceof CodexTranscriptionError) return errorResponse(error.status, error.message);
@@ -185,7 +185,7 @@ export async function handleCodexTranscription(
       signal,
       runAccounts
     );
-  } catch (error) {
+  } catch (error: unknown) {
     if (error instanceof CodexTranscriptionError) return errorResponse(error.status, error.message);
     throw error;
   }
