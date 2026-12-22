@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-transport-keepalive-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -30,24 +31,26 @@ test.after(() => {
 
 const decode = (bytes: Uint8Array | undefined) => new TextDecoder().decode(bytes);
 
-async function firstTick(t: { mock: { method: (...args: never[]) => unknown } }) {
-  let tick!: () => void;
-  t.mock.method(
-    globalThis as never,
-    "setInterval" as never,
-    ((fn: () => void) => {
-      tick = fn;
-      return { unref() {} };
-    }) as never
-  );
-  t.mock.method(globalThis as never, "clearInterval" as never, (() => {}) as never);
+const intervalMs = 10;
+const progressEvent = z.object({
+  type: z.literal("response.in_progress"),
+  response: z.object({ object: z.literal("response"), model: z.string().optional() }),
+});
+
+function readProgress(frame: string) {
+  assert.match(frame, /^data: /);
+  return progressEvent.parse(JSON.parse(frame.slice("data: ".length)));
+}
+
+async function firstTick(t: TestContext) {
+  t.mock.timers.enable({ apis: ["setInterval"] });
   const transform = createSseHeartbeatTransform({
-    intervalMs: 10,
+    intervalMs,
     shape: "openai-responses-in-progress",
   });
   const reader = transform.readable.getReader();
   const writer = transform.writable.getWriter();
-  tick();
+  t.mock.timers.tick(intervalMs);
   const { value } = await reader.read();
   await reader.cancel();
   writer.releaseLock();
@@ -60,22 +63,18 @@ test("the flag defaults off", () => {
 });
 
 test("flag off: the timer sends the spec-valid response.in_progress event", async (t) => {
-  const frame = await firstTick(t as never);
-  assert.match(frame, /^data: /);
-  const payload = JSON.parse(frame.slice("data: ".length));
-  assert.equal(payload.type, "response.in_progress");
-  assert.equal(payload.response.object, "response");
+  const frame = await firstTick(t);
+  readProgress(frame);
 });
 
 test("flag on: the timer sends only a blank line", async (t) => {
   process.env[FLAG] = "true";
-  assert.equal(await firstTick(t as never), "\n\n");
+  assert.equal(await firstTick(t), "\n\n");
 });
 
 test("flag off: the route's early keepalive is a per-request event for the request model", () => {
   const frame = decode(buildRequestKeepaliveFrame({ model: "fixture-model" }));
-  const payload = JSON.parse(frame.slice("data: ".length));
-  assert.equal(payload.type, "response.in_progress");
+  const payload = readProgress(frame);
   assert.equal(payload.response.model, "fixture-model");
 });
 
@@ -85,14 +84,9 @@ test("flag on: the route's early keepalive is a blank line", () => {
 });
 
 test("flag off: a timer tick inside an event sends nothing, then resumes at the boundary", async (t) => {
-  let tick!: () => void;
-  t.mock.method(globalThis, "setInterval", (fn: () => void) => {
-    tick = fn;
-    return { unref() {} } as ReturnType<typeof setInterval>;
-  });
-  t.mock.method(globalThis, "clearInterval", () => {});
+  t.mock.timers.enable({ apis: ["setInterval"] });
   const transform = createSseHeartbeatTransform({
-    intervalMs: 10,
+    intervalMs,
     shape: "openai-responses-in-progress",
   });
   const writer = transform.writable.getWriter();
@@ -107,9 +101,9 @@ test("flag off: a timer tick inside an event sends nothing, then resumes at the 
   };
 
   await send('data: {"type":"response.output_text.del');
-  tick();
+  t.mock.timers.tick(intervalMs);
   await send('ta"}\n\n'); // the read asserts the tick above spliced nothing into the JSON
-  tick();
+  t.mock.timers.tick(intervalMs);
   const { value } = await reader.read();
   assert.match(decode(value), /^data: \{"type":"response\.in_progress"/);
   await reader.cancel();
