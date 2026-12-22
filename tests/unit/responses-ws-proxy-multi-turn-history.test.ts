@@ -13,6 +13,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import type { Duplex } from "node:stream";
+import { text } from "node:stream/consumers";
+import { z } from "zod";
 
 const { createResponsesWsProxy } = await import("../../scripts/dev/responses-ws-proxy.mjs");
 
@@ -20,7 +23,8 @@ function listen(server: http.Server): Promise<number> {
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
-      resolve((address as { port: number }).port);
+      assert.ok(address && typeof address === "object");
+      resolve(address.port);
     });
   });
 }
@@ -31,14 +35,15 @@ function close(server: http.Server): Promise<void> {
   });
 }
 
-function readRequestBody(req: http.IncomingMessage): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk) => chunks.push(chunk));
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-    req.on("error", reject);
-  });
+function parseMessage(data: string) {
+  const value: unknown = JSON.parse(data);
+  return z.record(z.string(), z.unknown()).parse(value);
 }
+
+const loggedTurn = z.object({
+  terminalMessage: z.object({ response: z.object({ id: z.string() }) }),
+  clientRequest: z.object({ input: z.array(z.object({ content: z.string() })).min(1) }),
+});
 
 function waitFor<T>(
   predicate: () => T | undefined | null | false,
@@ -58,7 +63,7 @@ function waitFor<T>(
           clearInterval(timer);
           reject(new Error("Timed out waiting for condition"));
         }
-      } catch (error) {
+      } catch (error: unknown) {
         clearInterval(timer);
         reject(error);
       }
@@ -71,10 +76,10 @@ test("#7388: a reused Responses WebSocket connection logs both of two logical tu
   const downstreamMessages: Array<Record<string, unknown>> = [];
   const upstreamSends: Array<Record<string, unknown>> = [];
 
-  const server = http.createServer(async (req, res) => {
+  const server = http.createServer(async (req: http.IncomingMessage, res: http.ServerResponse) => {
     const url = new URL(req.url || "/", `http://${req.headers.host}`);
     if (url.pathname === "/api/internal/codex-responses-ws") {
-      const body = JSON.parse((await readRequestBody(req)) || "{}");
+      const body = parseMessage((await text(req)) || "{}");
       internalRequests.push(body);
 
       if (body.action === "authenticate") {
@@ -84,6 +89,7 @@ test("#7388: a reused Responses WebSocket connection logs both of two logical tu
       }
 
       if (body.action === "prepare") {
+        const prepared = z.record(z.string(), z.unknown()).parse(body.response);
         res.writeHead(200, { "content-type": "application/json" });
         res.end(
           JSON.stringify({
@@ -94,7 +100,7 @@ test("#7388: a reused Responses WebSocket connection logs both of two logical tu
             provider: "codex",
             account: "codex@example.com",
             model: "gpt-5.4-mini",
-            response: { ...body.response, model: "gpt-5.4-mini", stream: undefined },
+            response: { ...prepared, model: "gpt-5.4-mini", stream: undefined },
           })
         );
         return;
@@ -115,9 +121,15 @@ test("#7388: a reused Responses WebSocket connection logs both of two logical tu
   // response.completed event (distinct response.id + usage), matching the
   // issue's minimal reproduction of two sequential turns on one socket.
   let turn = 0;
-  const fakeUpstream = {
+  const fakeUpstream: {
+    send(data: string): void;
+    close(): void;
+    onmessage: ((event: { data: string }) => void) | null;
+    onerror: null;
+    onclose: null;
+  } = {
     send(data: string) {
-      const parsed = JSON.parse(data);
+      const parsed = parseMessage(data);
       upstreamSends.push(parsed);
       if (parsed.type !== "response.create") return;
       turn += 1;
@@ -141,21 +153,25 @@ test("#7388: a reused Responses WebSocket connection logs both of two logical tu
       }, 10);
     },
     close() {},
-    onmessage: null as ((event: { data: string }) => void) | null,
+    onmessage: null,
     onerror: null,
     onclose: null,
   };
 
   const port = await listen(server);
-  const proxy = createResponsesWsProxy({
+  const options = {
     baseUrl: `http://127.0.0.1:${port}`,
     bridgeSecret: "bridge-secret",
     pingIntervalMs: 1000,
     idleTimeoutMs: 10000,
     wsFactory: async () => fakeUpstream,
-  });
+  } satisfies Parameters<typeof createResponsesWsProxy>[0] & {
+    baseUrl: string;
+    bridgeSecret: string;
+  };
+  const proxy = createResponsesWsProxy(options);
 
-  server.on("upgrade", async (req, socket, head) => {
+  server.on("upgrade", async (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
     const handled = await proxy.handleUpgrade(req, socket, head);
     if (!handled && !socket.destroyed) {
       socket.destroy();
@@ -163,8 +179,9 @@ test("#7388: a reused Responses WebSocket connection logs both of two logical tu
   });
 
   const ws = new WebSocket(`ws://127.0.0.1:${port}/api/v1/responses?api_key=local-token`);
-  ws.addEventListener("message", (event) => {
-    downstreamMessages.push(JSON.parse(String(event.data)));
+  ws.addEventListener("message", (event: MessageEvent<unknown>) => {
+    assert.ok(typeof event.data === "string");
+    downstreamMessages.push(parseMessage(event.data));
   });
 
   try {
@@ -202,10 +219,7 @@ test("#7388: a reused Responses WebSocket connection logs both of two logical tu
 
     // Both logical turns completed downstream — confirms the repro precondition
     // from the issue ("The WebSocket received two terminal events").
-    assert.equal(
-      upstreamSends.filter((entry) => entry.type === "response.create").length,
-      2
-    );
+    assert.equal(upstreamSends.filter((entry) => entry.type === "response.create").length, 2);
     assert.equal(
       downstreamMessages.filter((entry) => entry.type === "response.completed").length,
       2
@@ -225,29 +239,17 @@ test("#7388: a reused Responses WebSocket connection logs both of two logical tu
         "second turn's history/usage was dropped by the session-level historyLogged guard (#7388)"
     );
 
-    const respIds = logRequests
-      .map((entry) => (entry.terminalMessage as { response?: { id?: string } } | null)?.response?.id)
-      .sort();
+    const turns = logRequests.map((entry) => {
+      const { terminalMessage, clientRequest } = loggedTurn.parse(entry);
+      return { id: terminalMessage.response.id, content: clientRequest.input[0].content };
+    });
     assert.deepEqual(
-      respIds,
-      ["resp_1", "resp_2"],
-      "each logged call should carry its own terminal response.id, not just the first turn's"
-    );
-
-    // Each logged call's clientRequest must reflect the request body of the
-    // turn actually being finalized, not always turn 1's body (#7388).
-    const contentByTurn = logRequests
-      .map((entry) => {
-        const clientRequest = entry.clientRequest as {
-          input?: Array<{ content?: string }>;
-        } | null;
-        return clientRequest?.input?.[0]?.content;
-      })
-      .sort();
-    assert.deepEqual(
-      contentByTurn,
-      ["Reply with exactly: pong1", "Reply with exactly: pong2"],
-      "each logged call's clientRequest should carry its own turn's request body"
+      turns.sort((a, b) => a.id.localeCompare(b.id)),
+      [
+        { id: "resp_1", content: "Reply with exactly: pong1" },
+        { id: "resp_2", content: "Reply with exactly: pong2" },
+      ],
+      "each logged response must match its own request"
     );
   } finally {
     ws.close();
