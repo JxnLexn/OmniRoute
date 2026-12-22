@@ -74,3 +74,44 @@ test("Antigravity copy never traverses nested history before serialization", () 
   assert.strictEqual(copied.request, history);
   assert.strictEqual(body.request, history);
 });
+
+test("Antigravity isolates nested class data and keeps the original tool map for retries", () => {
+  class RequestBody {
+    request = { contents: ["first"] };
+    _toolNameMap = { lookup: "search" };
+    toJSON() {
+      throw new Error("cloneable requests should not need JSON serialization");
+    }
+  }
+  const body = new RequestBody();
+  const copy = copyAntigravityRequestForSerialization(body) as { request: { contents: string[] } };
+  assert.deepEqual(copy, { request: { contents: ["first"] } });
+  copy.request.contents.push("second");
+  assert.deepEqual(body.request.contents, ["first"]);
+  assert.deepEqual(body._toolNameMap, { lookup: "search" });
+});
+
+test("Antigravity uses the JSON representation when a request contains a callback", () => {
+  class RequestBody {
+    onProgress = () => true;
+    private payload: unknown;
+    constructor(payload: unknown) {
+      this.payload = payload;
+    }
+    toJSON() {
+      return this.payload;
+    }
+  }
+  const payload = { model: "gemini-3-pro", _toolNameMap: { lookup: "search" } };
+  assert.deepEqual(copyAntigravityRequestForSerialization(new RequestBody(payload)), {
+    model: payload.model,
+  });
+  assert.deepEqual(payload._toolNameMap, { lookup: "search" });
+  assert.equal(copyAntigravityRequestForSerialization(new RequestBody(null)), null);
+});
+
+test("Antigravity passes arrays and primitive bodies through unchanged", () => {
+  for (const body of [null, "prompt", 1, [{ text: "hello" }]]) {
+    assert.equal(copyAntigravityRequestForSerialization(body), body);
+  }
+});
