@@ -7,6 +7,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
+import en from "../../src/i18n/messages/en.json" with { type: "json" };
 import { makeManagementSessionRequest } from "../helpers/managementSession.ts";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-quota-admin-lending-"));
@@ -19,13 +21,19 @@ const { createPool, getPool, updatePool } = await import("../../src/lib/db/quota
 const { getAllocationLending, setAllocationLending } =
   await import("../../src/lib/db/quotaLending.ts");
 const { PoolCreateSchema, PoolUpdateSchema } = await import("../../src/shared/schemas/quota.ts");
-const { QuotaPoolSchema } = await import("../../src/lib/quota/dimensions.ts");
+const { QuotaPoolSchema, BorrowModeSchema, PoolAllocationSchema } =
+  await import("../../src/lib/quota/dimensions.ts");
 const poolsRoute = await import("../../src/app/api/quota/pools/route.ts");
 const poolIdRoute = await import("../../src/app/api/quota/pools/[id]/route.ts");
 
-const EN = JSON.parse(
-  fs.readFileSync(path.join(process.cwd(), "src", "i18n", "messages", "en.json"), "utf-8")
-) as { quotaShare: Record<string, string> };
+// Keep additional allocation fields visible to the exact consent checks.
+const serializedPool = z.object({
+  id: z.string().min(1),
+  borrowMode: BorrowModeSchema,
+  allocations: z.array(PoolAllocationSchema.loose()),
+});
+const poolResponse = z.object({ pool: serializedPool });
+const metadata = z.record(z.string(), z.unknown());
 
 const UNTIL = 4102444800000; // 2100-01-01T00:00:00Z
 
@@ -47,13 +55,8 @@ test.after(() => {
 });
 
 function auditMetadata(action: string, target: string): Array<Record<string, unknown>> {
-  const events = compliance.getAuditLog({ action, limit: 50 }) as Array<{
-    target?: string;
-    metadata?: unknown;
-  }>;
-  return events
-    .filter((e) => e.target === target)
-    .map((e) => (e.metadata ?? {}) as Record<string, unknown>);
+  const events = compliance.getAuditLog({ action, limit: 50 });
+  return events.filter((e) => e.target === target).map((e) => metadata.parse(e.metadata ?? {}));
 }
 
 test("the admin schemas drop lending fields and accept only the two modes", () => {
@@ -109,10 +112,10 @@ test("what the admin routes return carries the mode and the consent, read-only",
     ],
   }).id;
   setAllocationLending(local, "a", { lendingPercent: 30, lendingUntil: UNTIL });
-  const pool = JSON.parse(JSON.stringify(getPool(local)));
+  const pool = serializedPool.parse(JSON.parse(JSON.stringify(getPool(local))));
   assert.equal(pool.borrowMode, "saturation");
   assert.deepEqual(
-    pool.allocations.find((a: { apiKeyId: string }) => a.apiKeyId === "a"),
+    pool.allocations.find((a) => a.apiKeyId === "a"),
     { apiKeyId: "a", weight: 60, policy: "hard", lendingPercent: 30, lendingUntil: UNTIL }
   );
 
@@ -121,10 +124,10 @@ test("what the admin routes return carries the mode and the consent, read-only",
     { params: Promise.resolve({ id: local }) }
   );
   assert.equal(res.status, 200);
-  const body = (await res.json()) as { pool: typeof pool };
+  const body = poolResponse.parse(await res.json());
   assert.equal(body.pool.borrowMode, "saturation");
   assert.deepEqual(
-    body.pool.allocations.find((a: { apiKeyId: string }) => a.apiKeyId === "a"),
+    body.pool.allocations.find((a) => a.apiKeyId === "a"),
     { apiKeyId: "a", weight: 60, policy: "hard", lendingPercent: 30, lendingUntil: UNTIL }
   );
 });
@@ -137,7 +140,7 @@ test("a pool created with a borrow mode keeps it, and the audit record names it"
     })
   );
   assert.equal(res.status, 201);
-  const { pool } = (await res.json()) as { pool: { id: string; borrowMode: string } };
+  const { pool } = poolResponse.parse(await res.json());
   assert.equal(pool.borrowMode, "consent");
   assert.equal(getPool(pool.id)?.borrowMode, "consent");
   assert.deepEqual(
@@ -151,7 +154,7 @@ test("a pool created with a borrow mode keeps it, and the audit record names it"
       body: { connectionId: "conn-admin-plain", name: "Plain" },
     })
   );
-  const created = (await plain.json()) as { pool: { id: string; borrowMode: string } };
+  const created = poolResponse.parse(await plain.json());
   assert.equal(created.pool.borrowMode, "saturation");
   assert.deepEqual(
     auditMetadata("quota.pool.created", created.pool.id).map((m) => m.borrowMode),
@@ -206,8 +209,9 @@ test("the new quotaShare strings are the planned English text", () => {
     lendingBadgeUntil: "lends {percent}% until {date}",
     lendingBadgeExpired: "lending expired",
   };
+  const labels: Record<string, unknown> = en.quotaShare;
   for (const [key, text] of Object.entries(expected)) {
-    assert.equal(EN.quotaShare[key], text, `quotaShare.${key}`);
+    assert.equal(labels[key], text, `quotaShare.${key}`);
   }
 });
 
