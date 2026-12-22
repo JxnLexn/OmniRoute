@@ -42,7 +42,7 @@ export async function POST(request: Request) {
       getPricing: getPricingForModel,
     });
     return NextResponse.json(result);
-  } catch (error) {
+  } catch (error: unknown) {
     return NextResponse.json({ error: sanitizeErrorMessage(error) }, { status: 500 });
   }
 }

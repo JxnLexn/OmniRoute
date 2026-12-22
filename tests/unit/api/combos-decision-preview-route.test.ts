@@ -68,9 +68,10 @@ describe("POST /api/combos/decision-preview", () => {
     openAuth();
     const res = await routeModule.POST(post(VALID_BODY));
     assert.equal(res.status, 200);
-    const body = await res.json();
+    const body: unknown = await res.json();
+    assert.ok(body !== null && typeof body === "object" && "menu" in body);
     assert.deepEqual(body.menu, ["gpt-4o-mini", "gpt-4o"]);
-    assert.equal(body.test, undefined, "no prompt means no decision call");
+    assert.equal("test" in body, false, "no prompt means no decision call");
   });
 
   test("401 without credentials, before any preview work", async () => {
@@ -110,7 +111,8 @@ describe("POST /api/combos/decision-preview", () => {
         })
       );
       assert.equal(res.status, 200);
-      const body = await res.json();
+      const body: unknown = await res.json();
+      assert.ok(body !== null && typeof body === "object" && "test" in body);
       assert.deepEqual(body.test, { status: "skipped", reason: "disabled" });
       assert.equal(fetches, 0);
     } finally {
