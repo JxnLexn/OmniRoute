@@ -37,18 +37,19 @@ export async function GET(request: Request, route: Context) {
     const { id } = await route.params;
     const client = await connectionContext(id);
     const query = new URL(request.url).searchParams;
-    if (query.has("endpoint_id")) {
+    const endpointId = query.get("endpoint_id");
+    if (endpointId !== null) {
       const definition = await resolveFalDefinition(
         client,
         id,
-        canonicalFalEndpoint(query.get("endpoint_id")!),
+        canonicalFalEndpoint(endpointId),
         request.signal,
         query.get("refresh") === "true"
       );
       return Response.json({ ...definition, capabilities: falCapabilities(definition) });
     }
     return Response.json(await client.discover(query, request.signal));
-  } catch (error) {
+  } catch (error: unknown) {
     return falErrorResponse(error);
   }
 }
@@ -75,7 +76,7 @@ export async function PUT(request: Request, route: Context) {
       verification: "schema-validated",
       execution_path: "/v1/fal/run",
     });
-  } catch (error) {
+  } catch (error: unknown) {
     return falErrorResponse(error);
   }
 }
@@ -93,7 +94,7 @@ export async function DELETE(request: Request, route: Context) {
     );
     deleteFalDefinition(id, endpoint);
     return Response.json({ endpoint_id: endpoint, deleted: true });
-  } catch (error) {
+  } catch (error: unknown) {
     return falErrorResponse(error);
   }
 }
