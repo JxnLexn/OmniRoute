@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { z } from "zod";
 
 const root = path.resolve(".ci-work/cache-input-fixture");
 fs.mkdirSync(root, { recursive: true });
@@ -43,22 +44,13 @@ test(
       status: "success",
       timestamp: new Date().toISOString(),
     });
-    const result = (await getUsageStats()) as unknown as {
-      totalPromptTokens: number;
-      totalCompletionTokens: number;
-      totalCachedInputTokens: number;
-      totalCachedInputTokensComplete: boolean;
-      byProvider: Record<string, { cachedInputTokens: number }>;
-      byModel: Record<string, { cachedInputTokens: number }>;
-      byAccount: Record<string, { cachedInputTokens: number }>;
-      byApiKey: Record<string, { cachedInputTokens: number }>;
-    };
+    const result = await getUsageStats();
     assert.equal(result.totalPromptTokens, 100);
     assert.equal(result.totalCompletionTokens, 10);
     assert.equal(result.totalCachedInputTokens, 60);
     assert.equal(result.totalCachedInputTokensComplete, true);
     const analytics = getCachedInputAnalytics(analyticsOptions, (model) =>
-      model.split("/").at(-1)!
+      model.slice(model.lastIndexOf("/") + 1)
     );
     assert.equal(analytics.byModel[0].model, "fixture-model");
     assert.equal(analytics.summary.cachedInputTokens, 60);
@@ -67,13 +59,16 @@ test(
     const route = await import("../../src/app/api/usage/analytics/route.ts");
     const response = await route.GET(new Request("http://localhost/api/usage/analytics?range=all"));
     assert.equal(response.status, 200);
-    const body = await response.json();
-    assert.equal(body.summary.promptTokens, 100);
-    assert.equal(body.summary.cachedInputTokens, 60);
-    assert.equal(body.summary.knownFreshInputTokens, 40);
-    assert.equal(body.byModel[0].model, "fixture-model");
-    assert.equal(body.byModel[0].cachedInputTokens, 60);
-    assert.equal(body.byModel[0].knownFreshInputTokens, 40);
+    const body: unknown = await response.json();
+    assert.partialDeepStrictEqual(body, {
+      summary: { promptTokens: 100, cachedInputTokens: 60, knownFreshInputTokens: 40 },
+    });
+    const { byModel } = z.object({ byModel: z.array(z.unknown()).min(1) }).parse(body);
+    assert.partialDeepStrictEqual(byModel[0], {
+      model: "fixture-model",
+      cachedInputTokens: 60,
+      knownFreshInputTokens: 40,
+    });
     for (const breakdown of [
       result.byProvider,
       result.byModel,
