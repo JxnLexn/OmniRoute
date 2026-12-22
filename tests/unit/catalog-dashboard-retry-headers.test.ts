@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { z } from "zod";
 import { unexpectedCatalogNetworkRequests } from "../_helpers/catalogNetworkGuard13389.ts";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "catalog-dashboard-retry-"));
@@ -41,7 +42,11 @@ test("dashboard catalog preserves retry headers for a real cold-build timeout", 
     assert.equal(response.status, 503);
     assert.equal(response.headers.get("Retry-After"), "1");
     assert.equal(response.headers.get("x-omniroute-catalog"), "build-timeout");
-    const body = await response.json();
+    const body = z
+      .object({
+        error: z.object({ message: z.string(), code: z.string() }),
+      })
+      .parse(await response.json());
     assert.equal(body.error.message, "catalog_build_timeout");
     assert.equal(body.error.code, "service_unavailable");
     assert.ok(!body.error.message.includes("at /"));

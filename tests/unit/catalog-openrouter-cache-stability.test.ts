@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { z } from "zod";
 import type { ModelCapabilityEntry } from "../../src/lib/modelsDevSync.ts";
 import { unexpectedCatalogNetworkRequests } from "../_helpers/catalogNetworkGuard13389.ts";
 
@@ -69,10 +70,12 @@ test("unchanged OpenRouter discovery preserves the unified catalog response cach
   // of identical metadata must neither invalidate nor discard its own cache.
   const initial = await catalog.getUnifiedModelsResponse(request());
   assert.equal(initial.status, 200);
-  const first = await initial.json();
-  assert.ok(
-    first.data.some((model: { id: string }) => model.id === "openrouter/fixture/catalog-vision")
-  );
+  const first = z
+    .object({
+      data: z.array(z.object({ id: z.string() })),
+    })
+    .parse(await initial.json());
+  assert.ok(first.data.some((model) => model.id === "openrouter/fixture/catalog-vision"));
   catalog.__resetCatalogBuilderRunsForTest();
 
   const built = await catalog.getUnifiedModelsResponse(request());
@@ -110,7 +113,7 @@ test("capability upserts invalidate only for real changes, including nullable fi
     interleaved_field: null,
     reasoning_efforts: null,
   };
-  const populated: ModelCapabilityEntry = {
+  const populated = {
     tool_call: false,
     reasoning: true,
     attachment: false,
@@ -129,7 +132,7 @@ test("capability upserts invalidate only for real changes, including nullable fi
     limit_output: 1024,
     interleaved_field: "reasoning_content",
     reasoning_efforts: ["low", "high"],
-  };
+  } satisfies ModelCapabilityEntry;
   upsertSyncedCapabilities("other-fixture-provider", { retained: empty });
   const beforeInsert = getModelCatalogCacheVersion();
   upsertSyncedCapabilities("fixture-provider", { "nullable-model": empty });
