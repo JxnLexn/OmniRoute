@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { EmbeddingProviderListingSchema } from "@/shared/schemas/memory";
 import { createManagementSessionHeaders } from "../helpers/managementSession.ts";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-embedding-providers-"));
@@ -59,24 +60,8 @@ test("GET /api/memory/embedding-providers — 200 + providers array with hasKey 
   const res = await GET(req);
   assert.strictEqual(res.status, 200);
 
-  const body = await res.json();
-  assert.ok(Array.isArray(body.providers), "should have providers array");
-
-  // Each provider in the list must have required fields
-  for (const provider of body.providers) {
-    assert.ok(typeof provider.provider === "string", "provider should have name string");
-    assert.strictEqual(typeof provider.hasKey, "boolean", "provider should have hasKey boolean");
-    assert.ok(Array.isArray(provider.models), "provider should have models array");
-
-    for (const model of provider.models) {
-      assert.ok(typeof model.id === "string", "model should have id string");
-      assert.ok(typeof model.name === "string", "model should have name string");
-    }
-  }
-
-  // listEmbeddingProviders returns static providers from EMBEDDING_PROVIDERS registry
-  // — should have at least one provider (openai is hardcoded)
-  assert.ok(body.providers.length > 0, "should have at least one provider in the registry");
+  const { providers } = EmbeddingProviderListingSchema.parse(await res.json());
+  assert.ok(providers.length > 0, "should have at least one provider in the registry");
 });
 
 test("GET /api/memory/embedding-providers — 401 without auth when requireLogin=true", async () => {
