@@ -5,6 +5,17 @@ import path from "node:path";
 import test from "node:test";
 
 import sharp from "sharp";
+import { z } from "zod";
+
+const frameResponse = z.object({
+  variant: z.string(),
+  frames: z.array(
+    z.object({
+      width: z.number().int().positive(),
+      height: z.number().int().positive(),
+    })
+  ),
+});
 
 const TEST_DATA_DIR = fs.mkdtempSync(
   path.join(os.tmpdir(), "omniroute-video-drilldown-consumer-route-")
@@ -101,7 +112,8 @@ test("consumer route resolves a produced handle for its own API key and paginate
   const lifecycle = newLifecycle();
   const policyModule = await import("../../src/shared/utils/apiKeyPolicy.ts");
   const policy = await policyModule.enforceApiKeyPolicy(get("/x", key), null);
-  const principalId = policy.apiKeyInfo!.id;
+  assert.ok(policy.apiKeyInfo);
+  const principalId = policy.apiKeyInfo.id;
   const { handle } = await lifecycle.produce(principalId, {
     derivation,
     durationSeconds: 10,
@@ -116,7 +128,7 @@ test("consumer route resolves a produced handle for its own API key and paginate
     { isRemoteAccessEnabled: () => true, lifecycle }
   );
   assert.equal(response.status, 200);
-  const body = await response.json();
+  const body = frameResponse.parse(await response.json());
   assert.equal(body.variant, "preview");
   assert.equal(body.frames.length, 2);
   const limited = await route.handleVideoBridgeDrilldownConsumerRequest(
@@ -124,7 +136,7 @@ test("consumer route resolves a produced handle for its own API key and paginate
     { isRemoteAccessEnabled: () => true, lifecycle }
   );
   assert.equal(limited.status, 200);
-  assert.equal((await limited.json()).frames.length, 1);
+  assert.equal(frameResponse.parse(await limited.json()).frames.length, 1);
   const ambiguous = await route.handleVideoBridgeDrilldownConsumerRequest(
     get(`/api/v1/video-bridge/drilldown?handle=${handle}&limit=1&frames=2`, key),
     { isRemoteAccessEnabled: () => true, lifecycle }
@@ -142,7 +154,8 @@ test("consumer route denies a different API key's handle with the same 404 as a 
   const lifecycle = newLifecycle();
   const policyModule = await import("../../src/shared/utils/apiKeyPolicy.ts");
   const ownerPolicy = await policyModule.enforceApiKeyPolicy(get("/x", ownerKey), null);
-  const { handle } = await lifecycle.produce(ownerPolicy.apiKeyInfo!.id, {
+  assert.ok(ownerPolicy.apiKeyInfo);
+  const { handle } = await lifecycle.produce(ownerPolicy.apiKeyInfo.id, {
     derivation,
     durationSeconds: 10,
     frames: [{ dataUri: await jpegDataUri(320, 180), timestampSeconds: 1 }],
@@ -179,7 +192,8 @@ test("consumer applies the video endpoint policy to both aliases and honors chan
   const lifecycle = newLifecycle();
   const { enforceApiKeyPolicy } = await import("../../src/shared/utils/apiKeyPolicy.ts");
   const policy = await enforceApiKeyPolicy(get("/x", key), null);
-  const principalId = policy.apiKeyInfo!.id;
+  assert.ok(policy.apiKeyInfo);
+  const principalId = policy.apiKeyInfo.id;
   const { handle } = await lifecycle.produce(principalId, {
     derivation,
     durationSeconds: 10,
@@ -216,7 +230,8 @@ test("consumer route deletes an owner's handle and it becomes unresolvable after
   const lifecycle = newLifecycle();
   const policyModule = await import("../../src/shared/utils/apiKeyPolicy.ts");
   const policy = await policyModule.enforceApiKeyPolicy(get("/x", key), null);
-  const { handle } = await lifecycle.produce(policy.apiKeyInfo!.id, {
+  assert.ok(policy.apiKeyInfo);
+  const { handle } = await lifecycle.produce(policy.apiKeyInfo.id, {
     derivation,
     durationSeconds: 10,
     frames: [{ dataUri: await jpegDataUri(320, 180), timestampSeconds: 1 }],
