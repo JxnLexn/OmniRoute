@@ -1,8 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import pkg from "../../package.json" with { type: "json" };
 
 // The dev server runs Next's bundler in-process via `node scripts/dev/run-next.mjs`.
 // `--max-old-space-size` can only be set at process startup (not from inside the
@@ -11,11 +9,8 @@ import { fileURLToPath } from "node:url";
 // OOMs while compiling heavy dashboard routes (e.g. /dashboard/providers, which
 // pulls monaco / recharts / @lobehub/icons / xyflow / mermaid). The unit test
 // suite already runs with 8192; the dev server must match.
-const here = path.dirname(fileURLToPath(import.meta.url));
-const pkg = JSON.parse(fs.readFileSync(path.resolve(here, "../../package.json"), "utf8"));
-
 test("dev script raises the Node heap limit (matches the test suite's 8192)", () => {
-  const dev = pkg.scripts?.dev ?? "";
+  const dev = pkg.scripts.dev;
   assert.match(
     dev,
     /node\s+--max-old-space-size=8192\b/,
