@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 import { cleanupTempDataDir } from "../_setup/tempDataDir.ts";
 
 const TEST_DATA_DIR = fs.mkdtempSync(
@@ -16,6 +17,15 @@ const { POST } = await import("../../src/app/api/v1/search/route.ts");
 
 test.after(() => cleanupTempDataDir(TEST_DATA_DIR));
 
+const searchError = z.object({ error: z.object({ message: z.string() }) });
+
+async function assertBlockedResponse(response: unknown) {
+  assert.ok(response instanceof Response);
+  assert.equal(response.status, 403);
+  const data = searchError.parse(await response.json());
+  assert.match(data.error.message, /blocked by security policy/i);
+}
+
 test("POST /v1/search rejects blocked search provider requested via alias (kimi-search via moonshot) with 403 (#20276)", async () => {
   await updateSettings({ blockedProviders: ["kimi-search"] });
 
@@ -25,10 +35,7 @@ test("POST /v1/search rejects blocked search provider requested via alias (kimi-
     body: JSON.stringify({ query: "test query", provider: "moonshot" }),
   });
 
-  const response = await POST(req);
-  assert.equal(response.status, 403);
-  const data = await response.json();
-  assert.match(data.error.message, /blocked by security policy/i);
+  await assertBlockedResponse(await POST(req));
 });
 
 test("POST /v1/search rejects blocked search provider requested via shorthand alias (x-search via x) with 403 (#20276)", async () => {
@@ -40,8 +47,5 @@ test("POST /v1/search rejects blocked search provider requested via shorthand al
     body: JSON.stringify({ query: "test query", provider: "x" }),
   });
 
-  const response = await POST(req);
-  assert.equal(response.status, 403);
-  const data = await response.json();
-  assert.match(data.error.message, /blocked by security policy/i);
+  await assertBlockedResponse(await POST(req));
 });
