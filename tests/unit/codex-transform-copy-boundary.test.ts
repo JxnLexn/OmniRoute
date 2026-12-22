@@ -100,3 +100,23 @@ test("Codex translated requests never write to a deep-frozen caller body", () =>
   assert.equal(input[2].output?.[0].type, "input_text");
   assert.equal((output.tools as Array<{ strict?: boolean }>)[0].strict, false);
 });
+
+test("invalid request bodies yield independent empty records without array or string indices", () => {
+  for (const input of [null, undefined, "prompt", 42, [{ role: "user" }]]) {
+    const copy = copyCodexRequestForMutation(input);
+    assert.deepEqual(copy, {});
+    copy.model = "local";
+    assert.deepEqual(copyCodexRequestForMutation(input), {});
+  }
+});
+
+test("editing a copied tool schema preserves the original and the scalar tool choice", () => {
+  const tools = [{ type: "function", name: "lookup", parameters: { required: ["city"] } }];
+  const copy = copyCodexRequestForMutation({ tools, tool_choice: "auto" });
+  const copiedTools = copy.tools as typeof tools;
+  copiedTools[0].parameters.required.push("country");
+
+  assert.deepEqual(tools[0].parameters.required, ["city"]);
+  assert.equal(copy.tool_choice, "auto");
+  assert.equal(Object.hasOwn(copy, "reasoning"), false);
+});
