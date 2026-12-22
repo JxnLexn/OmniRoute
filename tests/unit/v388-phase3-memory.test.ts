@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import en from "../../src/i18n/messages/en.json" with { type: "json" };
+import pt from "../../src/i18n/messages/pt-BR.json" with { type: "json" };
+
 // Regression guards for v3.8.8 Memory screen fixes (Phase 3).
 const root = join(import.meta.dirname, "../..");
 const read = (p: string) => readFileSync(join(root, p), "utf8");
-const en = JSON.parse(read("src/i18n/messages/en.json"));
-const pt = JSON.parse(read("src/i18n/messages/pt-BR.json"));
 
 test("memory: health auto-checks on mount + 30s polling", () => {
   const src = read("src/app/(dashboard)/dashboard/memory/components/tabs/MemoriesTab.tsx");
