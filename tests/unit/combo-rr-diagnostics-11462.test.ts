@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-combo-rr-diag-11462-"));
 const ORIGINAL_DATA_DIR = process.env.DATA_DIR;
@@ -66,11 +67,17 @@ test(
     });
 
     assert.equal(result.status, 503);
-    const body = await result.json();
-    assert.equal(body.error.message, "Maximum combo retry limit reached");
-    assert.ok(body.diagnostics, "round-robin 503 should carry a diagnostics field");
-    assert.ok(typeof body.diagnostics.poolSize === "number");
-    assert.ok(Array.isArray(body.diagnostics.attemptOrder));
-    assert.ok(typeof body.diagnostics.terminalReason === "string");
+    const retryFailure = z.object({
+      error: z.object({ message: z.literal("Maximum combo retry limit reached") }),
+      diagnostics: z.object({
+        poolSize: z.number().int().nonnegative(),
+        attemptOrder: z.array(z.object({ provider: z.string(), model: z.string() })),
+        excluded: z.array(
+          z.object({ provider: z.string(), model: z.string().optional(), reason: z.string() })
+        ),
+        terminalReason: z.string(),
+      }),
+    });
+    retryFailure.parse(await result.json());
   }
 );
