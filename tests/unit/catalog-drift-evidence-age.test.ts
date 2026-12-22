@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
+
+import ledger from "../../config/quality/free-catalog-evidence.json" with { type: "json" };
 
 globalThis.fetch = () => {
   throw new Error("network access in tests");
@@ -85,7 +87,7 @@ test("the 30-day boundary is fresh", () => {
   assert.equal(report.summary.tokenWeightedMedianAgeDays, 30);
 });
 
-test("cli never fails the build", (t) => {
+test("cli never fails the build", (t: TestContext) => {
   mkdirSync("_artifacts", { recursive: true });
   const dir = mkdtempSync("_artifacts/catalog-drift-evidence-age-");
   t.after(() => rmSync(dir, { recursive: true }));
@@ -110,17 +112,21 @@ test("cli never fails the build", (t) => {
     );
     assert.equal(result.status, 0, result.stderr);
     assert.match(readFileSync(markdown, "utf8"), /# Free-tier evidence age/);
-    return JSON.parse(readFileSync(json, "utf8"));
+    const report: unknown = JSON.parse(readFileSync(json, "utf8"));
+    assert.ok(report && typeof report === "object" && "today" in report && "summary" in report);
+    const { summary } = report;
+    assert.ok(summary && typeof summary === "object" && "missing" in summary && "fresh" in summary);
+    assert.ok(typeof summary.missing === "number");
+    return { today: report.today, missing: summary.missing, fresh: summary.fresh };
   };
 
   // The shipped evidence file: whatever its coverage, the report never fails.
   assert.equal(runCli([]).today, today);
 
   // An evidence file without records: every pool with value is missing, and the exit code stays 0.
-  const ledger = JSON.parse(readFileSync("config/quality/free-catalog-evidence.json", "utf8"));
   const empty = join(dir, "evidence.empty.json");
   writeFileSync(empty, JSON.stringify({ ...ledger, evidence: [] }));
   const report = runCli(["--evidence", empty]);
-  assert.ok(report.summary.missing > 0);
-  assert.equal(report.summary.fresh, 0);
+  assert.ok(report.missing > 0);
+  assert.equal(report.fresh, 0);
 });
