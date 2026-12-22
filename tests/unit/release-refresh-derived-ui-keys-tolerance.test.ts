@@ -4,8 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 
+import { z } from "zod";
+
 import * as refresh from "../../scripts/release/refresh-derived.mjs";
 
+const fixtureCatalog = z.record(z.string(), z.string());
 const AZ = "src/i18n/messages/az.json";
 const ES = "src/i18n/messages/es.json";
 const syncUiKeysUrl = new URL("../../scripts/i18n/sync-ui-keys.mjs", import.meta.url).href;
@@ -69,7 +72,7 @@ export function syncUiKeys(options) {
   return { read, run };
 }
 
-test("nightly keeps 24,154 translations and reports two omissions across locale files", async (t) => {
+test("nightly keeps 24,154 translations and reports two omissions across locale files", async (t: TestContext) => {
   const { run, read } = fixture(t, 12_078, 1, ["az", "es"]);
   const { result, step, exitCode } = await run("nightly");
 
@@ -85,7 +88,7 @@ test("nightly keeps 24,154 translations and reports two omissions across locale 
     assert.match(label, /translation/i);
     assert.match(detail, /\b1\b.*left out.*next run retries/);
     const content = read(file);
-    const catalog = JSON.parse(content);
+    const catalog = fixtureCatalog.parse(JSON.parse(content));
     assert.equal(Object.keys(catalog).length, 12_077);
     assert.equal(catalog.key0, undefined);
     assert.doesNotMatch(content, /__MISSING__:/);
@@ -98,7 +101,7 @@ for (const { attempted, failed, limit, exitCode } of [
   { attempted: 2_001, failed: 11, limit: 11, exitCode: 0 },
   { attempted: 2_001, failed: 12, limit: 11, exitCode: 2 },
 ]) {
-  test(`nightly exits ${exitCode} with ${failed}/${attempted} failures and a limit of ${limit}`, async (t) => {
+  test(`nightly exits ${exitCode} with ${failed}/${attempted} failures and a limit of ${limit}`, async (t: TestContext) => {
     const { run } = fixture(t, attempted, failed);
     const result = await run("nightly");
 
@@ -118,7 +121,7 @@ for (const { attempted, failed, limit, exitCode } of [
   });
 }
 
-test("release fails on one translation error and retains the marker", async (t) => {
+test("release fails on one translation error and retains the marker", async (t: TestContext) => {
   const { run, read } = fixture(t, 2, 1);
   const { result, step, exitCode } = await run("release");
 
@@ -129,5 +132,6 @@ test("release fails on one translation error and retains the marker", async (t) 
     /1 value\(s\) failed to translate and were left as __MISSING__ markers/
   );
   assert.equal(result.manual.length, 0);
-  assert.equal(JSON.parse(read(AZ)).key0, "__MISSING__:0");
+  const catalog = fixtureCatalog.parse(JSON.parse(read(AZ)));
+  assert.equal(catalog.key0, "__MISSING__:0");
 });
