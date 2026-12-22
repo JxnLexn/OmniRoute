@@ -3,6 +3,18 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
+
+const analyticsSchema = z.object({
+  byModel: z.array(
+    z.object({
+      model: z.string().nullable(),
+      provider: z.string(),
+      requests: z.number(),
+      cachedInputTokens: z.number().nullish(),
+    })
+  ),
+});
 
 const TEST_DATA_DIR = fs.mkdtempSync(
   path.join(os.tmpdir(), "omniroute-usage-analytics-model-dedup-")
@@ -82,10 +94,10 @@ test("#7535: byModel must not list the same logical model twice under one raw/on
   assert.equal(normalizeModelName("z-ai/glm-5.2"), "glm-5.2");
 
   const response = await analyticsRoute.GET(makeRequest("http://localhost/api/usage/analytics"));
-  const body = await response.json();
+  const body = analyticsSchema.parse(await response.json());
 
   assert.equal(response.status, 200);
-  const glmEntries = body.byModel.filter((row: { model: string }) => row.model === "glm-5.2");
+  const glmEntries = body.byModel.filter((row) => row.model === "glm-5.2");
   assert.equal(
     glmEntries.length,
     1,
@@ -171,32 +183,17 @@ test("#20453: byModel retains separate per-provider rows for a shared model name
   );
 
   const response = await analyticsRoute.GET(makeRequest("http://localhost/api/usage/analytics"));
-  const body = await response.json();
+  const body = analyticsSchema.parse(await response.json());
 
   assert.equal(response.status, 200);
-  const sharedRows = body.byModel.filter(
-    (row: { model: string; provider: string; requests: number; cachedInputTokens?: number }) =>
-      row.model === "gpt-oss-120b"
-  );
+  const sharedRows = body.byModel.filter((row) => row.model === "gpt-oss-120b");
   assert.equal(
     sharedRows.length,
     3,
     `expected 3 per-provider rows for gpt-oss-120b, got ${sharedRows.length}: ${JSON.stringify(sharedRows)} (#20453)`
   );
 
-  const byProvider = new Map<
-    string,
-    { requests: number; cachedInputTokens?: number | null; cachedInputTokensComplete?: boolean }
-  >(
-    sharedRows.map(
-      (row: {
-        provider: string;
-        requests: number;
-        cachedInputTokens?: number | null;
-        cachedInputTokensComplete?: boolean;
-      }) => [row.provider, row]
-    )
-  );
+  const byProvider = new Map(sharedRows.map((row) => [row.provider, row]));
 
   assert.equal(byProvider.get("cloudflare-ai")?.requests, 106);
   assert.equal(byProvider.get("cloudflare-ai")?.cachedInputTokens, 1060);
@@ -205,10 +202,7 @@ test("#20453: byModel retains separate per-provider rows for a shared model name
   assert.equal(byProvider.get("cerebras")?.requests, 1);
   assert.equal(byProvider.get("cerebras")?.cachedInputTokens, 25);
 
-  const totalRequests = sharedRows.reduce(
-    (sum: number, row: { requests: number }) => sum + row.requests,
-    0
-  );
+  const totalRequests = sharedRows.reduce((sum, row) => sum + row.requests, 0);
   assert.equal(totalRequests, 109);
 });
 
@@ -246,17 +240,14 @@ test("#20453: a usage row with a NULL model keeps the analytics response alive",
   );
 
   const response = await analyticsRoute.GET(makeRequest("http://localhost/api/usage/analytics"));
-  const body = await response.json();
+  const body = analyticsSchema.parse(await response.json());
 
   assert.equal(
     response.status,
     200,
     `analytics must not fail on a NULL model: ${JSON.stringify(body)}`
   );
-  const nullModelRow = body.byModel.find(
-    (row: { model: string | null; provider: string }) =>
-      row.model === null && row.provider === "groq"
-  );
+  const nullModelRow = body.byModel.find((row) => row.model === null && row.provider === "groq");
   assert.ok(
     nullModelRow,
     `the NULL-model row must still be emitted: ${JSON.stringify(body.byModel)}`
@@ -264,8 +255,7 @@ test("#20453: a usage row with a NULL model keeps the analytics response alive",
   assert.equal(nullModelRow.requests, 1);
   assert.equal(nullModelRow.cachedInputTokens, 7);
   const sharedRow = body.byModel.find(
-    (row: { model: string | null; provider: string }) =>
-      row.model === "gpt-oss-120b" && row.provider === "groq"
+    (row) => row.model === "gpt-oss-120b" && row.provider === "groq"
   );
   assert.equal(sharedRow?.cachedInputTokens, 50);
 });
