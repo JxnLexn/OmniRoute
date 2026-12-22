@@ -53,6 +53,35 @@ describe("devin-cli protobuf wire helpers", () => {
     assert.equal(new TextDecoder().decode(fields[1].bytes!), "Pro");
   });
 
+  it("skips fixed64 and fixed32 fields without losing adjacent quota fields", () => {
+    const wire = new Uint8Array([
+      ...varintField(1, 150),
+      0x11,
+      ...Array(8).fill(0xff),
+      0x1d,
+      ...Array(4).fill(0xff),
+      ...varintField(4, 0),
+    ]);
+    assert.deepEqual(decodeProtoFields(wire), [
+      { field: 1, varint: 150, bytes: null },
+      { field: 4, varint: 0, bytes: null },
+    ]);
+  });
+
+  it("rejects incomplete or unsupported fields instead of returning a partial quota", () => {
+    for (const tail of [
+      [0x80], // unfinished tag
+      [0x10, 0x80], // unfinished varint
+      [0x12, 0x80], // unfinished length
+      [0x11, ...Array(7).fill(0)], // short fixed64
+      [0x15, ...Array(3).fill(0)], // short fixed32
+      [0x16], // unknown wire type
+    ]) {
+      const wire = new Uint8Array([...varintField(1, 90), ...tail]);
+      assert.equal(decodeProtoFields(wire), null, JSON.stringify(tail));
+    }
+  });
+
   it("returns null on malformed input (truncated length-delimited field)", () => {
     // Field 1, wire 2, length 200 — but only 3 bytes follow.
     const malformed = new Uint8Array([0x0a, 0xc8, 0x01, 0x01, 0x02, 0x03]);
