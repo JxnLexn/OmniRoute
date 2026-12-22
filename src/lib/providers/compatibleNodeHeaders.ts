@@ -14,9 +14,10 @@ function headersByName(raw: unknown) {
   );
 }
 
-function overrideNames(data: ProviderData): Set<string> {
+function overrideNames(data: ProviderData): ReadonlySet<unknown> {
   const names = data.customHeaderOverrideNames;
-  return new Set(Array.isArray(names) ? names : []);
+  const entries: readonly unknown[] = Array.isArray(names) ? names : [];
+  return new Set(entries);
 }
 
 export function trackCompatibleHeaderOverrides(
@@ -30,7 +31,7 @@ export function trackCompatibleHeaderOverrides(
 
   const previous = headersByName(existing.customHeaders);
   const overrides = overrideNames(existing);
-  const names = [];
+  const names: string[] = [];
   for (const [key, [, value]] of headersByName(updated.customHeaders)) {
     // Forms can echo stored headers with an unrelated edit. Keep their existing origin.
     if (overrides.has(key) || previous.get(key)?.[1] !== value) names.push(key);
@@ -46,7 +47,7 @@ export function syncCompatibleHeaders(
   const previous = headersByName(previousNodeHeaders);
   const effective = headersByName(nextNodeHeaders);
   const overrides = overrideNames(data);
-  const names = [];
+  const names: string[] = [];
   for (const [key, header] of headersByName(data.customHeaders)) {
     // Legacy copies matching the old node value are inherited. Connection storage trims values.
     if (!overrides.has(key) && previous.get(key)?.[1].trim() === header[1].trim()) continue;
