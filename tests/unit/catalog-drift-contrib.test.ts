@@ -5,6 +5,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { load } from "js-yaml";
+import { z } from "zod";
+
+import manifest from "../../package.json" with { type: "json" };
 
 globalThis.fetch = () => {
   throw new Error("network access in tests");
@@ -29,24 +32,26 @@ const quotaRow = FREE_MODEL_BUDGETS.find(
 );
 assert.ok(quotaRow);
 
-type FormField = {
-  id: string;
-  type: string;
-  attributes: {
-    description?: string;
-    placeholder?: string;
-    options?: (string | { label: string; required?: boolean })[];
-  };
-  validations?: { required?: boolean };
-};
+const issueForm = z.object({
+  name: z.string(),
+  title: z.string(),
+  labels: z.array(z.string()),
+  body: z.array(
+    z.object({
+      id: z.string(),
+      type: z.string(),
+      attributes: z.object({
+        description: z.string().optional(),
+        placeholder: z.string().optional(),
+        options: z.array(z.unknown()).optional(),
+      }),
+      validations: z.object({ required: z.boolean().optional() }).optional(),
+    })
+  ),
+});
 
 test("the issue form parses and asks for an official source and a quote", () => {
-  const form = load(readFileSync(formPath, "utf8")) as {
-    name: string;
-    title: string;
-    labels: string[];
-    body: FormField[];
-  };
+  const form = issueForm.parse(load(readFileSync(formPath, "utf8")));
   assert.equal(form.name, "Free plan changed");
   assert.equal(form.title, "free-tier: ");
   assert.deepEqual(form.labels, ["free-tier-report"]);
@@ -104,9 +109,8 @@ test("CONTRIBUTING has the 10-minute guide with runnable commands", () => {
   assert.match(section, /npm run check:free-catalog-evidence/);
   assert.match(section, /scripts\/quality\/catalog-drift\/manifest\.json/);
   assert.match(section, /do not change\s+`backs` to hide it/);
-  const { scripts } = JSON.parse(readFileSync(new URL("package.json", root), "utf8"));
   for (const [, name] of section.matchAll(/\bnpm run ([\w:-]+)/g)) {
-    assert.ok(Object.hasOwn(scripts, name), `Missing npm script ${name}`);
+    assert.ok(Object.hasOwn(manifest.scripts, name), `Missing npm script ${name}`);
   }
 });
 
@@ -157,7 +161,16 @@ test("the evidence command finds a model by its full ID and prints one JSON reco
   );
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
-  const entry = JSON.parse(result.stdout);
+  const entry = z
+    .object({
+      provider: z.string(),
+      modelId: z.string(),
+      sourceUrl: z.string(),
+      sourceType: z.string(),
+      checkedAt: z.string(),
+      catalogHash: z.string(),
+    })
+    .parse(JSON.parse(result.stdout));
   assert.equal(entry.provider, quotaRow.provider);
   assert.equal(entry.modelId, quotaRow.modelId);
   assert.equal(entry.sourceUrl, sourceUrl);
