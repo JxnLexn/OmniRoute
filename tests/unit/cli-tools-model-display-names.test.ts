@@ -10,6 +10,22 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { SignJWT } from "jose";
+import { z } from "zod";
+
+const modelEntry = z.looseObject({ id: z.string(), name: z.string() });
+const crushConfig = z.object({
+  providers: z.object({
+    omniroute: z.object({
+      models: z.array(modelEntry.extend({ context_window: z.number() })),
+    }),
+  }),
+});
+const openclawConfig = z.object({
+  agents: z.object({ defaults: z.object({ model: z.object({ primary: z.string() }) }) }),
+  models: z.object({
+    providers: z.object({ omniroute: z.object({ models: z.array(modelEntry) }) }),
+  }),
+});
 
 const TEST_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "omr-cli-model-names-"));
 const TEST_HOME = path.join(TEST_ROOT, "home");
@@ -89,7 +105,7 @@ test("crush POST writes a readable name and keeps the model id", async () => {
   assert.equal(res.status, 200);
   const configPath =
     getCliPrimaryConfigPath("crush") ?? path.join(TEST_HOME, ".config", "crush", "crush.json");
-  const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+  const config = crushConfig.parse(JSON.parse(fs.readFileSync(configPath, "utf8")));
   const [entry] = config.providers.omniroute.models;
   assert.equal(entry.id, "glm/glm-5.3-flash");
   assert.equal(entry.name, "OmniRoute: GLM 5.3 Flash");
@@ -103,8 +119,9 @@ test("openclaw POST writes a readable name and keeps the model id and primary mo
     "ai21/jamba-large-1.7"
   );
   assert.equal(res.status, 200);
-  const configPath = getCliPrimaryConfigPath("openclaw") as string;
-  const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+  const configPath = getCliPrimaryConfigPath("openclaw");
+  assert.ok(configPath);
+  const config = openclawConfig.parse(JSON.parse(fs.readFileSync(configPath, "utf8")));
   assert.equal(config.agents.defaults.model.primary, "omniroute/ai21/jamba-large-1.7");
   assert.deepEqual(config.models.providers.omniroute.models, [
     { id: "ai21/jamba-large-1.7", name: "Jamba Large 1.7" },
