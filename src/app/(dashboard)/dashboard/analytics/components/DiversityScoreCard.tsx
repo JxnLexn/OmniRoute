@@ -39,7 +39,7 @@ export default function DiversityScoreCard() {
         if (!cancelled) {
           setData(json);
         }
-      } catch (error) {
+      } catch (error: unknown) {
         console.error(error);
       } finally {
         if (!cancelled) {
