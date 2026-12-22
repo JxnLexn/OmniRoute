@@ -18,7 +18,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
+import { QuotaPoolSchema } from "@/lib/quota/dimensions";
 import { makeManagementSessionRequest } from "../helpers/managementSession.ts";
+
+const pool = QuotaPoolSchema.pick({ id: true, name: true, connectionId: true });
+const poolResponse = z.object({ pool });
+const poolListResponse = z.object({ pools: z.array(pool) });
+const errorResponse = z.object({ error: z.object({ message: z.string().min(1) }) });
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-quota-pools-crud-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -75,8 +82,8 @@ test("POST /api/quota/pools with auth + invalid body → 400", async () => {
   });
   const res = await poolsRoute.POST(req);
   assert.equal(res.status, 400);
-  const body = await res.json();
-  assert.ok(body.error?.message, "Should have error message");
+  const body: unknown = await res.json();
+  errorResponse.parse(body);
   // Hard Rule #12: no stack trace in error response
   assert.doesNotMatch(JSON.stringify(body), /\s+at\s+\//, "No stack trace in 400 response");
 });
@@ -92,7 +99,7 @@ test("POST /api/quota/pools with auth + valid body → 201 + pool returned", asy
   });
   const res = await poolsRoute.POST(req);
   assert.equal(res.status, 201);
-  const body = (await res.json()) as { pool: { id: string; name: string; connectionId: string } };
+  const body = poolResponse.parse(await res.json());
   assert.ok(body.pool.id, "Pool should have an id");
   assert.equal(body.pool.name, "Test Pool Alpha");
   assert.equal(body.pool.connectionId, "conn-test-1");
@@ -106,15 +113,9 @@ test("POST /api/quota/pools → audit event logged", async () => {
   await poolsRoute.POST(req);
 
   // Verify audit event was recorded
-  const logs = compliance.getAuditLog({ action: "quota.pool.created", limit: 10 });
-  const events = Array.isArray(logs) ? logs : [];
+  const events = compliance.getAuditLog({ action: "quota.pool.created", limit: 10 });
   assert.ok(events.length >= 1, "Should have at least one quota.pool.created audit event");
-  const evt = events.find(
-    (e) =>
-      typeof e === "object" &&
-      e !== null &&
-      (e as Record<string, unknown>).action === "quota.pool.created"
-  );
+  const evt = events.find((e) => e.action === "quota.pool.created");
   assert.ok(evt, "quota.pool.created audit event must be present");
 });
 
@@ -130,15 +131,14 @@ test("GET /api/quota/pools returns list including created pool", async () => {
   });
   const createRes = await poolsRoute.POST(createReq);
   assert.equal(createRes.status, 201);
-  const created = (await createRes.json()) as { pool: { id: string } };
+  const created = poolResponse.parse(await createRes.json());
   const poolId = created.pool.id;
 
   // Now list all pools
   const listReq = await makeManagementSessionRequest("http://localhost/api/quota/pools");
   const listRes = await poolsRoute.GET(listReq);
   assert.equal(listRes.status, 200);
-  const body = (await listRes.json()) as { pools: Array<{ id: string; name: string }> };
-  assert.ok(Array.isArray(body.pools), "pools should be an array");
+  const body = poolListResponse.parse(await listRes.json());
   const found = body.pools.find((p) => p.id === poolId);
   assert.ok(found, `Pool ${poolId} should be in the list`);
   assert.equal(found?.name, "List Test Pool");
@@ -155,14 +155,14 @@ test("GET /api/quota/pools/[id] → 200 with pool detail", async () => {
     body: { connectionId: "conn-detail", name: "Detail Pool" },
   });
   const createRes = await poolsRoute.POST(createReq);
-  const created = (await createRes.json()) as { pool: { id: string } };
+  const created = poolResponse.parse(await createRes.json());
   const poolId = created.pool.id;
 
   // Fetch by ID
   const getReq = await makeManagementSessionRequest(`http://localhost/api/quota/pools/${poolId}`);
   const getRes = await poolIdRoute.GET(getReq, { params: Promise.resolve({ id: poolId }) });
   assert.equal(getRes.status, 200);
-  const body = (await getRes.json()) as { pool: { id: string; name: string } };
+  const body = poolResponse.parse(await getRes.json());
   assert.equal(body.pool.id, poolId);
   assert.equal(body.pool.name, "Detail Pool");
 });
@@ -175,8 +175,8 @@ test("GET /api/quota/pools/[id] with nonexistent id → 404", async () => {
     params: Promise.resolve({ id: "does-not-exist" }),
   });
   assert.equal(getRes.status, 404);
-  const body = await getRes.json();
-  assert.ok(body.error?.message, "Should have error message");
+  const body: unknown = await getRes.json();
+  errorResponse.parse(body);
   // Hard Rule #12
   assert.doesNotMatch(JSON.stringify(body), /\s+at\s+\//, "No stack trace in 404 response");
 });
@@ -192,7 +192,7 @@ test("PATCH /api/quota/pools/[id] → 200 updated + audit event", async () => {
     body: { connectionId: "conn-patch", name: "Original Name" },
   });
   const createRes = await poolsRoute.POST(createReq);
-  const created = (await createRes.json()) as { pool: { id: string } };
+  const created = poolResponse.parse(await createRes.json());
   const poolId = created.pool.id;
 
   // Patch
@@ -207,19 +207,12 @@ test("PATCH /api/quota/pools/[id] → 200 updated + audit event", async () => {
     params: Promise.resolve({ id: poolId }),
   });
   assert.equal(patchRes.status, 200);
-  const body = (await patchRes.json()) as { pool: { name: string } };
+  const body = poolResponse.parse(await patchRes.json());
   assert.equal(body.pool.name, "Updated Name");
 
   // Audit event
-  const logs = compliance.getAuditLog({ action: "quota.pool.updated", limit: 10 });
-  const events = Array.isArray(logs) ? logs : [];
-  const evt = events.find(
-    (e) =>
-      typeof e === "object" &&
-      e !== null &&
-      (e as Record<string, unknown>).action === "quota.pool.updated" &&
-      (e as Record<string, unknown>).target === poolId
-  );
+  const events = compliance.getAuditLog({ action: "quota.pool.updated", limit: 10 });
+  const evt = events.find((e) => e.action === "quota.pool.updated" && e.target === poolId);
   assert.ok(evt, "quota.pool.updated audit event must be present with correct target");
 });
 
@@ -245,7 +238,7 @@ test("DELETE /api/quota/pools/[id] → 204 + audit event; subsequent GET → 404
     body: { connectionId: "conn-delete", name: "Delete Me" },
   });
   const createRes = await poolsRoute.POST(createReq);
-  const created = (await createRes.json()) as { pool: { id: string } };
+  const created = poolResponse.parse(await createRes.json());
   const poolId = created.pool.id;
 
   // Delete
@@ -259,15 +252,8 @@ test("DELETE /api/quota/pools/[id] → 204 + audit event; subsequent GET → 404
   assert.equal(deleteRes.status, 204);
 
   // Audit event
-  const logs = compliance.getAuditLog({ action: "quota.pool.deleted", limit: 10 });
-  const events = Array.isArray(logs) ? logs : [];
-  const evt = events.find(
-    (e) =>
-      typeof e === "object" &&
-      e !== null &&
-      (e as Record<string, unknown>).action === "quota.pool.deleted" &&
-      (e as Record<string, unknown>).target === poolId
-  );
+  const events = compliance.getAuditLog({ action: "quota.pool.deleted", limit: 10 });
+  const evt = events.find((e) => e.action === "quota.pool.deleted" && e.target === poolId);
   assert.ok(evt, "quota.pool.deleted audit event must be present");
 
   // Subsequent GET → 404
