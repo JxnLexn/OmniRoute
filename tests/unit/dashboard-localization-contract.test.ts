@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import messages from "../../src/i18n/messages/vi.json" with { type: "json" };
+
 function readSource(path: string): string {
   return readFileSync(path, "utf8");
 }
@@ -76,7 +78,6 @@ test("budget management does not expose deferred English-only states", () => {
 
 test("feature-flag descriptions are localized without changing flag values", () => {
   const card = readSource("src/app/(dashboard)/dashboard/settings/components/FeatureFlagCard.tsx");
-  const messages = JSON.parse(readSource("src/i18n/messages/vi.json"));
   assert.match(card, /enumValues\.\$\{val\}/);
   assert.ok(messages.featureFlags.definitions.REQUIRE_API_KEY.description.includes("khóa API"));
   assert.ok(
@@ -115,7 +116,6 @@ test("no-auth provider controls contain no raw English headings", () => {
 });
 
 test("Vietnamese navigation preserves engine and product names", () => {
-  const messages = JSON.parse(readSource("src/i18n/messages/vi.json"));
   assert.equal(messages.sidebar.contextLite, "Lite");
   assert.equal(messages.sidebar.contextAggressive, "Aggressive");
   assert.equal(messages.sidebar.contextHeadroom, "Headroom");
