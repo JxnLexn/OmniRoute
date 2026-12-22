@@ -37,6 +37,10 @@ test.after(() => {
   }
 });
 
+function assertPublicError(body: unknown, error: { message: string; code: string; type: string }) {
+  assert.deepEqual(body, { error });
+}
+
 for (const { label, contentType, payload, code } of [
   {
     label: "malformed SSE",
@@ -117,10 +121,8 @@ for (const { label, contentType, payload, code } of [
       text,
       /synthetic-private|private-provider|private-header-id|srv\/private|provider\.ts|at read|session_id/
     );
-    const body = JSON.parse(text);
-    assert.deepEqual(body, {
-      error: { message: result.result.error, code, type: code },
-    });
+    assert.ok(typeof result.result.error === "string");
+    assertPublicError(JSON.parse(text), { message: result.result.error, code, type: code });
   });
 }
 
@@ -133,8 +135,10 @@ test("unrecognized provider identifiers still fall back without exposing private
     const result = createErrorResult(502, "Provider failed", null, identifier, identifier);
     assert.equal(result.errorCode, identifier, "internal classification must remain unchanged");
     assert.equal(result.response.status, 502);
-    assert.deepEqual(await result.response.json(), {
-      error: { message: "Provider failed", code: "bad_gateway", type: "server_error" },
+    assertPublicError(await result.response.json(), {
+      message: "Provider failed",
+      code: "bad_gateway",
+      type: "server_error",
     });
   }
   assert.deepEqual(buildErrorBody(502, "Provider failed"), {
@@ -151,8 +155,10 @@ test("existing public safety codes keep their original code, type, and status", 
   for (const code of ["cyber_policy", "content_policy_violation"]) {
     const result = createErrorResult(403, "Request refused", null, code, "invalid_request_error");
     assert.equal(result.response.status, 403);
-    assert.deepEqual(await result.response.json(), {
-      error: { message: "Request refused", code, type: "invalid_request_error" },
+    assertPublicError(await result.response.json(), {
+      message: "Request refused",
+      code,
+      type: "invalid_request_error",
     });
   }
 });
