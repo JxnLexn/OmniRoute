@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-exhaustion-code-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -21,8 +22,12 @@ test.after(() => {
   fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
 });
 
-const exhaust = (code?: string | null) =>
-  handleNoCredentials(
+const errorBody = z.object({
+  error: z.object({ code: z.string(), message: z.string() }),
+});
+
+async function exhaust(code?: string) {
+  const response = handleNoCredentials(
     { allRateLimited: false },
     "conn-1",
     "gemini-web",
@@ -35,17 +40,19 @@ const exhaust = (code?: string | null) =>
     null,
     code
   );
+  assert.ok(response instanceof Response);
+  assert.equal(response.status, 401);
+  return errorBody.parse(await response.json());
+}
 
 test("credential exhaustion keeps the upstream error code", async () => {
-  const res = exhaust("gemini_web_signed_out") as Response;
-  assert.equal(res.status, 401);
-  const body = await res.json();
+  const body = await exhaust("gemini_web_signed_out");
   assert.equal(body.error.code, "gemini_web_signed_out");
   assert.match(body.error.message, /signed out/);
 });
 
 test("without an upstream code the status default is unchanged", async () => {
-  const body = await (exhaust(undefined) as Response).json();
+  const body = await exhaust();
   assert.equal(body.error.code, "invalid_api_key");
 });
 
