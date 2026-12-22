@@ -105,7 +105,8 @@ test("delegação válida → 201 com o task_id do hub; requirements derivados d
   await new Promise<void>((resolve) => {
     const server = createServer((req, res) => {
       let raw = "";
-      req.on("data", (c) => (raw += c));
+      req.setEncoding("utf8");
+      req.on("data", (chunk: string) => (raw += chunk));
       req.on("end", () => {
         bodies.push(JSON.parse(raw));
         res.writeHead(201, { "content-type": "application/json" });
@@ -121,19 +122,13 @@ test("delegação válida → 201 com o task_id do hub; requirements derivados d
   });
   const res = await tasksRoute.POST(delegationRequest(VALID_BODY));
   assert.equal(res.status, 201);
-  const out = await res.json();
-  assert.equal(out.conductor_task_id, "t_delegada");
-  assert.equal(out.state, "submitted");
-  const sent = bodies[0] as {
-    repo: { url: string; base_ref: string };
-    spec: { prompt: string };
-    requirements: { cli: string; model: string };
-  };
-  assert.equal(sent.repo.url, "https://git.x/repo");
-  assert.equal(sent.repo.base_ref, "dev");
-  assert.equal(sent.spec.prompt, "adicione um README com a seção Sobre");
-  assert.equal(sent.requirements.cli, "claude", "skill conductor-cli-claude vira requirements.cli");
-  assert.equal(sent.requirements.model, "cc/claude-sonnet-5");
+  const out: unknown = await res.json();
+  assert.partialDeepStrictEqual(out, { conductor_task_id: "t_delegada", state: "submitted" });
+  assert.partialDeepStrictEqual(bodies[0], {
+    repo: { url: "https://git.x/repo", base_ref: "dev" },
+    spec: { prompt: "adicione um README com a seção Sobre" },
+    requirements: { cli: "claude", model: "cc/claude-sonnet-5" },
+  });
 });
 
 test("sem repo na metadata → 400 (delegação exige repo); skill não-conductor → 400", async (t) => {
