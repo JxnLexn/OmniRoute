@@ -3,10 +3,23 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { NextRequest } from "next/server";
+import { z } from "zod";
+
 import { APP_CONFIG } from "@/shared/constants/appConfig";
 
+const versionResponse = z.object({
+  channel: z.string(),
+  current: z.string(),
+  latest: z.string(),
+  installedVersion: z.string().nullable(),
+  updateAvailable: z.boolean(),
+  restartRequired: z.boolean(),
+});
+
 test("version check reads a replaced npm package while the previous build is still running", async (t) => {
-  const fixture = await mkdtemp(path.join(process.env.DATA_DIR!, "installed-version-"));
+  const dataDir = process.env.DATA_DIR;
+  assert.ok(dataDir, "DATA_DIR must point to the test data directory");
+  const fixture = await mkdtemp(path.join(dataDir, "installed-version-"));
   const originalDir = process.cwd();
   const packageDir = path.join(fixture, "node_modules", "omniroute");
   const runtimeDir = path.join(packageDir, "dist");
@@ -48,7 +61,7 @@ test("version check reads a replaced npm package while the previous build is sti
   const url = "http://localhost:20128/api/system/version";
   const before = await GET(new NextRequest(url));
   assert.equal(before.status, 200);
-  const beforeBody = await before.json();
+  const beforeBody = versionResponse.parse(await before.json());
   assert.equal(beforeBody.channel, "npm");
   assert.equal(beforeBody.updateAvailable, true);
   assert.equal(beforeBody.installedVersion, current);
@@ -60,7 +73,7 @@ test("version check reads a replaced npm package while the previous build is sti
 
   const after = await GET(new NextRequest(url));
   assert.equal(after.status, 200);
-  const body = await after.json();
+  const body = versionResponse.parse(await after.json());
   assert.equal(body.current, current);
   assert.equal(body.latest, latest);
   assert.equal(body.updateAvailable, false);
@@ -71,7 +84,7 @@ test("version check reads a replaced npm package while the previous build is sti
   await writeFile(path.join(packageDir, "package.json"), "{invalid");
   const fallback = await GET(new NextRequest(url));
   assert.equal(fallback.status, 200);
-  const fallbackBody = await fallback.json();
+  const fallbackBody = versionResponse.parse(await fallback.json());
   assert.equal(fallbackBody.current, current);
   assert.equal(fallbackBody.installedVersion, null);
   assert.equal(fallbackBody.restartRequired, false);
