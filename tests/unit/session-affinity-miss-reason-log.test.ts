@@ -42,15 +42,19 @@ test("a session key that gets no affinity target logs one reason code", async ()
     testStatus: "active",
   });
 
-  const creds = (await getProviderCredentials("openai", null, null, null, {
+  const creds: unknown = await getProviderCredentials("openai", null, null, null, {
     sessionKey: "synthetic-session-...ey-0001",
-  })) as Record<string, unknown>;
+  });
+  assert.ok(creds !== null && typeof creds === "object" && "connectionId" in creds);
   assert.ok(creds.connectionId, "routing itself still works without affinity");
 
   const text = await logWhen((t) => t.includes("synthetic-session-..."));
   const line = text.split("\n").find((l) => l.includes("synthetic-session-..."));
   assert.ok(line, "the miss is logged");
-  const record = JSON.parse(line);
+  const record: unknown = JSON.parse(line);
+  assert.ok(
+    record !== null && typeof record === "object" && "reason" in record && "level" in record
+  );
   assert.equal(record.reason, "affinity_disabled", "the session affinity TTL is 0 by default");
   assert.equal(record.level, 20, "one line per request must stay at debug, not info (30)");
 });
