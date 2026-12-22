@@ -18,6 +18,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-d1-discovery-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -61,20 +62,11 @@ test("2. every catalog entry has a non-empty string id, and display_name (if pre
     new Request("http://localhost/v1/models")
   );
   assert.equal(res.status, 200);
-  const body = await res.json();
-  assert.ok(Array.isArray(body.data), "response must carry a data array");
-  assert.ok(body.data.length > 0, "catalog must not be empty");
-  for (const entry of body.data) {
-    assert.equal(typeof entry.id, "string", `entry.id must be a string, got ${typeof entry.id}`);
-    assert.ok(entry.id.length > 0, "entry.id must not be an empty string");
-    if (Object.prototype.hasOwnProperty.call(entry, "display_name")) {
-      assert.equal(
-        typeof entry.display_name,
-        "string",
-        "display_name, when present, must be a string"
-      );
-    }
-  }
+  const entry = z.object({
+    id: z.string().min(1),
+    display_name: z.string().optional(),
+  });
+  z.object({ data: z.array(entry).nonempty() }).parse(await res.json());
 });
 
 test("3. stale-first: an expired 200 entry within the staleness window is served immediately, then refreshed in the background", async () => {
@@ -192,20 +184,19 @@ test("7. the 500 error path is sanitized — no stack trace or absolute source p
 
   const res = await v1ModelsCatalog.getUnifiedModelsResponse(request);
   assert.equal(res.status, 500);
-  const body = await res.json();
+  const errorResponse = z.object({
+    error: z.object({
+      message: z.string(),
+      type: z.literal("server_error"),
+      code: z.string().min(1),
+    }),
+  });
+  const { error } = errorResponse.parse(await res.json());
 
+  assert.ok(!error.message.includes("at /"), "error body must not leak a stack-trace-like path");
+  assert.ok(!error.message.includes("catalog.ts"), "error body must not leak the source file name");
   assert.ok(
-    !body.error.message.includes("at /"),
-    "error body must not leak a stack-trace-like path"
-  );
-  assert.ok(
-    !body.error.message.includes("catalog.ts"),
-    "error body must not leak the source file name"
-  );
-  assert.ok(
-    !body.error.message.includes("diegosouzapw"),
+    !error.message.includes("diegosouzapw"),
     "error body must not leak the local username/path"
   );
-  assert.equal(body.error.type, "server_error");
-  assert.ok(typeof body.error.code === "string" && body.error.code.length > 0);
 });
