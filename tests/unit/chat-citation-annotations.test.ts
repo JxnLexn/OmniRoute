@@ -80,3 +80,30 @@ test("a message without usable citations carries no annotations field", () => {
     assert.equal("annotations" in delta, false, JSON.stringify(annotations));
   }
 });
+
+test("an unparseable citation URL does not discard neighboring sources", () => {
+  const other = { type: "url_citation", url_citation: { url: "http://example.org/" } };
+  const annotations = [citation, { ...citation, url_citation: { url: "not a URL" } }, other];
+  const response = sanitizeOpenAIResponse(completion({ content: "Answer.", annotations }));
+  assert.deepEqual(response.choices[0].message.annotations, [citation, other]);
+});
+
+test("streamed citations retain zero offsets and omit invalid fields independently", () => {
+  const { url } = citation.url_citation;
+  const annotations = [
+    { ...citation, url_citation: { url, title: 42, start_index: 0, end_index: 2.5 } },
+    { ...citation, url_citation: { url, start_index: -1, end_index: 8 } },
+    {
+      ...citation,
+      url_citation: { url, start_index: "1", end_index: Number.MAX_SAFE_INTEGER + 1 },
+    },
+  ];
+  const response = sanitizeStreamingChunk(chunk({ annotations })) as {
+    choices: Array<{ delta: Record<string, unknown> }>;
+  };
+  assert.deepEqual(response.choices[0].delta.annotations, [
+    { type: "url_citation", url_citation: { url, start_index: 0 } },
+    { type: "url_citation", url_citation: { url, end_index: 8 } },
+    { type: "url_citation", url_citation: { url } },
+  ]);
+});
