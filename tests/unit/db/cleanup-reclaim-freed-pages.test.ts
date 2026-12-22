@@ -289,3 +289,31 @@ test("runScheduledCleanupPass(): the timers' code path defers on NONE instead of
     "the old blocking-VACUUM log line must be gone"
   );
 });
+
+test("INCREMENTAL: classifies driver lock signals without counting failed batches", async (t) => {
+  setAutoVacuum(2);
+  churnPages();
+  let failure: unknown;
+  t.mock.method(core.getDbInstance(), "exec", () => {
+    throw failure;
+  });
+  for (failure of [
+    { code: "SQLITE_BUSY_SNAPSHOT" },
+    { code: "SQLITE_LOCKED_SHAREDCACHE" },
+    { errcode: 5 },
+    { code: null, errcode: 6 },
+    { message: "database is locked" },
+    "SQLITE_BUSY",
+  ]) {
+    const result = await cleanup.reclaimFreedPages();
+    assert.equal(result.stopReason, "busy");
+    assert.equal(result.batches, 0);
+    assert.equal(result.error, undefined);
+  }
+
+  failure = Object.assign(new Error("disk failure"), { code: "SQLITE_IOERR", errcode: 5 });
+  const result = await cleanup.reclaimFreedPages();
+  assert.equal(result.stopReason, "error");
+  assert.equal(result.error, "disk failure");
+  assert.equal(result.batches, 0);
+});

@@ -107,14 +107,18 @@ function pauseBetweenBatches(lastBatchMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, delay));
 }
 
+const BUSY_MESSAGE = /database is locked|SQLITE_BUSY|SQLITE_LOCKED/i;
+
 function isBusyError(err: unknown): boolean {
-  const details = err as { code?: unknown; errcode?: unknown; message?: unknown } | null;
-  const code = details?.code ?? details?.errcode;
+  if (err === null || (typeof err !== "object" && typeof err !== "function")) {
+    return BUSY_MESSAGE.test(String(err));
+  }
+  const code: unknown = Reflect.get(err, "code") ?? Reflect.get(err, "errcode");
   // better-sqlite3 / bun:sqlite expose the symbolic code; node:sqlite exposes the numeric one.
   if (typeof code === "string" && /^SQLITE_(BUSY|LOCKED)/.test(code)) return true;
   if (code === 5 || code === 6) return true; // SQLITE_BUSY / SQLITE_LOCKED
-  const message = err instanceof Error ? err.message : String(details?.message ?? err);
-  return /database is locked|SQLITE_BUSY|SQLITE_LOCKED/i.test(message);
+  const message = err instanceof Error ? err.message : String(Reflect.get(err, "message") ?? err);
+  return BUSY_MESSAGE.test(message);
 }
 
 function checkpointQuietly(db: SqliteAdapter, mode: "PASSIVE"): void {
@@ -207,7 +211,7 @@ export async function reclaimFreedPages(
       // `exec`, not `pragma()`: incremental_vacuum is a stepping pragma that frees one
       // page per step, and bun:sqlite's `all()` stops after the first zero-column row.
       db.exec(`PRAGMA incremental_vacuum(${batchPages})`);
-    } catch (err) {
+    } catch (err: unknown) {
       if (isBusyError(err)) {
         stopReason = "busy";
       } else {
