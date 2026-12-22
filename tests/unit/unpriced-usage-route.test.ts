@@ -45,7 +45,10 @@ test("unpriced report rejects anonymous and inference-only keys, accepts managem
   keys.clearApiKeyCaches();
   const response = await GET(request(managementKey.key));
   assert.equal(response.status, 200);
-  const report = await response.json();
+  const report: unknown = await response.json();
+  assert.ok(
+    report !== null && typeof report === "object" && "policy" in report && "models" in report
+  );
   assert.equal(report.policy, "fail_closed");
   assert.deepEqual(report.models, []);
 
@@ -132,7 +135,7 @@ test("report failures return a fixed error without stack traces or storage paths
   try {
     const response = await GET(request(secret));
     assert.equal(response.status, 500);
-    const body = await response.json();
+    const body: unknown = await response.json();
     assert.deepEqual(body, { error: "Failed to build unpriced usage report" });
     assert.doesNotMatch(JSON.stringify(body), /at \/|storage\.sqlite|usage_history/);
   } finally {
