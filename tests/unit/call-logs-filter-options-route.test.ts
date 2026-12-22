@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 import { makeManagementSessionRequest } from "../helpers/managementSession.ts";
 
@@ -18,6 +19,12 @@ const core = await import("../../src/lib/db/core.ts");
 const settingsDb = await import("../../src/lib/db/settings.ts");
 const apiKeysDb = await import("../../src/lib/db/apiKeys.ts");
 const route = await import("../../src/app/api/usage/call-logs/filters/route.ts");
+
+const filterOptions = z.object({
+  providers: z.array(z.string()),
+  models: z.array(z.string()),
+  configuredKeys: z.array(z.strictObject({ id: z.string(), name: z.string() })),
+});
 
 async function enableManagementAuth() {
   process.env.INITIAL_PASSWORD = "filters-route-password";
@@ -63,12 +70,13 @@ test("filters route lists configured keys without traffic and never returns key 
     await makeManagementSessionRequest("http://localhost/api/usage/call-logs/filters")
   );
   assert.equal(res.status, 200);
-  const body = await res.json();
+  const raw: unknown = await res.json();
+  const body = filterOptions.parse(raw);
 
   assert.deepEqual(body.providers, ["codex"]);
   assert.deepEqual(body.models, ["gpt-5"]);
   assert.deepEqual(body.configuredKeys, [{ id: created.id, name: "Never Used" }]);
-  assert.equal(JSON.stringify(body).includes(created.key), false, "raw key must not leak");
+  assert.equal(JSON.stringify(raw).includes(created.key), false, "raw key must not leak");
 });
 
 test("filters route serves repeat requests from a short-lived snapshot", async () => {
@@ -78,12 +86,12 @@ test("filters route serves repeat requests from a short-lived snapshot", async (
        VALUES (@id, '2026-01-01T00:00:00.000Z', 'POST', '/v1/chat/completions', 200, 'm', @provider,
          'none')`
   );
-  const get = async () =>
-    (
-      await route.GET(
-        await makeManagementSessionRequest("http://localhost/api/usage/call-logs/filters")
-      )
-    ).json();
+  const get = async () => {
+    const response = await route.GET(
+      await makeManagementSessionRequest("http://localhost/api/usage/call-logs/filters")
+    );
+    return filterOptions.parse(await response.json());
+  };
 
   // An earlier test in this file may have primed the snapshot; the second call must
   // return exactly what the first one did, without re-scanning call_logs.
