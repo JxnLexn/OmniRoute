@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 import { resolveQwenTarget, runSetupQwenCommand } from "../../../bin/cli/commands/setup-qwen.mjs";
 
@@ -48,11 +49,12 @@ test("setup-qwen writes current V4 settings and only its dedicated env key", asy
     });
     assert.equal(code, 0);
 
-    const settings = JSON.parse(await fs.readFile(settingsPath, "utf8"));
-    assert.equal(settings.ui.theme, "dark");
-    assert.equal(Array.isArray(settings.modelProviders.openai), true);
-    assert.equal(settings.modelProviders.openai.length, 2);
-    assert.deepEqual(settings.modelProviders.openai[1], {
+    const settings: unknown = JSON.parse(await fs.readFile(settingsPath, "utf8"));
+    assert.partialDeepStrictEqual(settings, { ui: { theme: "dark" } });
+    const { openai } = z
+      .object({ modelProviders: z.object({ openai: z.array(z.unknown()).length(2) }) })
+      .parse(settings).modelProviders;
+    assert.deepEqual(openai[1], {
       id: "qwen/qwen3.8-max-preview",
       name: "qwen/qwen3.8-max-preview (OmniRoute)",
       envKey: "OMNIROUTE_API_KEY",

@@ -77,11 +77,12 @@ test("setup-gemini writes a merged private user config for a remote OmniRoute", 
     });
     assert.equal(code, 0);
 
-    const settings = JSON.parse(await fs.readFile(settingsPath, "utf8"));
-    assert.equal(settings.ui.theme, "dark");
-    assert.equal(settings.security.auth.useExternal, false);
-    assert.equal(settings.security.auth.selectedType, "gemini-api-key");
-    assert.equal(settings.model.name, "glm/glm-5.2");
+    const settings: unknown = JSON.parse(await fs.readFile(settingsPath, "utf8"));
+    assert.partialDeepStrictEqual(settings, {
+      ui: { theme: "dark" },
+      security: { auth: { useExternal: false, selectedType: "gemini-api-key" } },
+      model: { name: "glm/glm-5.2" },
+    });
     assert.equal(JSON.stringify(settings).includes("sk-gemini-dedicated"), false);
 
     const env = await fs.readFile(envPath, "utf8");
