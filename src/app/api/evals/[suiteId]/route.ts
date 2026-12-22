@@ -9,12 +9,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ suit
 
   try {
     const { suiteId } = await params;
-    const suite = getSuite(suiteId);
+    const suite: unknown = getSuite(suiteId);
     if (!suite) {
       return NextResponse.json({ error: `Suite not found: ${suiteId}` }, { status: 404 });
     }
     return NextResponse.json(suite);
-  } catch (error) {
+  } catch (error: unknown) {
     return NextResponse.json({ error: sanitizeErrorMessage(error) }, { status: 500 });
   }
 }
