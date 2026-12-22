@@ -156,7 +156,7 @@ async function runExtraction(
       timeoutMs: options.timeoutMs,
     });
     return { ok: true, value };
-  } catch (error) {
+  } catch (error: unknown) {
     const outcome = classifyStepFailure(error, options.signal, /abort|timed out/i);
     return {
       ok: false,
@@ -186,7 +186,7 @@ async function runTranscription(
       ...(options.keyScope ? { keyScope: options.keyScope } : {}),
     });
     return { ok: true, value };
-  } catch (error) {
+  } catch (error: unknown) {
     const outcome = classifyStepFailure(error, options.signal, /timed out/i);
     return {
       ok: false,
@@ -246,7 +246,7 @@ export async function orchestrateVideoAudioTranscription(
   const signal = options.signal
     ? AbortSignal.any([options.signal, controller.signal])
     : controller.signal;
-  let onAbort: () => void;
+  let onAbort: (() => void) | undefined;
   try {
     return await Promise.race([
       new Promise<VideoAudioOrchestrationResult>((resolve) => {
@@ -259,7 +259,7 @@ export async function orchestrateVideoAudioTranscription(
     return failed("TRANSCRIPTION_FAILED", null);
   } finally {
     clearTimeout(timer);
-    signal.removeEventListener("abort", onAbort!);
+    if (onAbort) signal.removeEventListener("abort", onAbort);
   }
 }
 

@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { resetDbInstance } from "../../../src/lib/db/core.ts";
 import { BridgeCache } from "../../../src/lib/guardrails/modalityBridge/bridgeCache.ts";
 import { orchestrateVideoAudioTranscription } from "../../../src/lib/guardrails/videoBridgeAudioOrchestration.ts";
+
+test.after(() => resetDbInstance());
 
 const VIDEO_BYTES = Buffer.from("fake video bytes");
 
@@ -253,6 +256,25 @@ test("transcription-boundary timeout is reported distinctly from a generic trans
   );
 
   assert.equal(result.reason, "TIMEOUT");
+});
+
+test("a rejected string mentioning a timeout is an extraction failure", async () => {
+  const result = await orchestrateVideoAudioTranscription(
+    baseOptions({ extractAudio: () => Promise.reject("timed out") })
+  );
+  assert.equal(result.reason, "EXTRACTION_FAILED");
+  assert.equal(result.track, null);
+});
+
+test("a plain object with a timeout message is a transcription failure", async () => {
+  const result = await orchestrateVideoAudioTranscription(
+    baseOptions({
+      extractAudio: async () => extraction(),
+      transcribe: () => Promise.reject({ message: "timed out" }),
+    })
+  );
+  assert.equal(result.reason, "TRANSCRIPTION_FAILED");
+  assert.equal(result.track, null);
 });
 
 test("a generic transcription failure is reported as TRANSCRIPTION_FAILED, not confused with a timeout", async () => {
