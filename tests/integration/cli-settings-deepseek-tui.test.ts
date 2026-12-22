@@ -49,9 +49,9 @@ test("deepseek-tui-settings GET: returns 401 when auth required and no token", a
 test("deepseek-tui-settings GET: returns 200 when auth not required", async () => {
   const res = await GET(new Request("http://localhost/api/cli-tools/deepseek-tui-settings"));
   assert.equal(res.status, 200, `Expected 200, got ${res.status}`);
-  const body = await res.json();
+  const body: unknown = await res.json();
   assert.ok(
-    "installed" in body || "config" in body,
+    typeof body === "object" && body !== null && ("installed" in body || "config" in body),
     "Response should contain installed or config field"
   );
 });
@@ -67,8 +67,10 @@ test("deepseek-tui-settings POST: 400 when baseUrl is missing", async () => {
     })
   );
   assert.equal(res.status, 400, `Expected 400, got ${res.status}`);
-  const body = await res.json();
-  assert.ok(body.error !== undefined);
+  const body: unknown = await res.json();
+  assert.ok(
+    typeof body === "object" && body !== null && "error" in body && body.error !== undefined
+  );
 });
 
 test("deepseek-tui-settings POST: 400 when model is missing", async () => {
@@ -103,8 +105,8 @@ test("deepseek-tui-settings POST: writes config.toml with valid body", async () 
     );
     assert.ok([200, 403, 500].includes(res.status), `Unexpected status ${res.status}`);
     if (res.status === 200) {
-      const body = await res.json();
-      assert.equal(body.success, true);
+      const body: unknown = await res.json();
+      assert.partialDeepStrictEqual(body, { success: true });
       const configPath = path.join(tmpHome, ".config", "deepseek-tui", "config.toml");
       if (fs.existsSync(configPath)) {
         const content = fs.readFileSync(configPath, "utf-8");
@@ -139,8 +141,8 @@ test("deepseek-tui-settings DELETE: removes config file", async () => {
     );
     assert.ok([200, 403, 500].includes(res.status), `Expected 200/403/500, got ${res.status}`);
     if (res.status === 200) {
-      const body = await res.json();
-      assert.equal(body.success, true);
+      const body: unknown = await res.json();
+      assert.partialDeepStrictEqual(body, { success: true });
     }
   } finally {
     process.env.HOME = origHome;

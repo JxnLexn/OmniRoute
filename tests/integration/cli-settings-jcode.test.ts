@@ -48,9 +48,9 @@ test("jcode-settings GET: returns 401 when auth required and no token", async ()
 test("jcode-settings GET: returns 200 when auth not required", async () => {
   const res = await GET(new Request("http://localhost/api/cli-tools/jcode-settings"));
   assert.equal(res.status, 200, `Expected 200, got ${res.status}`);
-  const body = await res.json();
+  const body: unknown = await res.json();
   assert.ok(
-    "installed" in body || "config" in body,
+    typeof body === "object" && body !== null && ("installed" in body || "config" in body),
     "Response should contain installed or config field"
   );
 });
@@ -66,8 +66,10 @@ test("jcode-settings POST: 400 when baseUrl is missing", async () => {
     })
   );
   assert.equal(res.status, 400, `Expected 400, got ${res.status}`);
-  const body = await res.json();
-  assert.ok(body.error !== undefined);
+  const body: unknown = await res.json();
+  assert.ok(
+    typeof body === "object" && body !== null && "error" in body && body.error !== undefined
+  );
 });
 
 test("jcode-settings POST: 400 when model is missing", async () => {
@@ -102,8 +104,8 @@ test("jcode-settings POST: writes [providers.omniroute] into config.toml", async
     );
     assert.ok([200, 403, 500].includes(res.status), `Unexpected status ${res.status}`);
     if (res.status === 200) {
-      const body = await res.json();
-      assert.equal(body.success, true);
+      const body: unknown = await res.json();
+      assert.partialDeepStrictEqual(body, { success: true });
       const configPath = path.join(tmpHome, ".jcode", "config.toml");
       if (fs.existsSync(configPath)) {
         const written = fs.readFileSync(configPath, "utf-8");
@@ -148,8 +150,8 @@ test("jcode-settings DELETE: removes only the OmniRoute-managed block", async ()
     );
     assert.ok([200, 403, 500].includes(res.status), `Expected 200/403/500, got ${res.status}`);
     if (res.status === 200) {
-      const body = await res.json();
-      assert.equal(body.success, true);
+      const body: unknown = await res.json();
+      assert.partialDeepStrictEqual(body, { success: true });
       const configPath = path.join(jcodeDir, "config.toml");
       if (fs.existsSync(configPath)) {
         const remaining = fs.readFileSync(configPath, "utf-8");

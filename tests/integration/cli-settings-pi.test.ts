@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-pi-settings-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -48,9 +49,9 @@ test("pi-settings GET: returns 401 when auth required and no token", async () =>
 test("pi-settings GET: returns 200 when auth not required", async () => {
   const res = await GET(new Request("http://localhost/api/cli-tools/pi-settings"));
   assert.equal(res.status, 200, `Expected 200, got ${res.status}`);
-  const body = await res.json();
+  const body: unknown = await res.json();
   assert.ok(
-    "installed" in body || "config" in body,
+    typeof body === "object" && body !== null && ("installed" in body || "config" in body),
     "Response should contain installed or config field"
   );
 });
@@ -66,8 +67,10 @@ test("pi-settings POST: 400 when baseUrl is missing", async () => {
     })
   );
   assert.equal(res.status, 400, `Expected 400, got ${res.status}`);
-  const body = await res.json();
-  assert.ok(body.error !== undefined);
+  const body: unknown = await res.json();
+  assert.ok(
+    typeof body === "object" && body !== null && "error" in body && body.error !== undefined
+  );
 });
 
 test("pi-settings POST: 400 when model is missing", async () => {
@@ -102,14 +105,16 @@ test("pi-settings POST: writes config.json with valid body", async () => {
     );
     assert.ok([200, 403, 500].includes(res.status), `Unexpected status ${res.status}`);
     if (res.status === 200) {
-      const body = await res.json();
-      assert.equal(body.success, true);
+      const body: unknown = await res.json();
+      assert.partialDeepStrictEqual(body, { success: true });
       const configPath = path.join(tmpHome, ".pi", "config.json");
       if (fs.existsSync(configPath)) {
-        const written = JSON.parse(fs.readFileSync(configPath, "utf-8"));
-        assert.equal(written._managedBy, "omniroute");
-        assert.ok(written.baseUrl.includes("localhost:20128"));
-        assert.equal(written.model, "gpt-5.4-mini");
+        const config = z.object({
+          _managedBy: z.literal("omniroute"),
+          baseUrl: z.string().includes("localhost:20128"),
+          model: z.literal("gpt-5.4-mini"),
+        });
+        config.parse(JSON.parse(fs.readFileSync(configPath, "utf-8")));
       }
     }
   } finally {
@@ -143,8 +148,8 @@ test("pi-settings DELETE: removes OmniRoute fields from existing config", async 
     );
     assert.ok([200, 403, 500].includes(res.status), `Expected 200/403/500, got ${res.status}`);
     if (res.status === 200) {
-      const body = await res.json();
-      assert.equal(body.success, true);
+      const body: unknown = await res.json();
+      assert.partialDeepStrictEqual(body, { success: true });
     }
   } finally {
     process.env.HOME = origHome;
