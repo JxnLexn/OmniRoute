@@ -1,12 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { CodexExecutor } from "../../open-sse/executors/codex.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { z } from "zod";
+
 import { coerceSchemaValueShapes } from "../../open-sse/translator/helpers/schemaValueShapes.ts";
+
+const originalDataDir = process.env.DATA_DIR;
+const dataDir = mkdtempSync(join(tmpdir(), "codex-unique-items-"));
+process.env.DATA_DIR = dataDir;
+const { CodexExecutor } = await import("../../open-sse/executors/codex.ts");
 
 test.after(async () => {
   const { resetDbInstance } = await import("../../src/lib/db/core.ts");
   resetDbInstance();
+  if (originalDataDir === undefined) delete process.env.DATA_DIR;
+  else process.env.DATA_DIR = originalDataDir;
+  rmSync(dataDir, { recursive: true, force: true });
 });
 
 const stringArray = { type: "array", items: { type: "string" } };
@@ -87,8 +99,8 @@ for (const [model, placement] of [
           };
     let serialized: string | undefined;
     t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
-      assert.equal(typeof init?.body, "string");
-      serialized = init?.body as string;
+      assert.ok(typeof init?.body === "string");
+      serialized = init.body;
       return new Response(null, { status: 200 });
     });
 
@@ -102,11 +114,15 @@ for (const [model, placement] of [
     assert.ok("response" in result);
     assert.equal(result.response.status, 200);
     assert.ok(serialized);
-    const outgoing = JSON.parse(serialized);
+    const outgoing: unknown = JSON.parse(serialized);
+    const toolList = z.array(z.unknown());
     const outgoingTools =
       placement === "tools"
-        ? outgoing.tools
-        : outgoing.input.find((item: { type: string }) => item.type === "additional_tools")?.tools;
+        ? z.object({ tools: toolList }).parse(outgoing).tools
+        : z
+            .object({ input: z.array(z.object({ type: z.string(), tools: toolList.optional() })) })
+            .parse(outgoing)
+            .input.find((item) => item.type === "additional_tools")?.tools;
     assert.deepEqual(outgoingTools, [outboundTool, outboundNamespace]);
     assert.deepEqual(sourceParameters, snapshot);
   });
