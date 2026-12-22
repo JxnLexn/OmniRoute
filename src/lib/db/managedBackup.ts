@@ -57,7 +57,7 @@ export function createManagedDbBackup(
       try {
         fs.writeFileSync(fd, image);
         fs.fsyncSync(fd);
-      } catch (error) {
+      } catch (error: unknown) {
         try {
           fs.unlinkSync(backupPath);
         } catch {

@@ -209,3 +209,29 @@ test("sql.js memory snapshots include unpersisted data and backup errors block r
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("sql.js backup reports the original sync failure when partial file removal fails", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "health-sqljs-cleanup-"));
+  const db = await createSqlJsAdapter(":memory:");
+  try {
+    db.exec("CREATE TABLE sample(id INTEGER); INSERT INTO sample VALUES(1)");
+    const warnings: unknown[][] = [];
+    t.mock.method(console, "warn", (...args: unknown[]) => {
+      warnings.push(args);
+    });
+    t.mock.method(fs, "fsyncSync", () => {
+      throw "sync unavailable";
+    });
+    const remove = t.mock.method(fs, "unlinkSync", () => {
+      throw new Error("cleanup failed");
+    });
+    assert.equal(createManagedDbBackup(db, "partial", tmp), false);
+    assert.equal(remove.mock.callCount(), 1);
+    assert.deepEqual(warnings, [["[DB] Failed to create partial backup:", "sync unavailable"]]);
+    assert.deepEqual(db.prepare("SELECT id FROM sample").all(), [{ id: 1 }]);
+  } finally {
+    t.mock.restoreAll();
+    db.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
