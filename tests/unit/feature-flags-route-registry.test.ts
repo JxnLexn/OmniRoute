@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omni-ff-route-registry-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -25,19 +26,24 @@ after(() => {
   fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
-const PAYLOAD_FIELDS = [
-  "key",
-  "label",
-  "description",
-  "category",
-  "type",
-  "enumValues",
-  "defaultValue",
-  "effectiveValue",
-  "source",
-  "requiresRestart",
-  "warningLevel",
-];
+const flagPayload = z.object({
+  key: z.string(),
+  label: z.string(),
+  description: z.string(),
+  category: z.string(),
+  type: z.string(),
+  enumValues: z.array(z.string()).nullable(),
+  defaultValue: z.string(),
+  effectiveValue: z.string(),
+  source: z.enum(["db", "env", "default"]),
+  requiresRestart: z.boolean(),
+  warningLevel: z.string().optional(),
+});
+
+const registryResponse = z.object({
+  flags: z.array(flagPayload),
+  summary: z.object({ total: z.number().int().nonnegative() }),
+});
 
 test("GET lists every registered flag once, in registry order, with its definition", async () => {
   const previousRequireLogin = (await settings.getSettings()).requireLogin;
@@ -46,19 +52,18 @@ test("GET lists every registered flag once, in registry order, with its definiti
   try {
     const res = await route.GET(new NextRequest("http://localhost/api/settings/feature-flags"));
     assert.equal(res.status, 200);
-    const body = await res.json();
-    assert.deepEqual(Object.keys(body), ["flags", "summary"]);
+    const raw: unknown = await res.json();
+    assert.ok(raw !== null && typeof raw === "object");
+    assert.deepEqual(Object.keys(raw), ["flags", "summary"]);
+    const body = registryResponse.parse(raw);
     assert.deepEqual(
-      body.flags.map((flag: { key: string }) => flag.key),
+      body.flags.map((flag) => flag.key),
       FEATURE_FLAG_DEFINITIONS.map((def) => def.key)
     );
     assert.equal(body.summary.total, FEATURE_FLAG_DEFINITIONS.length);
 
     FEATURE_FLAG_DEFINITIONS.forEach((def, i) => {
       const flag = body.flags[i];
-      for (const field of PAYLOAD_FIELDS) {
-        assert.ok(field in flag || field === "warningLevel", `${def.key}: no ${field}`);
-      }
       assert.deepEqual(
         {
           label: flag.label,
