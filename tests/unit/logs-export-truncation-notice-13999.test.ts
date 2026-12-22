@@ -10,8 +10,17 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
+import en from "../../src/i18n/messages/en.json" with { type: "json" };
 
 import { useDecollidedMigrationsDir } from "./helpers/decollidedMigrationsDir.ts";
+
+const exportBody = z.object({
+  logs: z.array(z.unknown()),
+  capped: z.boolean().optional(),
+  limit: z.number().optional(),
+  totalAvailable: z.number().optional(),
+});
 
 useDecollidedMigrationsDir();
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-logs-export-13999-cap-"));
@@ -182,9 +191,11 @@ describe("GET /api/logs/export cap headers (#13999)", () => {
     assert.equal(res.headers.get(LOG_EXPORT_HEADERS.capped), "true");
     assert.deepEqual(readLogExportTruncation(res.headers), { exported: 2, total: 3, limit: 2 });
 
-    const body = JSON.parse(await res.text());
+    const body = exportBody.parse(await res.json());
     assert.equal(body.capped, true, "headers must agree with the streamed body");
     assert.equal(body.logs.length, 2);
+    assert.equal(body.limit, 2);
+    assert.equal(body.totalAvailable, 3);
   });
 
   it("an uncapped export yields no truncation notice", async () => {
@@ -196,7 +207,9 @@ describe("GET /api/logs/export cap headers (#13999)", () => {
     assert.equal(res.status, 200);
     assert.equal(res.headers.get(LOG_EXPORT_HEADERS.capped), "false");
     assert.equal(readLogExportTruncation(res.headers), null);
-    await res.text();
+    const body = exportBody.parse(await res.json());
+    assert.equal(body.logs.length, 1);
+    assert.equal(body.capped, undefined);
   });
 });
 
@@ -217,9 +230,6 @@ describe("dashboard logs page wiring (#13999)", () => {
 
   it("the truncation notice is translated through the logs namespace", () => {
     assert.match(pageSource, /logsText\(t, "exportTruncated"/);
-    const en = JSON.parse(
-      fs.readFileSync(path.join(process.cwd(), "src", "i18n", "messages", "en.json"), "utf8")
-    );
     assert.match(en.logs.exportTruncated, /\{exported\}/);
     assert.match(en.logs.exportTruncated, /\{total\}/);
   });
