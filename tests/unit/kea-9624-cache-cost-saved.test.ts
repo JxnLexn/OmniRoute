@@ -99,7 +99,7 @@ for (const { endpoint, model, format } of cases) {
       ...(format === "message" ? { max_tokens: 100 } : {}),
     };
     async function request() {
-      const result = await handleChatCore({
+      const result: unknown = await handleChatCore({
         body: structuredClone(requestBody),
         modelInfo: { provider, model, extendedContext: false },
         credentials: { apiKey: "test-key" },
@@ -110,14 +110,25 @@ for (const { endpoint, model, format } of cases) {
           headers: new Headers({ accept: "application/json" }),
         },
         connectionId: null,
-      } as Parameters<typeof handleChatCore>[0]);
+        onCredentialsRefreshed: undefined,
+        onRequestSuccess: undefined,
+        onStreamFailure: undefined,
+        onDisconnect: undefined,
+        userAgent: undefined,
+        comboName: undefined,
+      });
+      assert.ok(result !== null && typeof result === "object" && "response" in result);
+      assert.ok(result.response instanceof Response);
       assert.equal(result.response.status, 200, "the request should succeed");
       return result.response;
     }
 
     const original = await request();
-    const originalBody = await original.json();
-    assert.equal(originalBody.type ?? originalBody.object, format);
+    const originalBody: unknown = await original.json();
+    assert.ok(originalBody !== null && typeof originalBody === "object");
+    const type = "type" in originalBody ? originalBody.type : undefined;
+    const object = "object" in originalBody ? originalBody.object : undefined;
+    assert.equal(type ?? object, format);
     assert.equal(original.headers.get("x-omniroute-cache"), "MISS");
     const originalCost = original.headers.get("x-omniroute-response-cost");
     // Claude reports 20 output tokens with no separate reasoning count.
