@@ -8,6 +8,22 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
+
+const traceSchema = z.object({
+  diagnostics: z.object({
+    poolSize: z.number(),
+    attempted: z.number(),
+    terminalReason: z.string(),
+    attemptOrder: z.array(z.object({ provider: z.string() })),
+  }),
+});
+const errorTraceSchema = traceSchema.extend({
+  error: z.object({ code: z.string(), type: z.string() }),
+});
+const recoverySchema = z.object({
+  recovery_hint: z.object({ action: z.string(), next_step: z.string() }),
+});
 
 const { errorResponseWithComboDiagnostics, sanitizeComboDiagnostics } =
   await import("../../open-sse/utils/error.ts");
@@ -33,10 +49,9 @@ test("combo diagnostics: headers + body carry the sanitized trace (code override
   assert.match(res.headers.get("x-omniroute-combo-excluded") || "", /openai\/gpt-x:exhausted/);
   assert.equal(res.headers.get("x-omniroute-combo-terminal-reason"), "all_accounts_inactive");
 
-  const body = await res.json();
+  const body = errorTraceSchema.parse(await res.json());
   assert.equal(body.error.code, "ALL_ACCOUNTS_INACTIVE");
   assert.equal(body.error.type, "service_unavailable");
-  assert.ok(body.diagnostics, "diagnostics field present in body");
   assert.equal(body.diagnostics.poolSize, 3);
   assert.equal(body.diagnostics.attempted, 2);
   assert.equal(body.diagnostics.terminalReason, "all_accounts_inactive");
@@ -54,7 +69,7 @@ test("combo diagnostics: sanitizer caps sizes + keeps only the whitelist keys", 
     attemptOrder: Array.from({ length: 200 }, () => ({ provider: "p", model: "m" })),
     terminalReason: "x".repeat(1000),
   };
-  const safe = sanitizeComboDiagnostics(dirty as never);
+  const safe = sanitizeComboDiagnostics(dirty);
   assert.ok(safe.excluded.length <= 64, "excluded capped at 64");
   assert.ok(safe.attemptOrder.length <= 64, "attemptOrder capped at 64");
   assert.ok(safe.excluded[0].reason.length <= 64, "reason length clamped");
@@ -72,7 +87,7 @@ test("combo diagnostics: secret containment — non-whitelisted fields never sur
     attemptOrder: [{ provider: "openai", model: "m", accessToken: "SECRET-OAUTH" }],
     terminalReason: "t",
   };
-  const safe = sanitizeComboDiagnostics(leaky as never);
+  const safe = sanitizeComboDiagnostics(leaky);
   const serialized = JSON.stringify(safe);
   assert.ok(!serialized.includes("SECRET"), "no secret VALUES survive the projection");
   assert.ok(!serialized.includes("apiKey"), "no apiKey KEY survives");
@@ -118,7 +133,7 @@ test("combo diagnostics: JSON body keeps the original non-Latin1 text even thoug
     res.headers.get("x-omniroute-combo-terminal-reason"),
     terminalReason.replace("—", "?")
   );
-  const body = await res.json();
+  const body = traceSchema.parse(await res.json());
   // JSON body keeps the original, readable (unsanitized) em dash.
   assert.equal(body.diagnostics.terminalReason, terminalReason);
 });
@@ -146,11 +161,9 @@ test("combo diagnostics preserve every canonical recovery hint up to the existin
       terminalReason: reason,
       recovery,
     });
-    const body = (await response.json()) as {
-      recovery_hint?: { action: string; next_step: string };
-    };
+    const body = recoverySchema.parse(await response.json());
 
-    assert.equal(body.recovery_hint?.action, recovery.action, reason);
-    assert.equal(body.recovery_hint?.next_step, recovery.next_step.slice(0, 200), reason);
+    assert.equal(body.recovery_hint.action, recovery.action, reason);
+    assert.equal(body.recovery_hint.next_step, recovery.next_step.slice(0, 200), reason);
   }
 });
