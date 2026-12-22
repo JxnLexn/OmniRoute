@@ -34,7 +34,7 @@ export async function POST(request: Request) {
   try {
     const { bundle, passphrase } = validation.data;
     return NextResponse.json(await previewProviderTransfer(bundle, passphrase));
-  } catch (error) {
+  } catch (error: unknown) {
     return transferErrorResponse(error, "Failed to read the transfer file");
   }
 }

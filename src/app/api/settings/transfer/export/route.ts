@@ -54,7 +54,7 @@ export async function POST(request: Request) {
         "Content-Disposition": `attachment; filename="omniroute-provider-transfer-${stamp}.json"`,
       },
     });
-  } catch (error) {
+  } catch (error: unknown) {
     return transferErrorResponse(error, "Failed to export the selected accounts");
   }
 }

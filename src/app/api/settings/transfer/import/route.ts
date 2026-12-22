@@ -58,7 +58,7 @@ export async function POST(request: Request) {
       });
     }
     return NextResponse.json(result);
-  } catch (error) {
+  } catch (error: unknown) {
     return transferErrorResponse(error, "Failed to import the transfer file");
   }
 }
