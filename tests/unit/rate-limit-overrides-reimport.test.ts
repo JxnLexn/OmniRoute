@@ -4,6 +4,14 @@ import assert from "node:assert/strict";
 const core = await import("../../src/lib/db/core.ts");
 const { runJsonMigration } = await import("../../src/lib/db/jsonMigration.ts");
 
+function storedOverrides(db: ReturnType<typeof core.getDbInstance>, id: string) {
+  const row: unknown = db
+    .prepare("SELECT rate_limit_overrides_json FROM provider_connections WHERE id = ?")
+    .get(id);
+  assert.ok(row && typeof row === "object" && "rate_limit_overrides_json" in row, "row must exist");
+  return row.rate_limit_overrides_json;
+}
+
 test.afterEach(() => {
   try {
     core.resetDbInstance();
@@ -34,11 +42,9 @@ test("dashboard re-import stores rateLimitOverrides in rate_limit_overrides_json
         },
       ],
     });
-    const row = db
-      .prepare("SELECT rate_limit_overrides_json FROM provider_connections WHERE id = ?")
-      .get("dashboard-store-1") as { rate_limit_overrides_json: string | null } | undefined;
-    assert.ok(row, "row must exist");
-    assert.deepEqual(JSON.parse(row.rate_limit_overrides_json as string), { rpm: 90 });
+    const stored = storedOverrides(db, "dashboard-store-1");
+    assert.ok(typeof stored === "string");
+    assert.deepEqual(JSON.parse(stored), { rpm: 90 });
   } finally {
     db.prepare("DELETE FROM provider_connections").run();
   }
@@ -59,15 +65,11 @@ test("dashboard re-import without overrides preserves existing rate_limit_overri
       ],
     });
     runJsonMigration(db, {
-      providerConnections: [
-        { id: "dashboard-preserve-1", provider: "openai", authType: "apikey" },
-      ],
+      providerConnections: [{ id: "dashboard-preserve-1", provider: "openai", authType: "apikey" }],
     });
-    const row = db
-      .prepare("SELECT rate_limit_overrides_json FROM provider_connections WHERE id = ?")
-      .get("dashboard-preserve-1") as { rate_limit_overrides_json: string | null } | undefined;
-    assert.ok(row, "row must exist");
-    assert.deepEqual(JSON.parse(row.rate_limit_overrides_json as string), { rpm: 77 });
+    const stored = storedOverrides(db, "dashboard-preserve-1");
+    assert.ok(typeof stored === "string");
+    assert.deepEqual(JSON.parse(stored), { rpm: 77 });
   } finally {
     db.prepare("DELETE FROM provider_connections").run();
   }
@@ -78,15 +80,10 @@ test("dashboard re-import without overrides on a missing row stores NULL without
   db.prepare("DELETE FROM provider_connections").run();
   try {
     runJsonMigration(db, {
-      providerConnections: [
-        { id: "dashboard-missing-1", provider: "openai", authType: "apikey" },
-      ],
+      providerConnections: [{ id: "dashboard-missing-1", provider: "openai", authType: "apikey" }],
     });
-    const row = db
-      .prepare("SELECT rate_limit_overrides_json FROM provider_connections WHERE id = ?")
-      .get("dashboard-missing-1") as { rate_limit_overrides_json: string | null } | undefined;
-    assert.ok(row, "row must exist");
-    assert.equal(row.rate_limit_overrides_json, null);
+    const stored = storedOverrides(db, "dashboard-missing-1");
+    assert.equal(stored, null);
   } finally {
     db.prepare("DELETE FROM provider_connections").run();
   }
@@ -106,13 +103,12 @@ test("exported backup with rateLimitOverrides survives a dashboard re-import", (
         },
       ],
     };
-    const exported = JSON.parse(JSON.stringify(backup));
+    const exported: unknown = JSON.parse(JSON.stringify(backup));
+    assert.deepStrictEqual(exported, backup);
     runJsonMigration(db, exported);
-    const row = db
-      .prepare("SELECT rate_limit_overrides_json FROM provider_connections WHERE id = ?")
-      .get("dashboard-backup-1") as { rate_limit_overrides_json: string | null } | undefined;
-    assert.ok(row, "row must exist");
-    assert.deepEqual(JSON.parse(row.rate_limit_overrides_json as string), {
+    const stored = storedOverrides(db, "dashboard-backup-1");
+    assert.ok(typeof stored === "string");
+    assert.deepEqual(JSON.parse(stored), {
       rpm: 45,
       minTime: 200,
     });
