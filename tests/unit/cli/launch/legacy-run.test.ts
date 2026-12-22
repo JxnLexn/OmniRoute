@@ -6,6 +6,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { z } from "zod";
 
 import {
   listRunTargets,
@@ -32,12 +33,14 @@ async function waitForFile(file: string, timeoutMs = 5000) {
 }
 
 async function startHealthStub() {
-  const server = http.createServer((_req, res) => {
+  const server = http.createServer((_req: http.IncomingMessage, res: http.ServerResponse) => {
     res.writeHead(200, { "content-type": "application/json" });
     res.end("{}");
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as import("node:net").AddressInfo;
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const { port } = address;
   return {
     url: `http://127.0.0.1:${port}`,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
@@ -57,14 +60,14 @@ function restorePath() {
 }
 
 test("run targets that have a launch adapter resolve to the same canonical id", async () => {
+  const adapterSchema = z.object({ id: z.string(), aliases: z.array(z.string()).nullish() });
   const shared = listRunTargets().filter((id: string) => launchRegistry.resolve(id));
   assert.ok(shared.length > 0, "expected at least one shared target");
   for (const id of shared) {
     assert.equal(resolveRunTarget(id), id);
-    const adapter = await launchRegistry.load(id);
-    assert.equal(adapter?.id, id);
-    const aliases: readonly string[] = adapter?.aliases ?? [];
-    for (const alias of aliases) {
+    const adapter = adapterSchema.parse(await launchRegistry.load(id));
+    assert.equal(adapter.id, id);
+    for (const alias of adapter.aliases ?? []) {
       const viaRun = resolveRunTarget(alias);
       // Only assert agreement where `run` also defines the alias.
       if (viaRun) assert.equal(viaRun, id, `alias ${alias} disagrees for ${id}`);
@@ -95,7 +98,9 @@ process.exit(5);`
         "y",
       ]);
       assert.equal(code, 5);
-      const result = JSON.parse(await readFile(capturePath, "utf8"));
+      const result = z
+        .object({ argv: z.array(z.string()), base: z.string(), key: z.string() })
+        .parse(JSON.parse(await readFile(capturePath, "utf8")));
       assert.deepEqual(result.argv, ["--x", "y"]);
       assert.equal(result.base, `${stub.url}/v1`);
       assert.equal(result.key, "sk_legacy");
