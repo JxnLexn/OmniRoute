@@ -139,14 +139,17 @@ function failOpen(): WalCheckpointOutcome {
   };
 }
 
+function isRowArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
 function parseCheckpointRow(result: unknown): WalCheckpointOutcome {
-  const row = Array.isArray(result) ? result[0] : result;
+  const row = isRowArray(result) ? result[0] : result;
   if (row === undefined || row === null) return failOpen();
   if (typeof row !== "object") return failOpen();
-  const record = row as Record<string, unknown>;
-  const busy = toFiniteNumber(record.busy);
-  const logFrames = toFiniteNumber(record.log);
-  const checkpointedFrames = toFiniteNumber(record.checkpointed);
+  const busy = toFiniteNumber(Reflect.get(row, "busy"));
+  const logFrames = toFiniteNumber(Reflect.get(row, "log"));
+  const checkpointedFrames = toFiniteNumber(Reflect.get(row, "checkpointed"));
   if (busy === null || logFrames === null || checkpointedFrames === null) return failOpen();
   return {
     ok: busy !== 1,
@@ -402,11 +405,11 @@ export function getWalMaintenanceState(): WalMaintenanceState {
 export function loadPersistedBusyTotal(db: SqliteAdapter): number {
   try {
     const row = db
-      .prepare("SELECT value FROM key_value WHERE namespace = ? AND key = ?")
-      .get(WAL_BUSY_NAMESPACE, WAL_BUSY_KEY) as { value: unknown } | undefined;
+      .prepare<{ value: unknown }>("SELECT value FROM key_value WHERE namespace = ? AND key = ?")
+      .get(WAL_BUSY_NAMESPACE, WAL_BUSY_KEY);
     const n = Number(row?.value);
     return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
-  } catch (error) {
+  } catch (error: unknown) {
     // Boot read-path, not the hot scheduler path: never fail silently.
     console.warn(`[DB] WAL busy counter unreadable, starting from 0: ${String(error)}`);
     return 0;

@@ -178,6 +178,31 @@ test("loadPersistedBusyTotal reads the key, falls back to 0", async () => {
   assert.equal(loadPersistedBusyTotal(db as never), 0);
 });
 
+test("unreadable counters warn and incomplete checkpoint rows fail open", async (t) => {
+  const { tryOpenSync } = await import("../../src/lib/db/adapters/driverFactory.ts");
+  const { loadPersistedBusyTotal } = await import("../../src/lib/db/walMaintenance.ts");
+  const db = tryOpenSync(":memory:");
+  if (!db) return t.skip("no sync SQLite driver available");
+  t.after(() => db.close());
+  const warnings: string[] = [];
+  t.mock.method(console, "warn", (message: string) => warnings.push(message));
+  t.mock.method(db, "prepare", () => {
+    throw "unavailable";
+  });
+  assert.equal(loadPersistedBusyTotal(db), 0);
+  assert.deepEqual(warnings, ["[DB] WAL busy counter unreadable, starting from 0: unavailable"]);
+
+  t.mock.method(db, "pragma", () => [{ busy: 1, log: 3 }]);
+  assert.deepEqual(runCheckpointNow(db), {
+    ok: true,
+    busy: false,
+    skipped: false,
+    logFrames: null,
+    checkpointedFrames: null,
+    error: null,
+  });
+});
+
 test("flushBusyTotal is a no-op with nothing pending or no open handle", async () => {
   const { flushBusyTotal } = await import("../../src/lib/db/walMaintenance.ts");
   let prepared = 0;
