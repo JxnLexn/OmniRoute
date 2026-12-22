@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { z } from "zod";
 
 const dataDir = mkdtempSync(join(tmpdir(), "omniroute-cloudflare-vision-"));
 process.env.DATA_DIR = dataDir;
@@ -78,7 +79,7 @@ for (const model of [mistral, llama, qwen]) {
         usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
       })
     );
-    const result = await handleChatCore({
+    const result: unknown = await handleChatCore({
       body: guardrailResult.modifiedPayload ?? body,
       modelInfo: { provider: "cloudflare-ai", model, extendedContext: false },
       credentials: { apiKey: "test-key", providerSpecificData: { accountId: "test-account" } },
@@ -88,24 +89,37 @@ for (const model of [mistral, llama, qwen]) {
         headers: new Headers({ accept: "application/json" }),
       },
       log,
-    } as Parameters<typeof handleChatCore>[0]);
+      onCredentialsRefreshed: undefined,
+      onRequestSuccess: undefined,
+      onStreamFailure: undefined,
+      onDisconnect: undefined,
+      connectionId: undefined,
+      userAgent: undefined,
+      comboName: undefined,
+    });
 
-    assert.equal(result.success, true);
+    assert.partialDeepStrictEqual(result, { success: true });
     assert.equal(upstream.mock.callCount(), 1);
     const [url, options] = upstream.mock.calls[0].arguments;
     assert.equal(
       String(url),
       "https://api.cloudflare.com/client/v4/accounts/test-account/ai/v1/chat/completions"
     );
-    const sent = JSON.parse(String(options?.body));
+    const sent = z
+      .object({
+        model: z.string(),
+        messages: z.array(z.object({ content: z.unknown() })).min(1),
+      })
+      .parse(JSON.parse(String(options?.body)));
     assert.equal(sent.model, model);
+    const sentContent = sent.messages[0].content;
     if (expectsVision) {
-      assert.deepEqual(sent.messages[0].content, content);
+      assert.deepEqual(sentContent, content);
     } else {
-      assert.equal(typeof sent.messages[0].content, "string");
-      assert.match(sent.messages[0].content, /Describe this image\./);
-      assert.match(sent.messages[0].content, /\[Image 1\]: A square pixel/);
-      assert.doesNotMatch(sent.messages[0].content, /data:image/);
+      assert.ok(typeof sentContent === "string");
+      assert.match(sentContent, /Describe this image\./);
+      assert.match(sentContent, /\[Image 1\]: A square pixel/);
+      assert.doesNotMatch(sentContent, /data:image/);
     }
   });
 }
