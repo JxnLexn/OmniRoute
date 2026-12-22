@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { z } from "zod";
 
 import { CodexExecutor } from "../../open-sse/executors/codex.ts";
 import { normalizeExecutorResult } from "../../open-sse/handlers/chatCore/upstreamTimeouts.ts";
@@ -41,25 +42,35 @@ test.after(() => resetDbInstance());
 
 test("native Codex sends the public image as a data URI and preserves image detail", async (t) => {
   const downloads: string[] = [];
-  setPinnedFetchTestOverride(async (url) => {
+  setPinnedFetchTestOverride(async (url: RequestInfo | URL) => {
     downloads.push(String(url));
     return new Response(Buffer.from(PNG_BASE64, "base64"), {
       headers: { "content-type": "application/octet-stream" },
     });
   });
   t.after(() => setPinnedFetchTestOverride(undefined));
-  const upstream = t.mock.method(globalThis, "fetch", async (_url, _init?: RequestInit) => {
-    return new Response("data: [DONE]\n\n", {
-      headers: { "content-type": "text/event-stream" },
-    });
-  });
+  const upstream = t.mock.method(
+    globalThis,
+    "fetch",
+    async (_url: RequestInfo | URL, _init?: RequestInit) => {
+      return new Response("data: [DONE]\n\n", {
+        headers: { "content-type": "text/event-stream" },
+      });
+    }
+  );
 
   const input = request(PUBLIC_IMAGE_URL);
   const { response } = normalizeExecutorResult(await new CodexExecutor().execute(input));
   assert.equal(response.status, 200);
   await response.text();
 
-  const outbound = JSON.parse(String(upstream.mock.calls[0].arguments[1]?.body));
+  const raw = upstream.mock.calls[0].arguments[1]?.body;
+  assert.ok(typeof raw === "string");
+  const outbound = z
+    .object({
+      input: z.array(z.object({ content: z.array(z.unknown()) })).min(1),
+    })
+    .parse(JSON.parse(raw));
   assert.deepEqual(outbound.input[0].content, [
     { type: "input_text", text: "Describe these images" },
     { type: "input_image", image_url: INLINE_IMAGE, detail: "high" },
@@ -88,7 +99,7 @@ test("native Codex refuses a download labeled as an image when the bytes are not
 for (const redirected of [false, true]) {
   test(`native Codex refuses a private image destination ${redirected ? "after a redirect" : "before fetching"}`, async (t) => {
     const downloads: string[] = [];
-    setPinnedFetchTestOverride(async (url) => {
+    setPinnedFetchTestOverride(async (url: RequestInfo | URL) => {
       downloads.push(String(url));
       return new Response(null, { status: 302, headers: { location: PRIVATE_IMAGE_URL } });
     });
@@ -99,7 +110,9 @@ for (const redirected of [false, true]) {
       await new CodexExecutor().execute(request(redirected ? PUBLIC_IMAGE_URL : PRIVATE_IMAGE_URL))
     );
     assert.equal(response.status, 400);
-    const body = await response.json();
+    const body = z
+      .object({ error: z.object({ message: z.string() }) })
+      .parse(await response.json());
     assert.match(body.error.message, /public image URL/i);
     assert.doesNotMatch(body.error.message, /127\.0\.0\.1/);
     assert.deepEqual(downloads, redirected ? [PUBLIC_IMAGE_URL] : []);
