@@ -5,6 +5,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 
 import { createHttpDecider } from "../../../open-sse/services/decision/httpDecider.ts";
 import {
@@ -32,7 +33,7 @@ function recorder(respond: (url: string, body: Record<string, unknown>) => Respo
     headers: Record<string, string>;
   }> = [];
   const transport: DecisionTransport = async (url, init) => {
-    const body = JSON.parse(init.body);
+    const body = z.record(z.string(), z.unknown()).parse(JSON.parse(init.body));
     calls.push({ url, body, headers: init.headers });
     return respond(url, body);
   };
@@ -107,23 +108,20 @@ test("openai-chat wire: strict JSON prompt, temperature 0, no stream/tools, pars
   const result = await decide(request);
   assert.equal(calls[0].url, "http://classifier.lan:8080/v1/chat/completions");
   assert.equal(calls[0].headers.Authorization, undefined, "keyless endpoints get no auth header");
-  const body = calls[0].body as {
-    model: string;
-    temperature: number;
-    stream: boolean;
-    max_tokens: number;
-    tools?: unknown;
-    messages: Array<{ role: string; content: string }>;
-  };
+  const body = calls[0].body;
+  const messages = z
+    .array(z.object({ role: z.string(), content: z.string() }))
+    .min(2)
+    .parse(body.messages);
   assert.equal(body.model, "qwen-small");
   assert.equal(body.temperature, 0);
   assert.equal(body.stream, false);
-  assert.ok(body.max_tokens > 0 && body.max_tokens <= 512);
+  assert.ok(typeof body.max_tokens === "number" && body.max_tokens > 0 && body.max_tokens <= 512);
   assert.equal(body.tools, undefined);
-  assert.equal(body.messages[0].role, "system");
-  assert.equal(body.messages[0].content, OPENAI_DECISION_SYSTEM_PROMPT);
-  assert.match(body.messages[1].content, /write a sorting function/);
-  assert.match(body.messages[1].content, /"cheap"/);
+  assert.equal(messages[0].role, "system");
+  assert.equal(messages[0].content, OPENAI_DECISION_SYSTEM_PROMPT);
+  assert.match(messages[1].content, /write a sorting function/);
+  assert.match(messages[1].content, /"cheap"/);
   assert.equal(result.ok, true);
   if (!result.ok) return;
   assert.equal(result.choice, "cheap");
