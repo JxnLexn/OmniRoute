@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import sharp from "sharp";
+import { z } from "zod";
+import { makeManagementSessionRequest } from "../helpers/managementSession.ts";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "video-drilldown-stats-"));
 process.env.DATA_DIR = dataDir;
@@ -42,22 +44,36 @@ test("management stats report effective consent and bounded retained usage, neve
       version: "video-drilldown/v1",
     },
   });
-  // Trusted in-process management call; real HTTP requests still pass the auth guard.
-  const response = await route.GET(undefined!);
+  const request = await makeManagementSessionRequest("http://localhost/api/modality-bridge/stats");
+  const response = await route.GET(request);
   assert.equal(response.status, 200);
-  const body = await response.json();
-  assert.equal(body.video.drilldown.retainedEntries, 1);
-  assert.ok(body.video.drilldown.retainedBytes > 0);
-  assert.equal(body.video.drilldown.enabled, true);
-  assert.equal(body.video.drilldown.remoteEnabled, false);
-  assert.deepEqual(body.video.promotion, {
+  const body: unknown = await response.json();
+  const { video } = z
+    .object({
+      video: z.object({
+        drilldown: z.object({
+          retainedEntries: z.number().int(),
+          retainedBytes: z.number().int(),
+          enabled: z.boolean(),
+          remoteEnabled: z.boolean(),
+        }),
+        promotion: z.unknown(),
+      }),
+    })
+    .parse(body);
+  assert.equal(video.drilldown.retainedEntries, 1);
+  assert.ok(video.drilldown.retainedBytes > 0);
+  assert.equal(video.drilldown.enabled, true);
+  assert.equal(video.drilldown.remoteEnabled, false);
+  assert.deepEqual(video.promotion, {
     model: "openai/gpt-4o-mini",
     segmentAware: "hold",
     contactSheet: "hold",
     contextVerified: false,
   });
   assert.equal(response.headers.get("Cache-Control"), "no-store");
-  assert.ok(!JSON.stringify(body).includes(handle));
-  assert.ok(!JSON.stringify(body).includes("data:image"));
-  assert.ok(!JSON.stringify(body).includes("private-principal"));
+  const raw = JSON.stringify(body);
+  assert.ok(!raw.includes(handle));
+  assert.ok(!raw.includes("data:image"));
+  assert.ok(!raw.includes("private-principal"));
 });
