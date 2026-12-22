@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 import { makeManagementSessionRequest } from "../helpers/managementSession.ts";
 
 const TEST_DATA_DIR = fs.mkdtempSync(
@@ -25,13 +26,6 @@ const { parseQuotaModelName, quotaGroupSlug } =
   await import("../../src/lib/quota/quotaModelNaming.ts");
 
 type Combo = Awaited<ReturnType<typeof combosDb.getCombos>>[number];
-
-type Db = {
-  prepare: (sql: string) => {
-    all: (...params: unknown[]) => unknown[];
-    get: (...params: unknown[]) => unknown;
-  };
-};
 
 function resetDb() {
   core.resetDbInstance();
@@ -58,9 +52,9 @@ async function createConnection(provider: "openrouter" | "baidu", name: string) 
     name,
     apiKey: `test-only-${name}`,
   });
-  const id = (connection as Record<string, unknown>).id;
-  assert.equal(typeof id, "string", `${provider} connection should have an id`);
-  return id as string;
+  const id = connection?.id;
+  assert.ok(typeof id === "string", `${provider} connection should have an id`);
+  return id;
 }
 
 async function deletePoolThroughRoute(poolId: string): Promise<Response> {
@@ -71,17 +65,17 @@ async function deletePoolThroughRoute(poolId: string): Promise<Response> {
 }
 
 function getAllowedQuotas(apiKeyId: string): string[] {
-  const db = core.getDbInstance() as unknown as Db;
-  const row = db.prepare("SELECT allowed_quotas FROM api_keys WHERE id = ?").get(apiKeyId) as {
-    allowed_quotas: string;
-  };
-  return JSON.parse(row.allowed_quotas) as string[];
+  const row = core
+    .getDbInstance()
+    .prepare("SELECT allowed_quotas FROM api_keys WHERE id = ?")
+    .get(apiKeyId);
+  const { allowed_quotas } = z.object({ allowed_quotas: z.string() }).parse(row);
+  return z.array(z.string()).parse(JSON.parse(allowed_quotas));
 }
 
 function countRows(sql: string, id: string): number {
-  const db = core.getDbInstance() as unknown as Db;
-  const row = db.prepare(sql).get(id) as { count: number };
-  return row.count;
+  const row = core.getDbInstance().prepare(sql).get(id);
+  return z.object({ count: z.number().int().nonnegative() }).parse(row).count;
 }
 
 function nextImmediate(): Promise<void> {
@@ -137,6 +131,8 @@ test("DELETE pool waits for scoped quota-combo cleanup before returning 204", as
     strategy: "priority",
   });
 
+  const ordinaryName = ordinaryCombo.name;
+  assert.ok(typeof ordinaryName === "string");
   const before = await combosDb.getCombos();
   const targetNames = quotaNamesFor(before, targetGroup.name, "openrouter");
   const sameGroupControlNames = quotaNamesFor(before, targetGroup.name, "baidu");
@@ -144,10 +140,7 @@ test("DELETE pool waits for scoped quota-combo cleanup before returning 204", as
   assert.ok(targetNames.length > 0, "target openrouter quota combos must exist before DELETE");
   assert.ok(sameGroupControlNames.length > 0, "same-group baidu control combos must exist");
   assert.ok(otherGroupControlNames.length > 0, "other-group openrouter control combos must exist");
-  assert.ok(
-    await combosDb.getComboByName(ordinaryCombo.name as string),
-    "ordinary combo must exist"
-  );
+  assert.ok(await combosDb.getComboByName(ordinaryName), "ordinary combo must exist");
   assert.ok(poolsDb.getPool(targetPool.id), "target pool row must exist before DELETE");
   assert.equal(
     countRows(
@@ -182,7 +175,7 @@ test("DELETE pool waits for scoped quota-combo cleanup before returning 204", as
     "same-provider combos for another group must remain byte/name-identical"
   );
   assert.deepEqual(
-    await combosDb.getComboByName(ordinaryCombo.name as string),
+    await combosDb.getComboByName(ordinaryName),
     ordinaryCombo,
     "ordinary user combo must remain unchanged"
   );
@@ -201,12 +194,7 @@ test("DELETE pool waits for scoped quota-combo cleanup before returning 204", as
   assert.deepEqual(getAllowedQuotas(apiKey.id), [otherGroupPool.id]);
   const auditEvents = compliance.getAuditLog({ action: "quota.pool.deleted", limit: 10 });
   assert.ok(
-    auditEvents.some(
-      (event) =>
-        typeof event === "object" &&
-        event !== null &&
-        (event as Record<string, unknown>).target === targetPool.id
-    ),
+    auditEvents.some((event) => event.target === targetPool.id),
     "successful DELETE must record quota.pool.deleted audit event"
   );
 });
@@ -360,10 +348,10 @@ test("DELETE nonexistent pool returns sanitized 404 without changing combos", as
   assert.ok(quotaNamesFor(before, group.name, "baidu").length > 0);
 
   const response = await deletePoolThroughRoute(missingPoolId);
-  const body = await response.json();
+  const body: unknown = await response.json();
 
   assert.equal(response.status, 404);
-  assert.equal(body.error?.message, "Pool not found");
+  assert.partialDeepStrictEqual(body, { error: { message: "Pool not found" } });
   assert.doesNotMatch(JSON.stringify(body), /\s+at\s+\//, "404 must not expose a stack trace");
   assert.deepEqual(await combosDb.getCombos(), before);
   assert.deepEqual(
@@ -391,16 +379,16 @@ test("DELETE keeps relational cleanup non-fatal when quota-combo listing fails",
   assert.ok(quotaNamesFor(await combosDb.getCombos(), group.name, "openrouter").length > 0);
 
   const db = core.getDbInstance();
-  const originalPrepare = db.prepare.bind(db);
+  const originalPrepare: typeof db.prepare = db.prepare.bind(db);
   const unhandled: unknown[] = [];
   const onUnhandled = (reason: unknown) => unhandled.push(reason);
   process.on("unhandledRejection", onUnhandled);
-  db.prepare = ((sql: string) => {
+  db.prepare = <Row>(sql: string) => {
     if (sql.startsWith("SELECT data, sort_order, context_cache_protection FROM combos ORDER BY")) {
       throw new Error("forced quota combo listing failure");
     }
-    return originalPrepare(sql);
-  }) as typeof db.prepare;
+    return originalPrepare<Row>(sql);
+  };
 
   let response: Response;
   try {
@@ -408,11 +396,11 @@ test("DELETE keeps relational cleanup non-fatal when quota-combo listing fails",
     await nextImmediate();
     await nextImmediate();
   } finally {
-    db.prepare = originalPrepare as typeof db.prepare;
+    db.prepare = originalPrepare;
     process.off("unhandledRejection", onUnhandled);
   }
 
-  assert.equal(response!.status, 204);
+  assert.equal(response.status, 204);
   assert.deepEqual(unhandled, [], "guarded combo failure must not produce unhandledRejection");
   assert.equal(poolsDb.getPool(pool.id), null);
   assert.equal(
