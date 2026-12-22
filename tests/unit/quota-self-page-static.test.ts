@@ -7,12 +7,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import routeNamespaces from "../../src/i18n/routeNamespaces.generated.json" with { type: "json" };
 
 const ROOT = path.join(process.cwd(), "src/app/quota");
 const PAGE_DIR = path.join(ROOT, "[provider]");
 
 function walk(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
+  return readdirSync(dir).flatMap((name: string) => {
     const full = path.join(dir, name);
     return statSync(full).isDirectory() ? walk(full) : [full];
   });
@@ -69,7 +70,7 @@ test("browser storage is touched only by the stored-key hook", () => {
 
 test("each component file declares exactly one default-exported component", () => {
   const dir = path.join(PAGE_DIR, "components");
-  const files = readdirSync(dir).filter((name) => name.endsWith(".tsx"));
+  const files = readdirSync(dir).filter((name: string) => name.endsWith(".tsx"));
   assert.ok(files.length > 0);
   for (const name of files) {
     const text = read(path.join(dir, name));
@@ -80,8 +81,7 @@ test("each component file declares exactly one default-exported component", () =
 });
 
 test("the root namespace payload gains quotaSelf and no dashboard namespace", () => {
-  const map = JSON.parse(read(path.join(process.cwd(), "src/i18n/routeNamespaces.generated.json")));
-  const root: string[] = map.root;
+  const { root } = routeNamespaces;
   assert.ok(root.includes("quotaSelf"));
   for (const name of ["analytics", "quotaShare", "costs"]) {
     assert.ok(!root.includes(name), `root should not contain ${name}`);
