@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 
 // Regression guard for #6178: the static MCP tool-registration loops in
 // open-sse/mcp-server/server.ts wrapped handlers as `async (args) => { … }`,
@@ -39,23 +40,35 @@ const { storeBlock, resetCcrStore } =
   await import("../../open-sse/services/compression/engines/ccr/index.ts");
 const { resetDbInstance } = await import("../../src/lib/db/core.ts");
 
-type RegisteredTool = {
-  handler: (
-    args: unknown,
-    extra?: unknown
-  ) => Promise<{
-    content?: Array<{ type: string; text: string }>;
-    isError?: boolean;
-  }>;
-};
+const retrieveResult = z.object({
+  isError: z.boolean().optional(),
+  content: z.array(z.object({ type: z.literal("text"), text: z.string() })).nonempty(),
+});
+const blockPayload = z.object({
+  found: z.boolean(),
+  content: z.string().optional(),
+  error: z.string().optional(),
+  truncated: z.boolean().optional(),
+  tooLargeForFull: z.boolean().optional(),
+  suggestedModes: z.array(z.string()).optional(),
+});
 
 function getRegisteredHandler(server: unknown, toolName: string) {
-  const registry = (server as { _registeredTools?: Record<string, RegisteredTool> })
-    ._registeredTools;
-  assert.ok(registry, "McpServer should expose _registeredTools");
-  const tool = registry[toolName];
-  assert.ok(tool, `${toolName} must be registered on the live MCP server`);
-  return tool.handler;
+  const { _registeredTools } = z
+    .object({ _registeredTools: z.record(z.string(), z.unknown()) })
+    .parse(server);
+  const tool = _registeredTools[toolName];
+  assert.ok(
+    tool && typeof tool === "object" && "handler" in tool,
+    `${toolName} must be registered on the live MCP server`
+  );
+  const { handler } = tool;
+  assert.ok(typeof handler === "function");
+  return async (args: unknown, extra: unknown) => {
+    const result = retrieveResult.parse(await handler(args, extra));
+    const payload = blockPayload.parse(JSON.parse(result.content[0].text));
+    return { isError: result.isError, payload };
+  };
 }
 
 test("static tool loops forward `extra` so stdio callers keep their scope/identity (#6178)", async () => {
@@ -74,16 +87,14 @@ test("static tool loops forward `extra` so stdio callers keep their scope/identi
     authInfo: { clientId: principal, scopes: ["read:compression"] },
   };
 
-  const result = await retrieve({ hash }, extra);
-  const text = result.content?.[0]?.text ?? "";
-  const payload = JSON.parse(text) as { content?: string; error?: string };
+  const { isError, payload } = await retrieve({ hash }, extra);
 
   // With `extra` forwarded, the handler resolves the real principal, the CCR
   // store key matches, and the verbatim block comes back. If the loop dropped
   // `extra` (the #6178 bug), the caller resolves to "anonymous" and this fails
   // with a "CCR block not found" error.
   assert.equal(
-    result.isError,
+    isError,
     undefined,
     `retrieve must not error; got: ${payload.error ?? "(no error)"}`
   );
@@ -104,8 +115,7 @@ test("MCP returns an authorized full CCR block verbatim at the UTF-8 byte limit"
 
   try {
     for (const args of [{ hash }, { hash, mode: "full" }]) {
-      const result = await retrieve(args, caller);
-      const payload = JSON.parse(result.content?.[0]?.text ?? "{}");
+      const { payload } = await retrieve(args, caller);
       assert.equal(payload.found, true);
       assert.equal(payload.truncated, undefined);
       assert.ok(payload.content === content, "the full result must preserve the original text");
@@ -113,17 +123,16 @@ test("MCP returns an authorized full CCR block verbatim at the UTF-8 byte limit"
 
     const otherCaller = { authInfo: { ...caller.authInfo, clientId: "ccr-full-other" } };
     const other = await retrieve({ hash }, otherCaller);
-    assert.equal(JSON.parse(other.content?.[0]?.text ?? "{}").found, false);
+    assert.equal(other.payload.found, false);
 
     const oversized = storeBlock(`${content} `, caller.authInfo.clientId);
-    const full = await retrieve({ hash: oversized }, caller);
-    const fullPayload = JSON.parse(full.content?.[0]?.text ?? "{}");
+    const { payload: fullPayload } = await retrieve({ hash: oversized }, caller);
     assert.equal(fullPayload.tooLargeForFull, true);
-    assert.ok(fullPayload.suggestedModes.includes("head"));
+    assert.ok(fullPayload.suggestedModes?.includes("head"));
     assert.equal(fullPayload.content, undefined);
 
     const head = await retrieve({ hash: oversized, mode: "head", n: 1 }, caller);
-    assert.equal(JSON.parse(head.content?.[0]?.text ?? "{}").truncated, true);
+    assert.equal(head.payload.truncated, true);
   } finally {
     await server.close();
   }
