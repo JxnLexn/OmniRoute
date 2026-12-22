@@ -20,6 +20,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import type { Duplex } from "node:stream";
+import { text } from "node:stream/consumers";
+import { z } from "zod";
 
 const { createResponsesWsProxy } = await import("../../scripts/dev/responses-ws-proxy.mjs");
 
@@ -27,7 +30,8 @@ function listen(server: http.Server): Promise<number> {
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
-      resolve((address as { port: number }).port);
+      assert.ok(address && typeof address === "object");
+      resolve(address.port);
     });
   });
 }
@@ -38,14 +42,10 @@ function close(server: http.Server): Promise<void> {
   });
 }
 
-function readRequestBody(req: http.IncomingMessage): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk) => chunks.push(chunk));
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-    req.on("error", reject);
-  });
-}
+const frame = z.looseObject({ type: z.string() });
+const turnSchema = z.looseObject({
+  input: z.tuple([z.looseObject({ role: z.literal("user"), content: z.string() })]),
+});
 
 function waitFor<T>(
   predicate: () => T | undefined | null | false,
@@ -65,7 +65,7 @@ function waitFor<T>(
           clearInterval(timer);
           reject(new Error("Timed out waiting for condition"));
         }
-      } catch (error) {
+      } catch (error: unknown) {
         clearInterval(timer);
         reject(error);
       }
@@ -78,10 +78,10 @@ test("#8052: every logical response.create turn on a reused WS should hit the in
   const downstreamMessages: Array<Record<string, unknown>> = [];
   const upstreamSends: Array<Record<string, unknown>> = [];
 
-  const server = http.createServer(async (req, res) => {
+  const server = http.createServer(async (req: http.IncomingMessage, res: http.ServerResponse) => {
     const url = new URL(req.url || "/", `http://${req.headers.host}`);
     if (url.pathname === "/api/internal/codex-responses-ws") {
-      const body = JSON.parse((await readRequestBody(req)) || "{}");
+      const body = z.record(z.string(), z.unknown()).parse(JSON.parse(await text(req)));
       internalRequests.push(body);
 
       if (body.action === "authenticate") {
@@ -91,6 +91,10 @@ test("#8052: every logical response.create turn on a reused WS should hit the in
       }
 
       if (body.action === "prepare") {
+        const response = turnSchema.parse(body.response);
+        const [message] = response.input;
+        // Mark the prepared input so forwarding the original frame cannot pass.
+        const input = [{ ...message, content: "prepared: " + message.content }];
         res.writeHead(200, { "content-type": "application/json" });
         res.end(
           JSON.stringify({
@@ -101,7 +105,7 @@ test("#8052: every logical response.create turn on a reused WS should hit the in
             provider: "codex",
             account: "codex@example.com",
             model: "gpt-5.4-mini",
-            response: { ...body.response, model: "gpt-5.4-mini", stream: undefined },
+            response: { ...response, input, model: "gpt-5.4-mini", stream: undefined },
           })
         );
         return;
@@ -119,9 +123,15 @@ test("#8052: every logical response.create turn on a reused WS should hit the in
   });
 
   let turn = 0;
-  const fakeUpstream = {
+  const fakeUpstream: {
+    send(data: string): void;
+    close(): void;
+    onmessage: ((event: { data: string }) => void) | null;
+    onerror: null;
+    onclose: null;
+  } = {
     send(data: string) {
-      const parsed = JSON.parse(data);
+      const parsed = frame.parse(JSON.parse(data));
       upstreamSends.push(parsed);
       if (parsed.type !== "response.create") return;
       turn += 1;
@@ -145,21 +155,25 @@ test("#8052: every logical response.create turn on a reused WS should hit the in
       }, 10);
     },
     close() {},
-    onmessage: null as ((event: { data: string }) => void) | null,
+    onmessage: null,
     onerror: null,
     onclose: null,
   };
 
   const port = await listen(server);
-  const proxy = createResponsesWsProxy({
+  const options = {
     baseUrl: `http://127.0.0.1:${port}`,
     bridgeSecret: "bridge-secret",
     pingIntervalMs: 1000,
     idleTimeoutMs: 10000,
     wsFactory: async () => fakeUpstream,
-  });
+  } satisfies Parameters<typeof createResponsesWsProxy>[0] & {
+    baseUrl: string;
+    bridgeSecret: string;
+  };
+  const proxy = createResponsesWsProxy(options);
 
-  server.on("upgrade", async (req, socket, head) => {
+  server.on("upgrade", async (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
     const handled = await proxy.handleUpgrade(req, socket, head);
     if (!handled && !socket.destroyed) {
       socket.destroy();
@@ -167,8 +181,9 @@ test("#8052: every logical response.create turn on a reused WS should hit the in
   });
 
   const ws = new WebSocket(`ws://127.0.0.1:${port}/api/v1/responses?api_key=local-token`);
-  ws.addEventListener("message", (event) => {
-    downstreamMessages.push(JSON.parse(String(event.data)));
+  ws.addEventListener("message", (event: MessageEvent<unknown>) => {
+    assert.ok(typeof event.data === "string");
+    downstreamMessages.push(frame.parse(JSON.parse(event.data)));
   });
 
   try {
@@ -210,6 +225,16 @@ test("#8052: every logical response.create turn on a reused WS should hit the in
       2,
       `expected 2 internal "prepare" calls (one per logical response.create turn), got ${prepareRequests.length} — ` +
         "the second turn on a reused WebSocket connection bypasses prepare()/compression entirely (#8052)"
+    );
+    const inputs = ["Reply with exactly: pong1", "Reply with exactly: pong2"];
+    assert.deepEqual(
+      prepareRequests.map((entry) => turnSchema.parse(entry.response).input[0].content),
+      inputs
+    );
+    const forwarded = upstreamSends.filter((entry) => entry.type === "response.create");
+    assert.deepEqual(
+      forwarded.map((entry) => turnSchema.parse(entry).input[0].content),
+      inputs.map((content) => "prepared: " + content)
     );
   } finally {
     ws.close();
