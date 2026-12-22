@@ -1,10 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { ensureStreamReadiness, isParkedResponse } from "../../open-sse/utils/streamReadiness.ts";
-import { PARK_PING_FRAME, runParkAndReplay } from "../../open-sse/executors/opencodeParkResume.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import type { ExecuteInput } from "../../open-sse/executors/base.ts";
 import type { RotatableAccount } from "../../open-sse/executors/accountRotation.ts";
+
+const originalDataDir = process.env.DATA_DIR;
+const dataDir = mkdtempSync(join(tmpdir(), "parked-stream-"));
+process.env.DATA_DIR = dataDir;
+
+const { ensureStreamReadiness, isParkedResponse } =
+  await import("../../open-sse/utils/streamReadiness.ts");
+const { PARK_PING_FRAME, runParkAndReplay } =
+  await import("../../open-sse/executors/opencodeParkResume.ts");
+const { resetDbInstance } = await import("../../src/lib/db/core.ts");
+
+test.after(() => {
+  resetDbInstance();
+  if (originalDataDir === undefined) delete process.env.DATA_DIR;
+  else process.env.DATA_DIR = originalDataDir;
+  rmSync(dataDir, { recursive: true, force: true });
+});
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -48,16 +67,17 @@ function testInput(): ExecuteInput {
     model: "muse-spark",
     body: {},
     stream: true,
-    credentials: { apiKey: null } as unknown as ExecuteInput["credentials"],
+    credentials: {},
     signal: null,
     log: null,
   };
 }
 
-const noopLog = { debug() {}, info() {}, warn() {}, error() {} } as unknown as ExecuteInput["log"];
+const noopLog = { debug() {}, info() {}, warn() {}, error() {} } satisfies ExecuteInput["log"];
 
 async function readAllText(response: Response): Promise<string> {
-  const reader = response.body!.getReader();
+  assert.ok(response.body, "expected a readable stream");
+  const reader = response.body.getReader();
   const parts: string[] = [];
   try {
     for (;;) {
@@ -267,9 +287,12 @@ test("non-convertible error fallback surfaces a single error data frame", async 
       );
       assert.ok(!line.startsWith("event:"), `no event line, got: ${line}`);
     }
-    const payload = JSON.parse(dataLines[0].slice("data:".length));
+    const payload: unknown = JSON.parse(dataLines[0].slice("data:".length));
+    assert.ok(payload !== null && typeof payload === "object" && "error" in payload);
+    const { error } = payload;
+    assert.ok(error !== null && typeof error === "object" && "message" in error);
     assert.ok(
-      typeof payload?.error?.message === "string" && payload.error.message.length > 0,
+      typeof error.message === "string" && error.message.length > 0,
       `error.message present, got: ${dataLines[0]}`
     );
   } finally {
