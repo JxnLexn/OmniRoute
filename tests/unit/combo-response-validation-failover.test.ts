@@ -8,12 +8,32 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
+const originalDataDir = process.env.DATA_DIR;
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-combo-4985-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
 process.env.API_KEY_SECRET = process.env.API_KEY_SECRET || "combo-4985-test-secret";
 
 const { handleComboChat } = await import("../../open-sse/services/combo.ts");
+
+const { resetDbInstance } = await import("../../src/lib/db/core.ts");
+
+test.after(() => {
+  resetDbInstance();
+  if (originalDataDir === undefined) delete process.env.DATA_DIR;
+  else process.env.DATA_DIR = originalDataDir;
+  fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
+});
+
+const completion = z.object({
+  choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1),
+});
+
+async function readContent(response: Response): Promise<string> {
+  const body = completion.parse(await response.json());
+  return body.choices[0].message.content;
+}
 
 const noop = () => {};
 const log = { info: noop, warn: noop, debug: noop, error: noop };
@@ -64,9 +84,8 @@ test("4985 fails over when leg 1's 200 body trips a forbidden substring", async 
     `predicate failure on leg 1 must advance to leg 2, tried: ${modelsCalled.join(", ")}`
   );
   assert.equal(result.status, 200, "the combo must surface the healthy second leg's 200");
-  const body = JSON.parse(await result.text());
   assert.match(
-    String(body?.choices?.[0]?.message?.content ?? ""),
+    await readContent(result),
     /answer you asked for/,
     "surfaced content must come from the leg that passed the predicate"
   );
@@ -93,4 +112,5 @@ test("4985 does NOT fail over when the configured predicate passes", async () =>
 
   assert.equal(modelsCalled.length, 1, "a passing predicate must not trigger a needless failover");
   assert.equal(result.status, 200);
+  assert.equal(await readContent(result), "A perfectly good answer.");
 });
