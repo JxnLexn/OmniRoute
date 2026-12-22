@@ -39,12 +39,13 @@ async function seed(provider: string, name: string) {
     isActive: true,
     testStatus: "active",
   });
-  assert.ok(created?.id);
-  return created.id as string;
+  assert.ok(typeof created?.id === "string" && created.id.length > 0);
+  return created.id;
 }
 
 async function coolingState(provider: string, id: string) {
-  const row = (await providersDb.getProviderConnectionById(id)) as Record<string, unknown>;
+  const row = await providersDb.getProviderConnectionById(id);
+  assert.ok(row);
   return {
     modelLock: fallback.getModelLockoutInfo(provider, id, MODEL),
     connectionUntil: row.rateLimitedUntil ?? null,
@@ -96,15 +97,12 @@ test("a 503 with the same body is not a shared-capacity 429 and still locks the 
 // extracted error message, plain text) and the parsed upstream body in `options.upstreamErrorBody`.
 // Build both the way createErrorResult does.
 const productionInput = (upstream: string) => {
-  const upstreamBody = JSON.parse(upstream);
-  const result = createErrorResult(
-    429,
-    upstreamBody.error.message,
-    null,
-    undefined,
-    undefined,
-    upstreamBody
-  );
+  const upstreamBody: unknown = JSON.parse(upstream);
+  assert.ok(upstreamBody && typeof upstreamBody === "object" && "error" in upstreamBody);
+  const { error } = upstreamBody;
+  assert.ok(error && typeof error === "object" && "message" in error);
+  assert.ok(typeof error.message === "string");
+  const result = createErrorResult(429, error.message, null, undefined, undefined, upstreamBody);
   return { message: result.rawMessage, options: { upstreamErrorBody: result.upstreamErrorBody } };
 };
 
@@ -174,7 +172,7 @@ test("a plain message with no upstream body is not enough to skip the cooldown",
 });
 
 test("an error result keeps the parsed upstream body for the account matcher", () => {
-  const upstream = JSON.parse(SHARED);
+  const upstream: unknown = JSON.parse(SHARED);
   const result = createErrorResult(429, "m", null, undefined, undefined, upstream);
   assert.deepEqual(result.upstreamErrorBody, upstream);
   assert.equal(createErrorResult(429, "m").upstreamErrorBody, undefined);
