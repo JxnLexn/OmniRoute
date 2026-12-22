@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parse } from "@formatjs/icu-messageformat-parser";
 import { createTranslator } from "next-intl";
+import { z } from "zod";
 import i18nConfig from "../../config/i18n.json" with { type: "json" };
 
 const { FEATURE_FLAG_DEFINITIONS } =
@@ -31,34 +32,29 @@ const RENDERED_PATH = "~/.claude/profiles/<name>/settings.json";
  * verbatim (`&lt;name&gt;` would be displayed as-is).
  */
 
-function flatten(obj: Record<string, unknown>, prefix = ""): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const k of Object.keys(obj)) {
-    const key = prefix ? `${prefix}.${k}` : k;
-    const v = obj[k];
-    if (v && typeof v === "object" && !Array.isArray(v)) {
-      Object.assign(out, flatten(v as Record<string, unknown>, key));
-    } else {
-      out[key] = v;
-    }
-  }
-  return out;
-}
+const profileMessages = z.object({
+  featureFlags: z.object({
+    definitions: z.object({
+      [FLAG_KEY]: z.object({ description: z.string() }),
+    }),
+  }),
+});
 
 describe(`i18n — ${FLAG_KEY} description UNCLOSED_TAG regression (#12505)`, () => {
-  const localeFiles = fs
-    .readdirSync(MESSAGES_DIR)
-    .filter((f) => f.endsWith(".json"))
-    .sort();
+  const filenames: string[] = fs.readdirSync(MESSAGES_DIR);
+  const localeFiles = filenames.filter((f) => f.endsWith(".json")).sort();
   const expectedCount = i18nConfig.locales.length;
 
-  function readDescription(file: string): string {
+  function readMessages(file: string) {
     const raw = fs.readFileSync(path.join(MESSAGES_DIR, file), "utf8");
     assert.notEqual(raw.charCodeAt(0), 0xfeff, `${file}: starts with BOM (U+FEFF)`);
-    const flat = flatten(JSON.parse(raw) as Record<string, unknown>);
-    const value = flat[`featureFlags.${MESSAGE_KEY}`];
-    assert.equal(typeof value, "string", `${file}: featureFlags.${MESSAGE_KEY} must be a string`);
-    return value as string;
+    const result = profileMessages.safeParse(JSON.parse(raw));
+    assert.ok(result.success, `${file}: featureFlags.${MESSAGE_KEY} must be a string`);
+    return result.data;
+  }
+
+  function readDescription(file: string): string {
+    return readMessages(file).featureFlags.definitions[FLAG_KEY].description;
   }
 
   it(`the description exists in all ${expectedCount} locales`, () => {
@@ -73,7 +69,7 @@ describe(`i18n — ${FLAG_KEY} description UNCLOSED_TAG regression (#12505)`, ()
     for (const file of localeFiles) {
       try {
         parse(readDescription(file), { captureLocation: false, shouldParseSkeletons: true });
-      } catch (error) {
+      } catch (error: unknown) {
         failures.push(`${file}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
@@ -96,7 +92,7 @@ describe(`i18n — ${FLAG_KEY} description UNCLOSED_TAG regression (#12505)`, ()
     const wrong: string[] = [];
     for (const file of localeFiles) {
       const locale = file.replace(/\.json$/, "");
-      const messages = JSON.parse(fs.readFileSync(path.join(MESSAGES_DIR, file), "utf8"));
+      const messages = readMessages(file);
       const t = createTranslator({
         locale,
         messages,
