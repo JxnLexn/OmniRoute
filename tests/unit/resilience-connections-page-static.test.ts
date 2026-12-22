@@ -17,6 +17,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
+import messages from "../../src/i18n/messages/en.json" with { type: "json" };
+
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
 
@@ -152,7 +154,6 @@ test("page leads with plain-language reassurance before mechanics", () => {
 });
 
 test("en.json carries plain-language state copy", () => {
-  const messages = JSON.parse(read("src/i18n/messages/en.json"));
   const block = messages.resilienceConnections;
   assert.equal(block.reassuranceTitle, "Your connections recover automatically");
   assert.match(block.reassuranceDetail, /no action is needed/i);

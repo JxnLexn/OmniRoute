@@ -4,9 +4,10 @@ import { describe, it } from "node:test";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import enMessages from "../../src/i18n/messages/en.json" with { type: "json" };
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROVIDER_DIR = path.resolve(__dirname, "../../src/app/(dashboard)/dashboard/providers/[id]");
-const EN_MESSAGES = path.resolve(__dirname, "../../src/i18n/messages/en.json");
 
 // #3501 strangler-fig decomposition: the provider-detail god-component (page.tsx)
 // was split into helpers + per-section components. The defensive count labels and
@@ -18,7 +19,6 @@ const providerPageSrc = [
 ]
   .map((rel) => readFileSync(path.join(PROVIDER_DIR, rel), "utf-8"))
   .join("\n");
-const enMessages = JSON.parse(readFileSync(EN_MESSAGES, "utf-8"));
 
 describe("provider connections UI regression", () => {
   it("keeps English provider count messages available for the provider detail header", () => {
