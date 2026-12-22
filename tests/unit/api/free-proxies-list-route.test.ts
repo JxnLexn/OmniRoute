@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 import type { FreeProxyItem } from "@/lib/freeProxyProviders/types";
 import { makeManagementSessionRequest } from "../../helpers/managementSession.ts";
 
@@ -16,6 +17,17 @@ const settingsDb = await import("../../../src/lib/db/settings.ts");
 const listRoute = await import("../../../src/app/api/settings/free-proxies/route.ts");
 
 const ORIGINAL_INITIAL_PASSWORD = process.env.INITIAL_PASSWORD;
+
+const listResponse = z.object({
+  success: z.literal(true),
+  data: z.object({
+    proxies: z.array(z.object({ host: z.string(), qualityScore: z.number() })),
+    total: z.number().int().nonnegative(),
+    hasMore: z.boolean(),
+    stats: z.object({ total: z.number().int().nonnegative() }),
+    syncErrors: z.record(z.string(), z.array(z.string())),
+  }),
+});
 
 async function reset() {
   core.resetDbInstance();
@@ -53,8 +65,8 @@ test("GET returns the full contract { proxies, total, hasMore, stats, syncErrors
     await makeManagementSessionRequest("http://localhost/api/settings/free-proxies?sortBy=quality")
   );
   assert.equal(res.status, 200);
-  const body = await res.json();
-  assert.equal(body.success, true);
+  const body = listResponse.parse(await res.json());
+  assert.equal(body.data.hasMore, false);
 
   const { proxies, total, stats, syncErrors } = body.data;
   assert.equal(total, 2);
@@ -73,7 +85,7 @@ test("GET search param filters the returned proxies and total", async () => {
   const res = await listRoute.GET(
     await makeManagementSessionRequest("http://localhost/api/settings/free-proxies?search=alph")
   );
-  const body = await res.json();
+  const body = listResponse.parse(await res.json());
   assert.equal(body.data.total, 1);
   assert.equal(body.data.proxies[0].host, "alpha.example");
 });
@@ -85,7 +97,7 @@ test("GET surfaces syncErrors when a source previously failed", async () => {
   const res = await listRoute.GET(
     await makeManagementSessionRequest("http://localhost/api/settings/free-proxies")
   );
-  const body = await res.json();
+  const body = listResponse.parse(await res.json());
   assert.deepEqual(body.data.syncErrors, { proxifly: ["HTTP 429 from upstream"] });
 });
 
