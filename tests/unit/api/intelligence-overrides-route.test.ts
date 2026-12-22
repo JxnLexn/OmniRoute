@@ -42,11 +42,9 @@ test.after(() => {
   else process.env.INITIAL_PASSWORD = ORIGINAL_INITIAL_PASSWORD;
 });
 
-async function postOverride(body: unknown) {
+async function postOverride(body: Record<string, unknown>) {
   return overridesRoute.POST(
-    asNextRequest(
-      await makeManagementSessionRequest(URL_BASE, { method: "POST", body: body as never })
-    )
+    asNextRequest(await makeManagementSessionRequest(URL_BASE, { method: "POST", body }))
   );
 }
 
@@ -109,7 +107,8 @@ test("POST persists a user_override row and invalidates the fitness cache", asyn
     score: 0.31,
   });
   assert.equal(res.status, 200);
-  const body = await res.json();
+  const body: unknown = await res.json();
+  assert.ok(body !== null && typeof body === "object" && "success" in body && "entry" in body);
   assert.equal(body.success, true);
   assert.deepEqual(body.entry, {
     model: "override-probe-model",
