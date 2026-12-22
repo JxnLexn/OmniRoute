@@ -24,6 +24,7 @@ Object.assign(process.env, {
 const { runConnectionFollowUp, getPendingConnectionFollowUpCount, waitForConnectionFollowUps } =
   await import("../../src/lib/providers/connectionFollowUps.ts");
 const core = await import("../../src/lib/db/core.ts");
+test.after(() => core.resetDbInstance());
 const nodes = await import("../../src/lib/db/providers/nodes.ts");
 const connections = await import("../../src/lib/db/providers.ts");
 const { POST } = await import("../../src/app/api/providers/route.ts");
@@ -80,6 +81,23 @@ test("a rejection or a synchronous throw is logged under its label, never unhand
     ["[providers] Auto-test failed for c2:", "upstream said no"],
     ["[providers] Auto-sync error for c3:", "could not even start"],
   ]);
+  assert.equal(getPendingConnectionFollowUpCount(), 0);
+});
+
+test("follow-up logging retains unknown failures and uses truthy messages", async (t) => {
+  const logged: unknown[] = [];
+  t.mock.method(console, "log", (_label: string, value: unknown) => logged.push(value));
+  const empty = { message: "" };
+  const callable = Object.assign(() => {}, { message: "callable" });
+  const reasons = [null, "offline", empty, { message: 42 }, callable];
+  for (const reason of reasons) {
+    runConnectionFollowUp("sync failure", () => {
+      throw reason;
+    });
+  }
+  assert.equal(await waitForConnectionFollowUps(), true);
+  assert.deepEqual(logged, [null, "offline", empty, 42, "callable"]);
+  assert.equal(logged[2], empty);
   assert.equal(getPendingConnectionFollowUpCount(), 0);
 });
 

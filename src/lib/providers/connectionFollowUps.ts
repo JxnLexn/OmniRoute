@@ -22,7 +22,9 @@ function registry(): FollowUpRegistry {
 }
 
 function describeError(error: unknown): unknown {
-  return (error as { message?: string } | null)?.message || error;
+  if (error === null || (typeof error !== "object" && typeof error !== "function")) return error;
+  const message: unknown = Reflect.get(error, "message");
+  return message || error;
 }
 
 /**
@@ -35,7 +37,7 @@ export function runConnectionFollowUp(failureLabel: string, task: () => Promise<
   let started: Promise<unknown>;
   try {
     started = Promise.resolve(task());
-  } catch (error) {
+  } catch (error: unknown) {
     started = Promise.reject(error);
   }
   const tracked: Promise<void> = started
