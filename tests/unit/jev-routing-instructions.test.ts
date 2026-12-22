@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { z } from "zod";
 
 import type { ComboLike } from "../../open-sse/services/combo/types.ts";
 import { handleComboChat } from "../../open-sse/services/combo.ts";
@@ -53,13 +54,21 @@ test("Jev sends each combo's own instructions, with candidates restricted to its
     testStatus: "active",
   });
 
-  const questions: Array<{ instructions: string; criteria: Record<string, string> }> = [];
+  const routeQuestion = z.object({
+    instructions: z.string(),
+    criteria: z.record(z.string(), z.string()),
+  });
+  const routingRequest = z.object({
+    state: z.string(),
+    questions: z.object({ route: routeQuestion }),
+  });
+  const questions: z.infer<typeof routeQuestion>[] = [];
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     assert.equal(new URL(String(input)).pathname, "/v1/systemone");
-    const request = JSON.parse(String(init?.body));
+    const request = routingRequest.parse(JSON.parse(String(init?.body)));
     assert.equal(request.state, "Rename a local variable");
     const question = request.questions.route;
-    questions.push({ instructions: question.instructions, criteria: question.criteria });
+    questions.push(question);
     const choice = Object.values(question.criteria).includes("Jev child")
       ? "jev-option-2"
       : "outside/the-combo";
