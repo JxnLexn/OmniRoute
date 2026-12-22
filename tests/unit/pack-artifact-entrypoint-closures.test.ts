@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import manifest from "../../package.json" with { type: "json" };
 import {
   APP_STAGING_ALLOWED_EXACT_PATHS,
   PACK_ARTIFACT_REQUIRED_PATHS,
@@ -182,9 +183,7 @@ test("every relative import of a shipped script is itself shipped (package.json 
   // #15040 made scripts/dev/responses-ws-proxy.mjs import ./peer-stamp.mjs, without adding
   // either file to `files`: the tarball then failed at postinstall with ERR_MODULE_NOT_FOUND.
   // Static like the tests above: unit suites never shell out to `npm pack`.
-  const filesEntries: string[] = JSON.parse(
-    fs.readFileSync(path.join(ROOT, "package.json"), "utf8")
-  ).files;
+  const filesEntries = manifest.files;
   const scripts = shippedScripts(filesEntries);
   assert.ok(scripts.length >= 20, `found only ${scripts.length} shipped scripts (walker broken?)`);
 
@@ -214,7 +213,6 @@ test("every relative import of a shipped script is itself shipped (package.json 
 });
 
 test("the packed consumer CLI includes its native probes, repair planner and Android patch", () => {
-  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
   const entry = "bin/cli/runtime/nativeDeps.mjs";
   const imported = relativeImports(path.join(ROOT, entry)).map((specifier) =>
     path.posix.normalize(path.posix.join(path.posix.dirname(entry), specifier))
