@@ -1,11 +1,20 @@
-import { describe, it, before } from "node:test";
+import { describe, it, before, after } from "node:test";
 import assert from "node:assert";
+import { z } from "zod";
+
+const invalidLimit = z.object({ error: z.object({ type: z.literal("invalid_request_error") }) });
+const fileList = z.object({
+  object: z.literal("list"),
+  data: z.array(z.object({ id: z.string(), object: z.literal("file") })),
+  has_more: z.boolean(),
+});
 
 // `GET /v1/files` fails closed for a caller that is neither an API key nor a
 // dashboard session (GHSA-m3hp-hq9g-fpmv), so the HTTP cases below present a
 // real key: the subject here is limit validation, not auth.
 process.env.API_KEY_SECRET = process.env.API_KEY_SECRET || "files-limit-validation-secret";
 
+const { resetDbInstance } = await import("@/lib/db/core");
 const { createFile, deleteFile } = await import("@/lib/db/files");
 const { createApiKey } = await import("@/lib/db/apiKeys");
 const { GET, parseFilesListQuery } = await import("@/app/api/v1/files/route");
@@ -14,6 +23,8 @@ let authHeaders: Record<string, string> = {};
 let apiKeyId = "";
 
 describe("GET /v1/files limit validation", () => {
+  after(() => resetDbInstance());
+
   before(async () => {
     const key = await createApiKey("files-limit-validation", "machine-files-limit", []);
     apiKeyId = key.id;
@@ -46,8 +57,7 @@ describe("GET /v1/files limit validation", () => {
       assert.equal(parsed.ok, false, `limit=${rawLimit} should be rejected`);
       if (parsed.ok) continue;
       assert.equal(parsed.response.status, 400);
-      const body = await parsed.response.json();
-      assert.equal(body.error.type, "invalid_request_error");
+      invalidLimit.parse(await parsed.response.json());
     }
   });
 
@@ -78,9 +88,9 @@ describe("GET /v1/files limit validation", () => {
         })
       );
       assert.equal(response.status, 200);
-      const body = await response.json();
-      assert.equal(body.object, "list");
+      const body = fileList.parse(await response.json());
       assert.equal(body.data.length, 1);
+      assert.ok(created.some((file) => file.id === body.data[0].id));
       assert.equal(body.has_more, true);
     } finally {
       for (const file of created) deleteFile(file.id);
@@ -93,16 +103,16 @@ describe("GET /v1/files limit validation", () => {
     );
 
     assert.equal(response.status, 400);
-    const body = await response.json();
-    assert.equal(body.error.type, "invalid_request_error");
+    invalidLimit.parse(await response.json());
   });
 
   it("rejects an anonymous list with 401 before the limit is even looked at (GHSA-m3hp-hq9g-fpmv)", async () => {
     const response = await GET(new Request("http://localhost/v1/files?limit=1"));
 
     assert.equal(response.status, 401);
-    const body = await response.json();
-    assert.equal(body.error.message, "Authentication required");
-    assert.equal(body.error.type, "authentication_error");
+    const body: unknown = await response.json();
+    assert.partialDeepStrictEqual(body, {
+      error: { message: "Authentication required", type: "authentication_error" },
+    });
   });
 });
