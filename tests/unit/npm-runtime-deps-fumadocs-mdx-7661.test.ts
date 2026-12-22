@@ -4,6 +4,8 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import pkg from "../../package.json" with { type: "json" };
+
 const REPO_ROOT = resolve(fileURLToPath(import.meta.url), "../../../");
 
 function listSourceFiles(dir: string, exts: string[]): string[] {
@@ -25,9 +27,8 @@ function listSourceFiles(dir: string, exts: string[]): string[] {
 }
 
 test("#7661 — fumadocs-mdx must not be a runtime dependency (npm install -g ETARGET exposure)", () => {
-  const pkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
-  const deps: Record<string, string> = pkg.dependencies || {};
-  const devDeps: Record<string, string> = pkg.devDependencies || {};
+  const deps = pkg.dependencies || {};
+  const devDeps = pkg.devDependencies || {};
 
   assert.ok(
     !("fumadocs-mdx" in deps),
