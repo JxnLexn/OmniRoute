@@ -6,13 +6,16 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { after, it } from "node:test";
 
+import { z } from "zod";
+import opencodePackage from "opencode-ai/package.json" with { type: "json" };
+
 const require = createRequire(import.meta.url);
 // Read the pin from the installed package instead of hard-coding it: the constant
 // was frozen at 1.18.8 and silently went stale when Dependabot bumped opencode-ai
 // to 1.18.18 (#10626), turning this into a base-red. Sourcing it from the resolved
 // package.json keeps the assertion just as strict (the binary must report exactly
 // the version this repo pins) while surviving future bumps.
-const OPENCODE_VERSION: string = require("opencode-ai/package.json").version;
+const OPENCODE_VERSION: string = opencodePackage.version;
 const testHome = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-opencode-8849-"));
 const originalHome = process.env.HOME;
 const originalFetch = globalThis.fetch;
@@ -28,20 +31,21 @@ after(() => {
 
 function runOpencode(binary: string, args: string[]) {
   const xdgRoot = path.join(testHome, "xdg");
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: testHome,
+    XDG_CONFIG_HOME: path.join(xdgRoot, "config"),
+    XDG_DATA_HOME: path.join(xdgRoot, "data"),
+    XDG_CACHE_HOME: path.join(xdgRoot, "cache"),
+    XDG_STATE_HOME: path.join(xdgRoot, "state"),
+    NO_COLOR: "1",
+    OPENCODE_DISABLE_AUTOUPDATE: "1",
+  };
   const result = spawnSync(binary, args, {
     cwd: testHome,
     encoding: "utf8",
     timeout: 30_000,
-    env: {
-      ...process.env,
-      HOME: testHome,
-      XDG_CONFIG_HOME: path.join(xdgRoot, "config"),
-      XDG_DATA_HOME: path.join(xdgRoot, "data"),
-      XDG_CACHE_HOME: path.join(xdgRoot, "cache"),
-      XDG_STATE_HOME: path.join(xdgRoot, "state"),
-      NO_COLOR: "1",
-      OPENCODE_DISABLE_AUTOUPDATE: "1",
-    },
+    env,
   });
 
   assert.ifError(result.error);
@@ -92,17 +96,28 @@ it("#8849 generated config is accepted by pinned OpenCode schema and startup", a
   const configCheck = runOpencode(opencodeBinary, ["debug", "config", "--pure"]);
   assert.strictEqual(configCheck.status, 0, configCheck.stderr);
   assert.doesNotMatch(configCheck.stderr, /Missing key .*\.limit\.output/);
-  const resolvedConfig = JSON.parse(configCheck.stdout);
-  assert.ok(resolvedConfig.provider.issue8849.models["context-only"].limit.output > 0);
-  assert.strictEqual(
-    resolvedConfig.provider.issue8849.models["context-input-output"].limit.output,
-    32768
-  );
+  const model = z.object({
+    limit: z.looseObject({ output: z.number() }),
+  });
+  const configSchema = z.object({
+    provider: z.object({
+      issue8849: z.object({
+        models: z.object({
+          "context-only": model,
+          "context-input-output": model,
+          "no-limit-metadata": model,
+        }),
+      }),
+    }),
+  });
+  const { models } = configSchema.parse(JSON.parse(configCheck.stdout)).provider.issue8849;
+  assert.ok(models["context-only"].limit.output > 0);
+  assert.strictEqual(models["context-input-output"].limit.output, 32768);
   // #11035/#11032 (PR #11054) made the generator ALWAYS emit both limit keys: a model
   // the catalog knows nothing about now gets the 128K context / 8K output fallbacks,
   // because OpenCode's v1 provider schema rejects the whole config on a missing
   // `limit.context` / `limit.output`. Before that fix the entry carried no `limit` at all.
-  assert.deepStrictEqual(resolvedConfig.provider.issue8849.models["no-limit-metadata"].limit, {
+  assert.deepStrictEqual(models["no-limit-metadata"].limit, {
     context: 128_000,
     output: 8_192,
   });
