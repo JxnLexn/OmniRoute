@@ -14,8 +14,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { resetDbInstance } from "../../src/lib/db/core.ts";
 import { resolveChatCoreRequestFormat } from "../../open-sse/handlers/chatCore/requestFormat.ts";
-import { shouldUseNativeOpenAICompatibleResponsesPassthrough } from "../../open-sse/handlers/chatCore/passthroughHelpers.ts";
+import {
+  isResponsesShapedBody,
+  shouldUseNativeOpenAICompatibleResponsesPassthrough,
+} from "../../open-sse/handlers/chatCore/passthroughHelpers.ts";
+
+test.after(() => resetDbInstance());
 
 test("internal chat-shaped handoff body is no longer treated as native Responses passthrough", () => {
   const clientRawRequest = {
@@ -83,4 +89,13 @@ test("genuine Responses-shaped body still takes the native passthrough fast path
     true,
     "a genuine Responses-shaped client body must keep the zero-translation fast path"
   );
+});
+
+test("Responses shape requires input even when messages is absent", () => {
+  assert.equal(isResponsesShapedBody({ model: "example" }), false);
+  assert.equal(isResponsesShapedBody({ input: "" }), true);
+});
+
+test("Responses shape excludes mixed bodies even when messages is empty", () => {
+  assert.equal(isResponsesShapedBody({ input: "hello", messages: [] }), false);
 });
