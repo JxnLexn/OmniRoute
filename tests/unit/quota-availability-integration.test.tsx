@@ -249,7 +249,7 @@ it.each([false, true])(
 it("shows Kimi in the provider filter while preserving the moonshot filter value", async () => {
   fixture(false, false, ["moonshot", "kimi-coding"]);
   mount("en");
-  fireEvent.click(await screen.findByLabelText("Filter quota providers", { selector: "summary" }));
+  fireEvent.click(await screen.findByLabelText("Filter quota providers", { selector: "button" }));
   const kimi = screen.getByRole("checkbox", { name: "Kimi", exact: true });
   expect(screen.getByRole("checkbox", { name: "Kimi Coding", exact: true })).toBeDefined();
   fireEvent.click(kimi);

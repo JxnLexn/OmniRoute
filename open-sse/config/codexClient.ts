@@ -1,6 +1,9 @@
 import { z } from "zod";
 import type { SafeOutboundFetchOptions } from "@/shared/network/safeOutboundFetch";
-import { canStartBackgroundRefresh } from "@/shared/utils/backgroundRefresh";
+import {
+  canStartBackgroundRefresh,
+  canStartClientVersionLookup,
+} from "@/shared/utils/backgroundRefresh";
 import {
   CODEX_CLI_RS_ORIGINATOR,
   DEFAULT_CODEX_CLIENT_VERSION,
@@ -111,7 +114,7 @@ function parseCodexReleaseTag(tagName: unknown): string | null {
   return match ? match[0] : null;
 }
 
-function compareDottedTriple(left: string, right: string): number {
+export function compareDottedTriple(left: string, right: string): number {
   const leftParts = left.split(".").map((part) => Number.parseInt(part, 10));
   const rightParts = right.split(".").map((part) => Number.parseInt(part, 10));
   for (let i = 0; i < 3; i += 1) {
@@ -196,6 +199,15 @@ export function clearCodexClientVersionCache(): void {
 }
 
 export function getCodexClientVersion(): string {
+  return currentCodexClientVersion(true);
+}
+
+/** Read the version used by the HTTP connector without starting a registry lookup. */
+export function peekCodexClientVersion(): string {
+  return currentCodexClientVersion(false);
+}
+
+function currentCodexClientVersion(allowRefresh: boolean): string {
   const override =
     getCliVersionOverride("codex") ||
     getSafeEnvValue(CODEX_VERSION_OVERRIDE_ENV, SAFE_HEADER_TOKEN_PATTERN);
@@ -204,12 +216,14 @@ export function getCodexClientVersion(): string {
   // Refresh expired caches too: long-lived inference traffic may never invoke
   // model discovery again. Return the last known version while refreshing.
   if (
+    allowRefresh &&
     canStartBackgroundRefresh() &&
     !process.env.NODE_TEST_CONTEXT &&
     (!versionCache || now - versionCache.fetchedAt >= CODEX_VERSION_CACHE_TTL_MS) &&
     !versionInFlight &&
     !codexVersionRefresh &&
-    now - versionLookupFailedAt >= CODEX_VERSION_RETRY_AFTER_FAILURE_MS
+    now - versionLookupFailedAt >= CODEX_VERSION_RETRY_AFTER_FAILURE_MS &&
+    canStartClientVersionLookup("codex-cli")
   ) {
     void resolveCodexClientVersion();
   }
@@ -247,7 +261,12 @@ async function readCodexVersionMetadata(response: Response, signal: AbortSignal)
   }
 }
 
-/** Refresh only during model discovery. Inference reads the validated cache synchronously. */
+/**
+ * Refresh the registry version, during model discovery only. Inference reads
+ * the cached versions synchronously through getCodexClientVersion(), which
+ * also starts a background refresh of the release version once that cache is
+ * missing or expired.
+ */
 export function refreshCodexClientVersion(fetchImpl: CodexClientVersionFetch): Promise<string> {
   const override =
     getCliVersionOverride("codex") ||
@@ -410,6 +429,32 @@ export function resolveCodexAdvertisedVersion(
     getCodexClientVersionFromHeaders(clientHeaders) ||
     getCodexClientVersion()
   );
+}
+
+const CODEX_STRICT_TRIPLE_PATTERN = /^\d+\.\d+\.\d+$/;
+
+/**
+ * True when a model refusal to this request must not teach the exact-model lock because of the
+ * client version it advertised upstream (see resolveCodexAdvertisedVersion): the caller sent its
+ * own version, and that version is not a plain x.y.z at least as new as the one OmniRoute sends
+ * by itself. The ChatGPT backend can refuse a model to an older or unrecognized client while it
+ * serves the model to current ones. With no caller version, OmniRoute's own version went
+ * upstream; a dashboard override replaces the caller's version. Both keep the lock.
+ */
+export function isCodexCallerVersionUntrustedForLock(
+  clientHeaders?: Record<string, string> | null
+): boolean {
+  if (getCliVersionOverride("codex")) return false;
+  const callerVersion = getCodexClientVersionFromHeaders(clientHeaders);
+  if (!callerVersion) return false;
+  const ownVersion = getCodexClientVersion();
+  if (
+    !CODEX_STRICT_TRIPLE_PATTERN.test(callerVersion) ||
+    !CODEX_STRICT_TRIPLE_PATTERN.test(ownVersion)
+  ) {
+    return true;
+  }
+  return compareDottedTriple(callerVersion, ownVersion) < 0;
 }
 
 export function getCodexUserAgent(versionOverride?: string | null): string {

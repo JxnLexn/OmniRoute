@@ -17,7 +17,6 @@
 
 import { test, describe, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { ANTIGRAVITY_IDE_FALLBACK_VERSION } from "../../open-sse/services/antigravityVersion.ts";
 
 import {
   ensureAntigravityProjectAssigned,
@@ -144,7 +143,7 @@ describe("ensureAntigravityProjectAssigned", () => {
 
     assert.match(
       capturedHeaders?.get("User-Agent") || "",
-      /^antigravity\/cli\/1\.5\.9 \(aidev_client; os_type=.+; arch=.+; auth_method=consumer\)$/
+      /^antigravity\/cli\/1\.5\.31 \(aidev_client; os_type=.+; arch=.+; auth_method=consumer\)$/
     );
     assert.equal(capturedHeaders?.get("X-Goog-Api-Client"), null);
     assert.equal(capturedHeaders?.get("Client-Metadata"), null);
@@ -159,10 +158,9 @@ describe("ensureAntigravityProjectAssigned", () => {
 
     await ensureAntigravityProjectAssigned("ide-token", mockFetch);
 
-    assert.ok(
-      capturedHeaders
-        ?.get("User-Agent")
-        ?.startsWith(`antigravity/ide/${ANTIGRAVITY_IDE_FALLBACK_VERSION} `)
+    assert.match(
+      capturedHeaders?.get("User-Agent") || "",
+      /^antigravity\/hub\/2\.41\.0 \(aidev_client; os_type=/
     );
     assert.equal(capturedHeaders?.get("X-Goog-Api-Client"), null);
     assert.equal(capturedHeaders?.get("Client-Metadata"), null);

@@ -74,14 +74,16 @@ async function saveTask(task: CodexWakeupTaskInput, id: string | null, provider:
       );
   }
   const nowMs = Date.now();
-  const previous = id ? getCodexWakeupTask(id) : null;
-  const sameSchedule =
-    previous?.enabled && JSON.stringify(previous.schedule) === JSON.stringify(task.schedule);
-  const nextRunAt = task.enabled
-    ? sameSchedule
-      ? previous.nextRunAt
-      : nextWakeupAt(task.schedule, nowMs)
-    : null;
+  let nextRunAt: string | null = null;
+  if (task.enabled) {
+    const previous = id === null ? null : getCodexWakeupTask(id);
+    nextRunAt =
+      previous?.enabled &&
+      previous.nextRunAt !== null &&
+      JSON.stringify(previous.schedule) === JSON.stringify(task.schedule)
+        ? previous.nextRunAt
+        : nextWakeupAt(task.schedule, nowMs);
+  }
   const saved = id
     ? updateCodexWakeupTask(id, task, nextRunAt, nowMs)
     : createCodexWakeupTask(task, nextRunAt, nowMs, provider);
