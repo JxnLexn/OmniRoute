@@ -733,7 +733,7 @@ No other session, script or loop may apply the label on its own.
 
 Set the repository Actions variable `DERIVED_REFRESH_AUTOLAND` to `true` to enable labeling.
 Clear it or set a different value to return to dry-run mode.
-Labeling requires a queue approver's token. See the [workflow configuration](../../.github/workflows/derived-refresh-autoland.yml).
+Labeling requires a queue approver's token. See the [workflow configuration](https://github.com/diegosouzapw/OmniRoute/blob/v3.8.56/.github/workflows/derived-refresh-autoland.yml).
 The workflow reports its decision in the run summary, including in dry-run mode.
 In `live` mode the queue can land the labeled PR after its usual checks.
 In `shadow` mode the queue reports its verdict and landing is manual.

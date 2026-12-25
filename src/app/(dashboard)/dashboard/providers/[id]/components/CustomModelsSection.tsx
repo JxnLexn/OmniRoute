@@ -64,6 +64,7 @@ function targetFormatLabel(value: string, t: (key: string) => string): string {
 
 const MODEL_ENDPOINT_OPTIONS: ModelSupportedEndpoint[] = [
   "chat",
+  "realtime",
   "embeddings",
   "rerank",
   "images",
@@ -84,6 +85,7 @@ const CHECK_LABEL = "flex min-w-0 items-center gap-1.5 text-xs text-text-main cu
 function endpointLabel(endpoint: ModelSupportedEndpoint, t: (key: string) => string): string {
   const labels: Partial<Record<ModelSupportedEndpoint, string>> = {
     chat: t("supportedEndpointChat"),
+    realtime: "Realtime",
     embeddings: t("supportedEndpointEmbeddings"),
     rerank: providerText(t, "rerankEndpoint", "Rerank"),
     images: t("supportedEndpointImages"),

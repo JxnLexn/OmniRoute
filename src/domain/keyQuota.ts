@@ -59,6 +59,8 @@ export interface CheckKeyQuotaDeps {
 
 export interface RecordKeyQuotaDeps {
   now?: () => number;
+  /** Realtime records the request at dispatch, before usage tokens arrive. */
+  countRequest?: boolean;
   /**
    * The reservation of the call that is recording. It is released here: from now on the
    * recorded count carries the call. `null` = this call holds none. Omitted = release the
@@ -260,7 +262,7 @@ export function recordKeyQuotaUsage(
   const nowMs = (deps.now ?? Date.now)();
   try {
     if (billableTokens > 0) incrementKeyQuotaCounter(apiKeyId, "tpm", billableTokens, nowMs);
-    incrementKeyQuotaCounter(apiKeyId, "rpm", 1, nowMs);
+    if (deps.countRequest !== false) incrementKeyQuotaCounter(apiKeyId, "rpm", 1, nowMs);
   } catch {
     // B29 — drift acceptable; never propagate.
   } finally {

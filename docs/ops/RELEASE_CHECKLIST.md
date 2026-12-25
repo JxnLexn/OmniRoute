@@ -120,7 +120,7 @@ and passkeys, and by default keeps the image as a 3-day run artifact without pub
 ### DigitalOcean Marketplace image
 
 Once the workflow reaches the default branch, the
-[DigitalOcean Marketplace image workflow](../../.github/workflows/digitalocean-marketplace.yml)
+[DigitalOcean Marketplace image workflow](https://github.com/diegosouzapw/OmniRoute/blob/v3.8.56/.github/workflows/digitalocean-marketplace.yml)
 can follow a successful **Publish to Docker Hub** run for a stable tag.
 The repository variable `DO_MARKETPLACE_AUTO` defaults to manual dispatch only
 when unset or `off`. Use `build` for the snapshot and HTTPS smoke test or `submit`

@@ -10,6 +10,13 @@
  * The flag is read before any catalog lookup, so with the flag off the guard
  * costs no extra DB read per request.
  */
+import {
+  CODEX_LIVE_ENDPOINT,
+  CODEX_LIVE_MODEL_ID,
+  CODEX_LIVE_SIGNALING_ENDPOINT,
+} from "@omniroute/open-sse/config/codexLiveRegistry";
+import { resolvesToCodexLiveModel } from "@omniroute/open-sse/services/modelEndpointPolicy";
+import { isRealtimeModel } from "@omniroute/open-sse/config/realtimeRegistry";
 import { getActiveSyncedCatalog } from "@/lib/db/models/activeSyncedCatalog";
 import { getComboByName } from "@/lib/db/combos";
 import {
@@ -36,6 +43,8 @@ type TaggedModel = {
 const ENDPOINT_ROUTE: Record<string, string> = {
   chat: "/v1/chat/completions",
   responses: "/v1/responses",
+  realtime: "/v1/realtime",
+  [CODEX_LIVE_ENDPOINT]: CODEX_LIVE_SIGNALING_ENDPOINT.path,
   embeddings: "/v1/embeddings",
   rerank: "/v1/rerank",
   images: "/v1/images/generations",
@@ -76,9 +85,8 @@ export function getModelEndpointMismatchMessage(
   const alternatives = [
     ...new Set(
       supported
-        .map((endpoint) => ENDPOINT_ROUTE[endpoint])
-        .filter((path): path is string => Boolean(path))
-        .map((path) => "POST " + path)
+        .filter((endpoint) => Object.hasOwn(ENDPOINT_ROUTE, endpoint))
+        .map((endpoint) => (endpoint === "realtime" ? "GET " : "POST ") + ENDPOINT_ROUTE[endpoint])
     ),
   ];
   // Routes are prefixed with the HTTP method: errorResponse() sanitizes absolute
@@ -95,24 +103,37 @@ export function getModelEndpointMismatchMessage(
   );
 }
 
+export function getCodexLiveEndpointMismatch(provider: string, model: string): string | null {
+  if (!resolvesToCodexLiveModel(provider, model)) return null;
+  const { method, path } = CODEX_LIVE_SIGNALING_ENDPOINT;
+  return `Model '${CODEX_LIVE_MODEL_ID}' uses ${method} ${path}?model=${CODEX_LIVE_MODEL_ID} for WebRTC.`;
+}
+
 export async function getRequestedModelEndpointMismatch(
   fullModelId: string,
   requested: RequestedEndpoint
 ): Promise<string | null> {
   if (typeof fullModelId !== "string") return null;
   const rosebudChat = fullModelId.startsWith("rosebud/") && requested === "chat";
-  if (!rosebudChat && !isModelEndpointCapabilityGateEnabled()) return null;
   const slash = fullModelId.indexOf("/");
   if (slash <= 0 || slash >= fullModelId.length - 1) return null;
   const provider = fullModelId.slice(0, slash);
   const modelId = fullModelId.slice(slash + 1);
+  // A fixed signaling-only model must never dispatch through a request/response executor.
+  const codexLiveMismatch = getCodexLiveEndpointMismatch(provider, modelId);
+  if (codexLiveMismatch) return codexLiveMismatch;
+  if (!rosebudChat && !isModelEndpointCapabilityGateEnabled()) return null;
   try {
     let rejection: string | null;
     if (rosebudChat) {
       rejection = "Rosebud generates assets and does not support chat completions.";
     } else {
-      const catalog = await getActiveSyncedCatalog(provider);
-      const model = catalog.models.find((row) => row.id === modelId);
+      const model = isRealtimeModel(provider, modelId)
+        ? {
+            supportedEndpoints: ["realtime"],
+            endpointCapabilitySource: "inferred",
+          }
+        : (await getActiveSyncedCatalog(provider)).models.find((row) => row.id === modelId);
       rejection = getModelEndpointMismatchMessage(fullModelId, model, requested);
     }
     if (!rejection) return null;

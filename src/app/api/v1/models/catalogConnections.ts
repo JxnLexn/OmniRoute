@@ -1,3 +1,4 @@
+import { hasCodexLiveOAuthIdentity } from "@omniroute/open-sse/services/codexAccountHeaders";
 import { createLazyConnectionView } from "@/lib/db/providers/lazyConnectionView";
 import { getCachedRawProviderConnections } from "@/lib/db/readCache";
 import { withEnvApiKeyCatalogConnections } from "@/lib/providers/envApiKey";
@@ -33,6 +34,7 @@ export async function loadCatalogConnections(
           excludedModels: getConnectionExcludedModels(connection.providerSpecificData),
           baseUrl: (connection.providerSpecificData as { baseUrl?: unknown } | undefined)?.baseUrl,
         },
+        codexLiveEligible: includeModels && hasCodexLiveOAuthIdentity(connection),
         qoderImageEligible:
           includeModels &&
           (qoderProviderKeys.has(provider) || qoderProviderKeys.has(alias)) &&

@@ -544,6 +544,7 @@ export function recordCost(apiKeyId: string, cost: number, details?: RecordCostD
         success: details.success,
         timestamp: details.timestamp,
         requestId: details.requestId,
+        unitPrices: details.unitPrices,
       });
     }
     recordBudgetRuleSpend(apiKeyId, cost);
@@ -565,6 +566,7 @@ export interface RecordCostDetails {
   success?: boolean;
   timestamp?: string;
   requestId?: string | null;
+  unitPrices?: { input: number; output: number };
 }
 
 /**

@@ -10,6 +10,9 @@
 import { isDecisionsOnlyModel, isDecisionsOnlyProvider } from "../config/decisionsProviders.ts";
 import { MARTLLM_IMAGE_PROVIDER } from "../config/providers/registry/martllm/imageModels.ts";
 import { GEMINI_SYSTEMONE_PROVIDER_ID } from "../config/systemOneRegistry.ts";
+import { isCodexLiveModel } from "../config/codexLiveRegistry.ts";
+import { splitCodexReasoningSuffix } from "../executors/codex/reasoningSuffix.ts";
+import { isRealtimeModel } from "../config/realtimeRegistry.ts";
 
 export type ModelEndpointKind =
   "chat" | "image" | "video" | "embedding" | "rerank" | "non-chat" | "unknown";
@@ -17,7 +20,12 @@ export type ModelEndpointKind =
 export type ModelEndpointDecision = {
   kind: ModelEndpointKind;
   chatSelectable: boolean;
-  reason: "explicit-endpoints" | "provider-policy" | "unclassified";
+  reason:
+    | "explicit-endpoints"
+    | "provider-policy"
+    | "codex-live-registry"
+    | "realtime-registry"
+    | "unclassified";
 };
 
 type EndpointAwareModel = {
@@ -136,13 +144,21 @@ function classifyOpenAiModelDecision(
   return explicit?.chatSelectable && hasSpecialtyEndpoint ? explicit : openAiDecision;
 }
 
+/** The text executor would rewrite a Codex reasoning suffix to this signaling-only model. */
+export function resolvesToCodexLiveModel(provider: string, modelId: string): boolean {
+  return (
+    (provider === "codex" || provider === "cx") &&
+    isCodexLiveModel(provider, splitCodexReasoningSuffix(modelId).baseModel)
+  );
+}
+
 export function getModelEndpointDecision(
   provider: string | null | undefined,
   modelId: string,
   supportedEndpoints?: readonly string[]
 ): ModelEndpointDecision {
-  const explicit = classifyExplicitEndpoints(supportedEndpoints);
   const providerId = provider?.trim().toLowerCase();
+  const explicit = classifyExplicitEndpoints(supportedEndpoints);
   // Decisions-only providers (TypeSafe Jev, #14498) are never chat models, even
   // when a stored row carries the synthetic `["chat"]` default.
   if (isDecisionsOnlyProvider(provider)) {
@@ -164,6 +180,16 @@ export function getModelEndpointDecision(
     // letting that win would keep importing exactly the variants this excludes.
     const openRouterDecision = classifyOpenRouterModel(modelId);
     if (openRouterDecision) return openRouterDecision;
+  }
+  if (providerId && resolvesToCodexLiveModel(providerId, modelId)) {
+    return {
+      kind: "non-chat",
+      chatSelectable: false,
+      reason: isCodexLiveModel(providerId, modelId) ? "codex-live-registry" : "provider-policy",
+    };
+  }
+  if (providerId && isRealtimeModel(providerId, modelId)) {
+    return { kind: "non-chat", chatSelectable: false, reason: "realtime-registry" };
   }
   if (providerId === "openai") {
     const openAiDecision = classifyOpenAiModelDecision(modelId, supportedEndpoints, explicit);
