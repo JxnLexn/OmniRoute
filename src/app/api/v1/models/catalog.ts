@@ -1135,7 +1135,7 @@ async function prepareCatalogBuild(
   };
   if (!options.includeModels) return context;
 
-  const models = [];
+  const models: Array<Record<string, unknown> & { capabilities?: Record<string, unknown> }> = [];
   const advertisedAutoIds = new Set<string>();
 
   // #4164: advertise the built-in zero-setup `auto/*` combos at the very top.

@@ -895,7 +895,7 @@ export function matchesProviderFilter(
   connection: { provider?: unknown } | null | undefined,
   providerFilter: string | readonly string[]
 ): boolean {
-  if (Array.isArray(providerFilter)) {
+  if (typeof providerFilter !== "string") {
     return (
       providerFilter.length === 0 ||
       (typeof connection?.provider === "string" && providerFilter.includes(connection.provider))

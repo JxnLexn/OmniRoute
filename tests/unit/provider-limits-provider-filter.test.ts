@@ -23,6 +23,14 @@ test("PR#769: matchesProviderFilter — 'all' lets every connection through", ()
   assert.equal(matchesProviderFilter(null, "all"), true);
 });
 
+test("readonly provider selections match exact keys while legacy single filters group aliases", () => {
+  const selected = Object.freeze(["kimi-coding", "claude"]);
+  const account = { provider: "kimi-coding-apikey" };
+  assert.equal(matchesProviderFilter(account, "kimi-coding"), true);
+  assert.equal(matchesProviderFilter(account, selected), false);
+  assert.equal(matchesProviderFilter({ provider: "claude" }, selected), true);
+});
+
 test("PR#769: matchesProviderFilter — exact match on a specific provider key", () => {
   assert.equal(matchesProviderFilter({ provider: "openai" }, "openai"), true);
   assert.equal(matchesProviderFilter({ provider: "openai" }, "anthropic"), false);
@@ -78,7 +86,10 @@ test("PR#769: buildProviderOptions — honors a custom comparator (e.g. Turkish-
   // unchanged — verify with a reverse comparator instead of pulling in the
   // real i18n helper.
   const reverse = (a: string, b: string) => b.localeCompare(a);
-  const out = buildProviderOptions([{ provider: "a" }, { provider: "c" }, { provider: "b" }], reverse);
+  const out = buildProviderOptions(
+    [{ provider: "a" }, { provider: "c" }, { provider: "b" }],
+    reverse
+  );
   assert.deepEqual(out, ["c", "b", "a"]);
 });
 

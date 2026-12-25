@@ -676,7 +676,8 @@ async function lookupModelMeta(
       compatOverrideMatch
     );
     applyCodexThinkingMetadata(metadata, providerId, resolvedModelId, Boolean(syncedMatch));
-    if (effort || nativeEffort) metadata.resolvedThinkingEffort = nativeEffort || effort;
+    const resolvedEffort = nativeEffort || effort;
+    if (resolvedEffort) metadata.resolvedThinkingEffort = resolvedEffort;
     if (
       syncedModels.some(
         (row) =>

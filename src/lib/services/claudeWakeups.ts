@@ -90,9 +90,15 @@ export function createClaudeWakeupDeps() {
     claim: claimClaudeWakeup,
     recordReset: recordClaudeWakeupReset,
     refresh: (connection: ClaudeWakeupConnection) =>
-      refreshAndUpdateCredentialsWithResolver(connection, loadClaudeExecutor, {
-        allowRotatingRefresh: true,
-      }),
+      refreshAndUpdateCredentialsWithResolver(
+        {
+          ...connection,
+          testStatus: connection.testStatus ?? undefined,
+          isActive: connection.isActive ?? undefined,
+        },
+        loadClaudeExecutor,
+        { allowRotatingRefresh: true }
+      ),
     now: Date.now,
   };
 }
