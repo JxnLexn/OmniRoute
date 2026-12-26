@@ -2,10 +2,10 @@
 
 import Card from "@/shared/components/Card";
 import Button from "@/shared/components/Button";
-import Icon from "@/shared/components/Icon";
 import ProviderConnectionPermissionList from "./ProviderConnectionPermissionList";
 import PreferredConnectionsSection from "./PreferredConnectionsSection";
 
+import KeyPolicySelectionChip from "./KeyPolicySelectionChip";
 import { useKeyPolicyEditor } from "./KeyPolicyEditorContext";
 
 export default function KeyPolicyConnectionsTab() {
@@ -52,30 +52,20 @@ function SelectedConnectionChips() {
           {formState.selectedConnections.map((connId) => {
             const conn = allConnections.find((c) => c.id === connId);
             return (
-              <span
+              <KeyPolicySelectionChip
                 key={connId}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface border border-border text-xs font-mono"
-              >
-                {conn?.name ? `${conn.name} (${connId.slice(0, 8)})` : connId}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="h-4 w-4 p-0 text-text-muted hover:text-error"
-                  onClick={() =>
-                    updateState((p) => ({
-                      ...p,
-                      selectedConnections: p.selectedConnections.filter((id) => id !== connId),
-                      selectedPreferredConnections: p.selectedPreferredConnections.filter(
-                        (id) => id !== connId
-                      ),
-                    }))
-                  }
-                  aria-label={t("removeSelection", { name: connId })}
-                >
-                  <Icon name="close" size={12} />
-                </Button>
-              </span>
+                label={conn?.name ? `${conn.name} (${connId.slice(0, 8)})` : connId}
+                removeLabel={t("removeSelection", { name: connId })}
+                onRemove={() =>
+                  updateState((p) => ({
+                    ...p,
+                    selectedConnections: p.selectedConnections.filter((id) => id !== connId),
+                    selectedPreferredConnections: p.selectedPreferredConnections.filter(
+                      (id) => id !== connId
+                    ),
+                  }))
+                }
+              />
             );
           })}
         </div>

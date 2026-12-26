@@ -217,35 +217,32 @@ const BUTTONS = TAGS.filter((t) => t.name === "Button");
 // tall) and `icon-2xs` (24px square).
 const HAND_DENSE = /(?<![\w:-])!?(size-[4567]|min-h-[04567]|h-[4567])(?![\w.-])/;
 const DENSE_KEPT: Kept[] = [
-  ...[
-    "removeClaudeCodeDefault",
-    "blockClaudeCodeFamily(",
-    "name: provider",
-    "getModelDisplayName(modelId)",
-  ].map((marker) => ({
-    file: "api-manager/[id]/access/tabs/ModelsTab.tsx",
-    marker,
-    reason:
-      "16px x on a selection chip, kept by the owner as it is (#19620, HOVER_ONLY_KEPT in " +
-      "destructive-ghost-row-actions-19620.test.ts).",
-  })),
+  ...["removeClaudeCodeDefault", "blockClaudeCodeFamily(", 't("removeSelection", { name })'].map(
+    (marker) => ({
+      file: "api-manager/[id]/access/tabs/ModelsTab.tsx",
+      marker,
+      reason:
+        "16px x on a selection chip, kept by the owner as it is (#19620, HOVER_ONLY_KEPT in " +
+        "destructive-ghost-row-actions-19620.test.ts).",
+    })
+  ),
   {
     file: "api-manager/[id]/access/tabs/ModelsTab.tsx",
     marker: "setClaudeCodeFamiliesExpanded(",
     reason: "Expand toggle that is the label of the same selection chip (see above).",
   },
-  ...[
-    "KeyPolicyBehaviourTab.tsx",
-    "KeyPolicyCombosTab.tsx",
-    "KeyPolicyConnectionsTab.tsx",
-    "KeyPolicyGeneralTab.tsx",
-    "KeyPolicyLimitsTab.tsx",
-    "KeyPolicyModelsTab.tsx",
-  ].map((name) => ({
-    file: `api-manager/components/${name}`,
-    marker: "removeSelection",
-    reason: "16px x on a key-policy chip, kept by the owner as it is (#19620, same list).",
-  })),
+  {
+    file: "api-manager/components/KeyPolicySelectionChip.tsx",
+    marker: "aria-label={removeLabel}",
+    reason: "16px x shared by combo, connection and quota pool selection chips (#19620).",
+  },
+  ...["KeyPolicyBehaviourTab.tsx", "KeyPolicyGeneralTab.tsx", "KeyPolicyModelsTab.tsx"].map(
+    (name) => ({
+      file: `api-manager/components/${name}`,
+      marker: "removeSelection",
+      reason: "16px x on a key-policy chip, kept by the owner as it is (#19620, same list).",
+    })
+  ),
 ];
 
 test('B: dense buttons use size="2xs" / "icon-2xs", not hand-made heights', () => {

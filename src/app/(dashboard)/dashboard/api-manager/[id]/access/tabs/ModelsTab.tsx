@@ -536,11 +536,25 @@ function ClaudeCodeFamilyChips({
   );
 }
 
+function RemoveSelectionButton({ name, onRemove }: { name: string; onRemove: () => void }) {
+  const t = useTranslations("apiManager");
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      onClick={onRemove}
+      className="h-4 w-4 min-h-0 min-w-0 p-0 text-text-muted hover:text-error"
+      aria-label={t("removeSelection", { name })}
+    >
+      <Icon name="close" size={12} />
+    </Button>
+  );
+}
+
 function ProviderScopeChip({
   scope,
   toggleModel,
 }: Pick<ModelsTabProps, "toggleModel"> & { scope: string }) {
-  const t = useTranslations("apiManager");
   const provider = scope.slice(0, -2);
   return (
     <span
@@ -548,15 +562,7 @@ function ProviderScopeChip({
       title={scope}
     >
       <span className="font-mono truncate max-w-[120px]">{provider}</span>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        onClick={() => toggleModel(scope)}
-        className="h-4 w-4 min-h-0 min-w-0 p-0 text-text-muted hover:text-error"
-        aria-label={t("removeSelection", { name: provider })}
-      >
-        <Icon name="close" size={12} />
-      </Button>
+      <RemoveSelectionButton name={provider} onRemove={() => toggleModel(scope)} />
     </span>
   );
 }
@@ -565,21 +571,15 @@ function SelectedModelChip({
   modelId,
   toggleModel,
 }: Pick<ModelsTabProps, "toggleModel"> & { modelId: string }) {
-  const t = useTranslations("apiManager");
   return (
     <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-surface text-text-main text-3xs rounded border border-border">
       <span className="font-mono truncate max-w-[120px]" title={modelId}>
         {getModelDisplayName(modelId)}
       </span>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        onClick={() => toggleModel(modelId)}
-        className="h-4 w-4 min-h-0 min-w-0 p-0 text-text-muted hover:text-error"
-        aria-label={t("removeSelection", { name: getModelDisplayName(modelId) })}
-      >
-        <Icon name="close" size={12} />
-      </Button>
+      <RemoveSelectionButton
+        name={getModelDisplayName(modelId)}
+        onRemove={() => toggleModel(modelId)}
+      />
     </span>
   );
 }

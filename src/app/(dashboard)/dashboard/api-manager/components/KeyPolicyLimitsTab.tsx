@@ -16,6 +16,7 @@ import {
 } from "../keyTemplatePolicyUtils";
 
 import type { PolicyEditorFormState } from "../keyTemplatePolicyUtils";
+import KeyPolicySelectionChip from "./KeyPolicySelectionChip";
 import { useKeyPolicyEditor } from "./KeyPolicyEditorContext";
 import EffectiveBudgetCard from "../../costs/budget-rules/EffectiveBudgetCard";
 
@@ -365,27 +366,17 @@ function QuotaPoolRestrictions() {
       {formState.allowedQuotas.length > 0 && (
         <div className="flex flex-wrap gap-1 pt-1">
           {formState.allowedQuotas.map((poolId) => (
-            <span
+            <KeyPolicySelectionChip
               key={poolId}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface border border-border text-xs font-mono"
-            >
-              {poolId}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="h-4 w-4 p-0 text-text-muted hover:text-error"
-                onClick={() =>
-                  updateState((p) => ({
-                    ...p,
-                    allowedQuotas: p.allowedQuotas.filter((id) => id !== poolId),
-                  }))
-                }
-                aria-label={t("removeSelection", { name: poolId })}
-              >
-                <Icon name="close" size={12} />
-              </Button>
-            </span>
+              label={poolId}
+              removeLabel={t("removeSelection", { name: poolId })}
+              onRemove={() =>
+                updateState((p) => ({
+                  ...p,
+                  allowedQuotas: p.allowedQuotas.filter((id) => id !== poolId),
+                }))
+              }
+            />
           ))}
         </div>
       )}

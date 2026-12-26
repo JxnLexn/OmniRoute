@@ -8,6 +8,7 @@ import { AllowedCombosSection } from "./AllowedCombosSection";
 import { ApiKeyAutoCombosToggle } from "./ApiKeyAutoCombosToggle";
 import { ApiKeyCcDiscoveryAliasesToggle } from "./ApiKeyCcDiscoveryAliasesToggle";
 
+import KeyPolicySelectionChip from "./KeyPolicySelectionChip";
 import { useKeyPolicyEditor } from "./KeyPolicyEditorContext";
 
 export default function KeyPolicyCombosTab() {
@@ -105,27 +106,17 @@ function SelectedComboChips() {
       {formState.selectedCombos.length > 0 && (
         <div className="flex flex-wrap gap-1 pt-1">
           {formState.selectedCombos.map((comboName) => (
-            <span
+            <KeyPolicySelectionChip
               key={comboName}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface border border-border text-xs font-mono"
-            >
-              {comboName}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="h-4 w-4 p-0 text-text-muted hover:text-error"
-                onClick={() =>
-                  updateState((p) => ({
-                    ...p,
-                    selectedCombos: p.selectedCombos.filter((c) => c !== comboName),
-                  }))
-                }
-                aria-label={t("removeSelection", { name: comboName })}
-              >
-                <Icon name="close" size={12} />
-              </Button>
-            </span>
+              label={comboName}
+              removeLabel={t("removeSelection", { name: comboName })}
+              onRemove={() =>
+                updateState((p) => ({
+                  ...p,
+                  selectedCombos: p.selectedCombos.filter((c) => c !== comboName),
+                }))
+              }
+            />
           ))}
         </div>
       )}
