@@ -3,14 +3,9 @@ import { z } from "zod";
 
 import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
 import { buildComboHealthAutopilotReport } from "@/lib/monitoring/comboHealthAutopilot";
+import { comboForecastSchema, readComboForecastQuery } from "../comboForecastQuery";
 
-const querySchema = z.object({
-  range: z.enum(["1h", "24h", "7d", "30d"]).default("24h"),
-  horizon: z.enum(["24h", "7d", "30d"]).default("30d"),
-  comboId: z
-    .string()
-    .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i)
-    .optional(),
+const querySchema = comboForecastSchema("24h").extend({
   includeHealthy: z
     .enum(["true", "false"])
     .transform((value) => value === "true")
@@ -28,9 +23,7 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const parsed = querySchema.safeParse({
-      range: searchParams.get("range") || undefined,
-      horizon: searchParams.get("horizon") || undefined,
-      comboId: searchParams.get("comboId") || undefined,
+      ...readComboForecastQuery(searchParams),
       includeHealthy: searchParams.get("includeHealthy") || undefined,
       includeActions: searchParams.get("includeActions") || undefined,
     });

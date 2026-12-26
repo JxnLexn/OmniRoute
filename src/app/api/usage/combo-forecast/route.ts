@@ -1,17 +1,10 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
 
 import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
 import { buildComboForecastResponse } from "@/lib/usage/comboForecast";
+import { comboForecastSchema, readComboForecastQuery } from "../comboForecastQuery";
 
-const querySchema = z.object({
-  range: z.enum(["1h", "24h", "7d", "30d"]).default("7d"),
-  horizon: z.enum(["24h", "7d", "30d"]).default("30d"),
-  comboId: z
-    .string()
-    .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i)
-    .optional(),
-});
+const querySchema = comboForecastSchema("7d");
 
 export async function GET(request: Request) {
   const authError = await requireManagementAuth(request);
@@ -19,11 +12,7 @@ export async function GET(request: Request) {
 
   try {
     const { searchParams } = new URL(request.url);
-    const parsed = querySchema.safeParse({
-      range: searchParams.get("range") || undefined,
-      horizon: searchParams.get("horizon") || undefined,
-      comboId: searchParams.get("comboId") || undefined,
-    });
+    const parsed = querySchema.safeParse(readComboForecastQuery(searchParams));
 
     if (!parsed.success) {
       return NextResponse.json(
