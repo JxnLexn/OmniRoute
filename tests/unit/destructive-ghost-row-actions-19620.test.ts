@@ -115,16 +115,13 @@ const HOVER_ERROR_INK = /hover:!?text-(error|red-\d+|destructive)\b/;
 // a form row, a toolbar or nav action) keeps the quiet grey with error ink on hover. Every kept
 // hover-red ghost/outline button is listed here with its reason; anything new fails.
 const HOVER_ONLY_KEPT: Array<{ file: string; marker: string; reason: string }> = [
-  ...[
-    "removeClaudeCodeDefault",
-    "blockClaudeCodeFamily(",
-    "name: provider",
-    "getModelDisplayName(modelId)",
-  ].map((marker) => ({
-    file: "src/app/(dashboard)/dashboard/api-manager/[id]/access/tabs/ModelsTab.tsx",
-    marker,
-    reason: "16px x on a selection chip.",
-  })),
+  ...["removeClaudeCodeDefault", "blockClaudeCodeFamily(", 't("removeSelection", { name })'].map(
+    (marker) => ({
+      file: "src/app/(dashboard)/dashboard/api-manager/[id]/access/tabs/ModelsTab.tsx",
+      marker,
+      reason: "16px x on a selection chip.",
+    })
+  ),
   ...(
     [
       ["KeyPolicyBehaviourTab.tsx", "groupIds.filter"],

@@ -217,18 +217,15 @@ const BUTTONS = TAGS.filter((t) => t.name === "Button");
 // tall) and `icon-2xs` (24px square).
 const HAND_DENSE = /(?<![\w:-])!?(size-[4567]|min-h-[04567]|h-[4567])(?![\w.-])/;
 const DENSE_KEPT: Kept[] = [
-  ...[
-    "removeClaudeCodeDefault",
-    "blockClaudeCodeFamily(",
-    "name: provider",
-    "getModelDisplayName(modelId)",
-  ].map((marker) => ({
-    file: "api-manager/[id]/access/tabs/ModelsTab.tsx",
-    marker,
-    reason:
-      "16px x on a selection chip, kept by the owner as it is (#19620, HOVER_ONLY_KEPT in " +
-      "destructive-ghost-row-actions-19620.test.ts).",
-  })),
+  ...["removeClaudeCodeDefault", "blockClaudeCodeFamily(", 't("removeSelection", { name })'].map(
+    (marker) => ({
+      file: "api-manager/[id]/access/tabs/ModelsTab.tsx",
+      marker,
+      reason:
+        "16px x on a selection chip, kept by the owner as it is (#19620, HOVER_ONLY_KEPT in " +
+        "destructive-ghost-row-actions-19620.test.ts).",
+    })
+  ),
   {
     file: "api-manager/[id]/access/tabs/ModelsTab.tsx",
     marker: "setClaudeCodeFamiliesExpanded(",
