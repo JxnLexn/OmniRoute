@@ -134,6 +134,41 @@ export function closeOrphanScanCursor(): void {
   orphanScanCursor = null;
 }
 
+// Reading a day name and opening it each consume one scan operation.
+// Keep the name on the cursor if the pass ends between those operations.
+function advanceOrphanScanRoot(cursor: OrphanScanCursor): boolean {
+  if (cursor.pendingDayName) {
+    const dayName = cursor.pendingDayName;
+    cursor.pendingDayName = null;
+    try {
+      cursor.day = fs.opendirSync(path.join(cursor.baseDir, dayName));
+      cursor.dayName = dayName;
+    } catch {
+      // The day may have disappeared since the root entry was read.
+    }
+    return true;
+  }
+
+  const dayEntry = cursor.root.readSync();
+  if (!dayEntry) return false;
+  if (dayEntry.isDirectory()) cursor.pendingDayName = dayEntry.name;
+  return true;
+}
+
+function readOrphanDayEntry(cursor: OrphanScanCursor): string | null {
+  const fileEntry = cursor.day!.readSync();
+  if (!fileEntry) {
+    try {
+      cursor.day!.closeSync();
+    } catch {}
+    cursor.day = null;
+    cursor.dayName = null;
+    return null;
+  }
+  if (!fileEntry.isFile() || !fileEntry.name.endsWith(".json")) return null;
+  return path.posix.join(cursor.dayName!, fileEntry.name);
+}
+
 function readOrphanCandidates(
   baseDir: string,
   candidateLimit: number,
@@ -158,44 +193,15 @@ function readOrphanCandidates(
   const candidates: string[] = [];
   let exhausted = false;
   while (candidates.length < candidateLimit && scannedEntries < scanLimit) {
-    if (!orphanScanCursor.day) {
-      if (orphanScanCursor.pendingDayName) {
-        scannedEntries++;
-        const dayName = orphanScanCursor.pendingDayName;
-        orphanScanCursor.pendingDayName = null;
-        try {
-          orphanScanCursor.day = fs.opendirSync(path.join(baseDir, dayName));
-          orphanScanCursor.dayName = dayName;
-        } catch {
-          continue;
-        }
-        continue;
-      }
-
-      scannedEntries++;
-      const dayEntry = orphanScanCursor.root.readSync();
-      if (!dayEntry) {
-        closeOrphanScanCursor();
-        exhausted = true;
-        break;
-      }
-      if (!dayEntry.isDirectory()) continue;
-      orphanScanCursor.pendingDayName = dayEntry.name;
-      continue;
-    }
-
     scannedEntries++;
-    const fileEntry = orphanScanCursor.day.readSync();
-    if (!fileEntry) {
-      try {
-        orphanScanCursor.day.closeSync();
-      } catch {}
-      orphanScanCursor.day = null;
-      orphanScanCursor.dayName = null;
-      continue;
+    if (orphanScanCursor.day) {
+      const candidate = readOrphanDayEntry(orphanScanCursor);
+      if (candidate !== null) candidates.push(candidate);
+    } else if (!advanceOrphanScanRoot(orphanScanCursor)) {
+      closeOrphanScanCursor();
+      exhausted = true;
+      break;
     }
-    if (!fileEntry.isFile() || !fileEntry.name.endsWith(".json")) continue;
-    candidates.push(path.posix.join(orphanScanCursor.dayName!, fileEntry.name));
   }
   return { candidates, exhausted, scannedEntries };
 }

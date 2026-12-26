@@ -988,3 +988,22 @@ test("rotation reads no settings when the variable decides", () => {
     clearPersistedRetention();
   }
 });
+
+test("orphan scan resumes between reading a day name and opening that directory", () => {
+  const baseDir = path.join(TEST_DATA_DIR, "single-step-orphan-scan");
+  const dayDir = path.join(baseDir, "2026-04-05");
+  const artifact = path.join(dayDir, "orphan.json");
+  fs.mkdirSync(dayDir, { recursive: true });
+  fs.writeFileSync(artifact, "{}");
+  const step = () => cleanupOrphanCallLogFiles(baseDir, { maxScanEntries: 1 });
+  try {
+    assert.equal(step(), 0, "open root");
+    assert.equal(step(), 0, "read day name");
+    assert.equal(step(), 0, "open pending day");
+    assert.equal(fs.existsSync(artifact), true);
+    assert.equal(step(), 1, "read the first file");
+    assert.equal(fs.existsSync(artifact), false);
+  } finally {
+    closeOrphanScanCursor();
+  }
+});
