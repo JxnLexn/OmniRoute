@@ -329,5 +329,3 @@ export function AgentSkillsPageClient(): JSX.Element {
     </div>
   );
 }
-
-export default AgentSkillsPageClient;
