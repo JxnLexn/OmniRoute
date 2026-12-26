@@ -21,7 +21,8 @@ beforeAll(() => {
 // translated === key and returns the FALLBACK string instead. So in tests the
 // rendered text / aria-label equals the fallback string, not the key.
 vi.mock("next-intl", () => ({
-  useTranslations: () => (key: string) => key,
+  useTranslations: () => (key: string) =>
+    key === "advancedStreamTransformSubtitle" ? `translator.${key}` : key,
 }));
 
 vi.mock("@/shared/components", () => ({
@@ -138,6 +139,7 @@ describe("StreamTransformerAccordion", () => {
     const container = await renderAccordion();
     // The title uses the fallback string since i18n mock returns the key.
     expect(container.textContent).toContain("Stream Transformer (Chat → Responses SSE)");
+    expect(container.textContent).toContain("Converte SSE Chat Completions em Responses API.");
   });
 
   // ── 2. Lazy-render: content not mounted when closed ────────────────────────

@@ -102,7 +102,7 @@ export default function MonitorTab({ onGoToTranslate }: MonitorTabProps) {
   const tc = useTranslations("common");
 
   const translateOrFallback = useCallback(
-    (key: string, fallback: string, values?: Record<string, unknown>) => {
+    (key: string, fallback: string, values?: Parameters<typeof t>[1]) => {
       try {
         const translated = t(key, values);
         return translated === key || translated === `translator.${key}` ? fallback : translated;

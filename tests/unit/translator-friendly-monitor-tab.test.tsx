@@ -22,6 +22,7 @@ vi.mock("next-intl", () => ({
     const t = (key: string, values?: { value: number }) => {
       if (key === "millisecondsShort") return `${values?.value}ms`;
       if (key === "notAvailableSymbol") return "—";
+      if (key === "noTranslations") return "translator.noTranslations";
       return key;
     };
     t.has = () => false;
@@ -229,6 +230,9 @@ describe("MonitorTab", () => {
     await mountAndFlushInitialFetch(<MonitorTab />, container);
 
     // When t() mock returns key, translateOrFallback detects key === translation and uses hardcoded fallback
+    expect(container.querySelector("[data-testid=empty-title]")?.textContent).toBe(
+      "No translations yet"
+    );
     const emptyDescription = container.querySelector("[data-testid='empty-description']");
     expect(emptyDescription?.textContent).toContain("Go back to the Translate tab");
   });
