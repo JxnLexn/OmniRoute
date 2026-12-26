@@ -58,6 +58,77 @@ const getConfigPath = (toolId: string): string | null =>
       ? resolveMistralVibeConfigPath(process.env)
       : getCliPrimaryConfigPath(toolId);
 
+function matchEndpoint(content: string, pattern: RegExp): string | null {
+  const match = content.match(pattern);
+  return match ? match[1] : null;
+}
+
+function commonEndpoint(config: Record<string, unknown>): string | null {
+  // Generic search for common endpoint key patterns
+  for (const key of ["baseUrl", "apiBase", "openaiBaseUrl", "baseURL", "endpoint"]) {
+    const value = config[key];
+    if (typeof value === "string" && value.startsWith("http")) return value;
+  }
+  return null;
+}
+
+function ompEndpoint(content: string): string | null {
+  const omnirouteBlock = content.match(
+    /omniroute:\s*\n(?:[^\n]+\n)*?\s*baseUrl:\s*["']?([^"'\r\n]+)["']?/i
+  );
+  if (omnirouteBlock) return omnirouteBlock[1].trim();
+  const match =
+    content.match(/baseUrl:\s*["']?([^"'\r\n]*(?:omniroute|20128)[^"'\r\n]*)["']?/i) ||
+    content.match(/baseUrl:\s*["']?([^"'\r\n]+)["']?/i);
+  return match ? match[1].trim() : null;
+}
+
+function piEndpoint(config: Record<string, unknown>): string | null {
+  // models.json: providers.<name>.baseUrl. Prefer the OmniRoute entry,
+  // fall back to the first provider that looks like us.
+  const piConfig = config as { providers?: Record<string, { baseUrl?: string }> };
+  const providers = piConfig.providers || {};
+  const omniroute = providers.omniroute;
+  if (omniroute?.baseUrl) return omniroute.baseUrl;
+  const firstMatch = Object.values(providers).find(
+    (provider) => typeof provider?.baseUrl === "string" && provider.baseUrl.startsWith("http")
+  );
+  return firstMatch?.baseUrl ?? null;
+}
+
+function endpointFromJsonConfig(toolId: string, content: string): string | null {
+  const config = JSON.parse(content) as Record<string, unknown>;
+
+  switch (toolId) {
+    case "claude": {
+      const env = config.env as Record<string, unknown> | undefined;
+      return (env?.ANTHROPIC_BASE_URL as string | undefined) ?? null;
+    }
+    case "qwen": {
+      const managed = findOmniRouteQwenCodeModel(config);
+      return typeof managed?.baseUrl === "string" ? managed.baseUrl : null;
+    }
+    case "cline":
+      return (config.openAiBaseUrl as string | undefined) ?? null;
+    case "droid":
+    case "openclaw":
+    case "kilo": {
+      return commonEndpoint(config);
+    }
+    case "hermes": {
+      return matchEndpoint(content, /base_url\s*=\s*["']([^"'\n]+)["']/i);
+    }
+    case "omp": {
+      return ompEndpoint(content);
+    }
+    case "pi": {
+      return piEndpoint(config);
+    }
+    default:
+      return null;
+  }
+}
+
 /**
  * Attempt to extract the endpoint from a config file for a given toolId.
  * Returns null if extraction is not possible or the file is not parseable.
@@ -79,63 +150,10 @@ async function extractEndpointFromConfig(
 
     // TOML-based tools (codex, WhyCodes) — do a best-effort text search
     if (toolId === "codex" || toolId === "whycodes") {
-      const match = content.match(/(?:base_url|api_base)\s*=\s*["']([^"'\n]+)["']/i);
-      return match ? match[1] : null;
+      return matchEndpoint(content, /(?:base_url|api_base)\s*=\s*["']([^"'\n]+)["']/i);
     }
 
-    const config = JSON.parse(content) as Record<string, unknown>;
-
-    switch (toolId) {
-      case "claude": {
-        const env = config.env as Record<string, unknown> | undefined;
-        return (env?.ANTHROPIC_BASE_URL as string | undefined) ?? null;
-      }
-      case "qwen": {
-        const managed = findOmniRouteQwenCodeModel(config);
-        return typeof managed?.baseUrl === "string" ? managed.baseUrl : null;
-      }
-      case "cline":
-        return (config.openAiBaseUrl as string | undefined) ?? null;
-      case "droid":
-      case "openclaw":
-      case "kilo": {
-        // Generic search for common endpoint key patterns
-        for (const key of ["baseUrl", "apiBase", "openaiBaseUrl", "baseURL", "endpoint"]) {
-          const value = config[key];
-          if (typeof value === "string" && value.startsWith("http")) return value;
-        }
-        return null;
-      }
-      case "hermes": {
-        // Hermes uses a text/TOML-like config; already handled via raw text above
-        const match = content.match(/base_url\s*=\s*["']([^"'\n]+)["']/i);
-        return match ? match[1] : null;
-      }
-      case "omp": {
-        const omnirouteBlock = content.match(
-          /omniroute:\s*\n(?:[^\n]+\n)*?\s*baseUrl:\s*["']?([^"'\r\n]+)["']?/i
-        );
-        if (omnirouteBlock) return omnirouteBlock[1].trim();
-        const match =
-          content.match(/baseUrl:\s*["']?([^"'\r\n]*(?:omniroute|20128)[^"'\r\n]*)["']?/i) ||
-          content.match(/baseUrl:\s*["']?([^"'\r\n]+)["']?/i);
-        return match ? match[1].trim() : null;
-      }
-      case "pi": {
-        // models.json: providers.<name>.baseUrl. Prefer the OmniRoute entry,
-        // fall back to the first provider that looks like us.
-        const piConfig = config as { providers?: Record<string, { baseUrl?: string }> };
-        const providers = piConfig.providers || {};
-        const omniroute = providers.omniroute;
-        if (omniroute?.baseUrl) return omniroute.baseUrl;
-        const firstMatch = Object.values(providers).find(
-          (provider) => typeof provider?.baseUrl === "string" && provider.baseUrl.startsWith("http")
-        );
-        return firstMatch?.baseUrl ?? null;
-      }
-      default:
-        return null;
-    }
+    return endpointFromJsonConfig(toolId, content);
   } catch {
     return null;
   }

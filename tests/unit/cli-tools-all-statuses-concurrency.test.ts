@@ -6,6 +6,31 @@ import path from "node:path";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-allstatuses-cap-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
+const originalConfigEnv = new Map(
+  ["HOME", "CLI_CONFIG_HOME", "PI_CODING_AGENT_DIR"].map((key) => [key, process.env[key]] as const)
+);
+process.env.HOME = TEST_DATA_DIR;
+process.env.CLI_CONFIG_HOME = TEST_DATA_DIR;
+process.env.PI_CODING_AGENT_DIR = path.join(TEST_DATA_DIR, ".pi", "agent");
+fs.mkdirSync(process.env.PI_CODING_AGENT_DIR, { recursive: true });
+fs.writeFileSync(
+  path.join(process.env.PI_CODING_AGENT_DIR, "models.json"),
+  JSON.stringify({
+    providers: {
+      other: { baseUrl: "https://other.invalid" },
+      omniroute: { baseUrl: "https://preferred.invalid" },
+    },
+  })
+);
+fs.mkdirSync(path.join(TEST_DATA_DIR, ".factory"));
+fs.writeFileSync(
+  path.join(TEST_DATA_DIR, ".factory", "settings.json"),
+  JSON.stringify({
+    baseUrl: "invalid",
+    apiBase: "https://first.invalid",
+    endpoint: "https://later.invalid",
+  })
+);
 process.env.API_KEY_SECRET = "test-all-statuses-cap-secret";
 delete process.env.INITIAL_PASSWORD;
 
@@ -43,6 +68,10 @@ const route = await import("../../src/app/api/cli-tools/all-statuses/route.ts");
 const { CLI_TOOLS } = await import("../../src/shared/constants/cliTools.ts");
 
 test.after(() => {
+  for (const [key, value] of originalConfigEnv) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
   core.resetDbInstance();
   fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
   fs.rmSync(FAKE_DIR, { recursive: true, force: true });
@@ -59,12 +88,18 @@ test(
       new Request("http://localhost/api/cli-tools/all-statuses?refresh=true")
     );
     assert.equal(response.status, 200);
-    const body = (await response.json()) as Record<string, { detection: { runnable: boolean } }>;
+    const body = (await response.json()) as Record<
+      string,
+      { detection: { runnable: boolean }; config: { endpoint: string | null } }
+    >;
     assert.equal(
       body.claude.detection.runnable,
       true,
       "npm timeout must not consume Claude's budget"
     );
+
+    assert.equal(body.pi.config.endpoint, "https://preferred.invalid");
+    assert.equal(body.droid.config.endpoint, "https://first.invalid");
 
     const peak = Math.max(...fs.readFileSync(PEAK_FILE, "utf8").trim().split("\n").map(Number));
     assert.ok(peak >= 2, `premise: probes should overlap at all, peak was ${peak}`);
