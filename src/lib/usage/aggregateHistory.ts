@@ -82,7 +82,7 @@ export async function rollupDailyUsage(
     result.inserted = runResult.changes;
 
     console.log(`[Aggregation] Daily rollup: ${result.inserted} rows for ${fromDate} to ${toDate}`);
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("[Aggregation] Daily rollup error:", err);
     result.errors++;
   }
@@ -141,7 +141,7 @@ export async function rollupHourlyQuota(
     console.log(
       `[Aggregation] Hourly rollup: ${result.inserted} rows for ${fromDate} to ${toDate}`
     );
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("[Aggregation] Hourly rollup error:", err);
     result.errors++;
   }
@@ -628,7 +628,7 @@ export async function rollupUsageHistoryBeforeDate(beforeDate: string): Promise<
     console.log(
       `[Aggregation] usage_history rollup: ${result.inserted} rows for dates before ${beforeDate}`
     );
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("[Aggregation] usage_history rollup error:", err);
     result.errors++;
   }
