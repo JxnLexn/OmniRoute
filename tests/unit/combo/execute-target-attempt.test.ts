@@ -171,6 +171,37 @@ for (const protectedPriorityTarget of [false, true]) {
   });
 }
 
+test("pre-content retries share the same abort, retry budget and logging contract", async () => {
+  const { handlePreContentStreamRetry, handlePreContentStreamRetryUnlessQuota } =
+    await import("../../../open-sse/services/combo/executeTargetClassify.ts");
+  const quality = {
+    valid: false,
+    upstreamFailure: { status: 503, requestScoped: false, retryable: true },
+  };
+  const events: string[][] = [];
+  const deps = {
+    maxRetries: 2,
+    log: {
+      info: (tag: string, message: string) => {
+        events.push([tag, message]);
+      },
+    },
+  };
+
+  const retryUnlessQuota: typeof handlePreContentStreamRetry = (...args) =>
+    handlePreContentStreamRetryUnlessQuota(...args, false);
+  for (const retry of [handlePreContentStreamRetry, retryUnlessQuota]) {
+    events.length = 0;
+    assert.equal(retry(quality, 0, { ...deps, signal: { aborted: true } }, "model"), false);
+    assert.equal(retry(quality, 2, deps, "model"), false);
+    assert.deepEqual(events, []);
+    assert.equal(retry(quality, 1, { ...deps, signal: null }, "model"), true);
+    assert.deepEqual(events, [
+      ["COMBO", "Retrying model after pre-content streaming upstream error (attempt 3/3)"],
+    ]);
+  }
+});
+
 test("remainderIsHomogeneous is true only when remaining targets share modelStr", async () => {
   const { remainderIsHomogeneous } =
     await import("../../../open-sse/services/combo/executeTargetClassify.ts");

@@ -243,6 +243,12 @@ export function hasRemainingTargetWithLargerContext(opts: {
   );
 }
 
+type PreContentStreamRetryDeps = {
+  maxRetries: number;
+  signal?: { aborted?: boolean } | null;
+  log: { info: (tag: string, msg: string) => void };
+};
+
 /**
  * Handle a pre-content streaming upstream error: nothing reached the client
  * yet, so re-dispatching the same target cannot duplicate output. Logs and
@@ -251,11 +257,7 @@ export function hasRemainingTargetWithLargerContext(opts: {
 export function handlePreContentStreamRetry(
   quality: ResponseQualityResult,
   retry: number,
-  deps: {
-    maxRetries: number;
-    signal?: { aborted?: boolean } | null;
-    log: { info: (tag: string, msg: string) => void };
-  },
+  deps: PreContentStreamRetryDeps,
   modelStr: string
 ): boolean {
   if (!quality.upstreamFailure?.retryable || retry >= deps.maxRetries || deps.signal?.aborted) {
@@ -276,11 +278,7 @@ export function handlePreContentStreamRetry(
 export function handlePreContentStreamRetryUnlessQuota(
   quality: ResponseQualityResult,
   retry: number,
-  deps: {
-    maxRetries: number;
-    signal?: { aborted?: boolean } | null;
-    log: { info: (tag: string, msg: string) => void };
-  },
+  deps: PreContentStreamRetryDeps,
   modelStr: string,
   chatGptSubscriptionSharingQuota: boolean
 ): boolean {
