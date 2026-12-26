@@ -67,14 +67,19 @@ test("devin-cli-agentic must not forward a bare <summary> envelope as the final 
     // The fake bridge always answers with the same <summary> envelope, no
     // matter what repair prompt is sent, so the bounded-retry path exhausts
     // and the executor must fall back to stripping the wrapper.
-    assert.ok(
-      !/<summary>/i.test(finalText),
-      `expected the <summary> envelope to be stripped/handled before being returned as the final answer, got:\n${finalText}`
-    );
-    assert.ok(
-      finalText.includes("Lookup finished and the record was located."),
-      "expected the stripped inner body to still carry the useful content"
-    );
+    const expected = [
+      "Overview",
+      "Searched the knowledge base for the requested record.",
+      "",
+      "Key Details & Breadcrumbs",
+      "- Found the relevant entry in the catalog table.",
+      "",
+      "Current State",
+      "Lookup finished and the record was located.",
+    ].join("\n");
+    assert.equal(finalText, expected);
+    assert.equal(payload.stop_reason, "end_turn");
+    assert.equal(payload.usage.output_tokens, Math.ceil(expected.length / 4));
   } finally {
     if (previousBin === undefined) delete process.env.CLI_DEVIN_AGENTIC_BIN;
     else process.env.CLI_DEVIN_AGENTIC_BIN = previousBin;
