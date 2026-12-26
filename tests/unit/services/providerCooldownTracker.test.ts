@@ -211,3 +211,18 @@ test("cooldown entry count tracks correctly", () => {
   clearCooldownState();
   assert.equal(getCooldownEntryCount(), 0);
 });
+
+test("connection cooldown expires at the exact scaled and capped duration", (t) => {
+  const settings = makeSettings(5000, 15000);
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  for (const duration of [5000, 10000, 15000]) {
+    recordProviderCooldown("openai", "conn-1", settings);
+    now += duration - 1;
+    assert.equal(getRemainingCooldownMs("openai", "conn-1", settings), 1);
+    assert.equal(isProviderInCooldown("openai", "conn-1", settings), true);
+    now++;
+    assert.equal(getRemainingCooldownMs("openai", "conn-1", settings), 0);
+    assert.equal(isProviderInCooldown("openai", "conn-1", settings), false);
+  }
+});

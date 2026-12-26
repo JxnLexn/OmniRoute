@@ -156,6 +156,19 @@ export function recordProviderCooldown(
   startCleanupIfNeeded();
 }
 
+function connectionCooldownDurationMs(entry: CooldownEntry, settings?: ResilienceSettings): number {
+  const minCooldownMs =
+    settings?.providerCooldown?.minRetryCooldownMs ??
+    DEFAULT_RESILIENCE_SETTINGS.providerCooldown.minRetryCooldownMs;
+
+  const maxCooldownMs =
+    settings?.providerCooldown?.maxRetryCooldownMs ??
+    DEFAULT_RESILIENCE_SETTINGS.providerCooldown.maxRetryCooldownMs;
+
+  const exponent = Math.min(Math.max(0, entry.failureCount - 1), 10);
+  return Math.min(minCooldownMs * Math.pow(2, exponent), maxCooldownMs);
+}
+
 /**
  * Check if a provider/connection is currently in cooldown and should be skipped.
  *
@@ -186,16 +199,7 @@ export function isProviderInCooldown(
 
   const elapsed = now - entry.lastFailureAt;
 
-  const minCooldownMs =
-    settings?.providerCooldown?.minRetryCooldownMs ??
-    DEFAULT_RESILIENCE_SETTINGS.providerCooldown.minRetryCooldownMs;
-
-  const maxCooldownMs =
-    settings?.providerCooldown?.maxRetryCooldownMs ??
-    DEFAULT_RESILIENCE_SETTINGS.providerCooldown.maxRetryCooldownMs;
-
-  const exponent = Math.min(Math.max(0, entry.failureCount - 1), 10);
-  const scaledCooldownMs = Math.min(minCooldownMs * Math.pow(2, exponent), maxCooldownMs);
+  const scaledCooldownMs = connectionCooldownDurationMs(entry, settings);
 
   return elapsed < scaledCooldownMs;
 }
@@ -224,16 +228,7 @@ export function getRemainingCooldownMs(
 
   const elapsed = now - entry.lastFailureAt;
 
-  const minCooldownMs =
-    settings?.providerCooldown?.minRetryCooldownMs ??
-    DEFAULT_RESILIENCE_SETTINGS.providerCooldown.minRetryCooldownMs;
-
-  const maxCooldownMs =
-    settings?.providerCooldown?.maxRetryCooldownMs ??
-    DEFAULT_RESILIENCE_SETTINGS.providerCooldown.maxRetryCooldownMs;
-
-  const exponent = Math.min(Math.max(0, entry.failureCount - 1), 10);
-  const scaledCooldownMs = Math.min(minCooldownMs * Math.pow(2, exponent), maxCooldownMs);
+  const scaledCooldownMs = connectionCooldownDurationMs(entry, settings);
 
   const remaining = scaledCooldownMs - elapsed;
   return remaining > 0 ? remaining : 0;
