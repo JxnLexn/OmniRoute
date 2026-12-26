@@ -9,6 +9,9 @@ import assert from "node:assert/strict";
 
 import { BaseExecutor } from "../../open-sse/executors/base.ts";
 import { repairUnpairedSurrogates } from "../../open-sse/utils/repairUnpairedSurrogates.ts";
+import { resetDbInstance } from "../../src/lib/db/core.ts";
+
+test.after(() => resetDbInstance());
 
 class PassthroughExecutor extends BaseExecutor {
   constructor() {
@@ -121,4 +124,19 @@ test("repairUnpairedSurrogates keeps a parsed __proto__ key an own property", ()
   assert.equal(Object.getPrototypeOf(input), Object.prototype);
   assert.deepEqual(Object.keys(input), ["__proto__", "key�"]);
   assert.equal(({} as Record<string, unknown>).polluted, undefined);
+});
+
+test("repairUnpairedSurrogates repairs null-prototype records but leaves class instances alone", () => {
+  const text = "cut\uDC00";
+  class Attachment {
+    label = text;
+  }
+  const attachment = new Attachment();
+  const input: Record<string, string> = Object.create(null);
+  input.label = text;
+
+  repairUnpairedSurrogates({ input, attachment });
+
+  assert.equal(input.label, "cut\uFFFD");
+  assert.equal(attachment.label, text);
 });
