@@ -352,6 +352,172 @@ function toResponsesPassthroughPart(part: JsonRecord): JsonRecord | null {
   return sources.some(isNonEmptyString) ? part : null;
 }
 
+function toResponsesUserFile(file: JsonRecord): JsonRecord {
+  const fileResult: JsonRecord = { type: "input_file" };
+  if (file.file_data !== undefined) fileResult.file_data = file.file_data;
+  else if (file.data !== undefined) fileResult.file_data = file.data;
+  if (file.file_id !== undefined) fileResult.file_id = file.file_id;
+  if (file.file_url !== undefined) fileResult.file_url = file.file_url;
+  else if (file.url !== undefined) fileResult.file_url = file.url;
+  // OpenAI Responses rejects `filename` next to `file_url`: send the URL alone.
+  if (fileResult.file_url === undefined) {
+    if (file.filename !== undefined) fileResult.filename = file.filename;
+    else if (file.name !== undefined) fileResult.filename = file.name;
+  }
+  return fileResult;
+}
+
+function toResponsesUserImage(contentItem: JsonRecord) {
+  const imgUrl = contentItem.image_url as string | { url?: string; detail?: string };
+  // Responses API requires ResponseInputImageParam.detail, but Chat-style
+  // clients (e.g. Claude Code's Anthropic image blocks bridged through
+  // claude-to-openai) send an image_url without it. Default to "auto" and
+  // keep any explicit value so nothing overrides the caller's choice.
+  const imgResult: JsonRecord = {
+    type: "input_image",
+    image_url: typeof imgUrl === "string" ? imgUrl : imgUrl?.url || "",
+    detail: "auto",
+  };
+  if (typeof imgUrl === "object" && imgUrl?.detail !== undefined) {
+    imgResult.detail = imgUrl.detail;
+  }
+  return imgResult;
+}
+
+function toResponsesUserPart(contentValue: unknown, credentialRecord: JsonRecord): unknown {
+  const contentItem = toRecord(contentValue);
+  if (contentItem.type === "text") {
+    return { type: "input_text", text: toString(contentItem.text) };
+  }
+  if (contentItem.type === "image_url") return toResponsesUserImage(contentItem);
+  if (
+    contentItem.type === "image" &&
+    typeof contentItem.image === "string" &&
+    isBase64DataUrl(contentItem.image)
+  ) {
+    // AI SDK-style image part: { type: "image", image: "data:...;base64,..." } (#1330)
+    const imgResult: JsonRecord = {
+      type: "input_image",
+      image_url: contentItem.image,
+      detail: contentItem.detail !== undefined ? contentItem.detail : "auto",
+    };
+    return imgResult;
+  }
+  if (contentItem.type === "file" || contentItem.type === "document") {
+    // Accept both the OpenAI `file` shape and the Gemini-style `document` shape,
+    // and map the bare `data`/`url` fields too, so a PDF reaches Codex/Responses
+    // regardless of which content-part name the client used (#2515).
+    const file = toRecord(
+      contentItem.type === "document" ? contentItem.document : contentItem.file
+    );
+    return toResponsesUserFile(file);
+  }
+  return toCodexAudioPart(credentialRecord._provider, contentValue);
+}
+
+function appendAssistantContent(input: JsonRecord[], msg: JsonRecord) {
+  // Thinking blocks remain display-only here. They do not prove that the
+  // selected target accepts their provider-specific replay representation.
+  // Build assistant output content
+  const outputContent: unknown[] = [];
+  if (typeof msg.content === "string" && msg.content) {
+    outputContent.push({ type: "output_text", text: msg.content });
+  } else if (Array.isArray(msg.content)) {
+    for (const contentValue of msg.content) {
+      const contentItem = toRecord(contentValue);
+      if (contentItem.type === "text") {
+        outputContent.push({ type: "output_text", text: toString(contentItem.text) });
+      } else if (contentItem.type === "image_url") {
+        const url = imageUrlToText(contentItem.image_url);
+        outputContent.push({ type: "output_text", text: imagePlaceholderText(url) });
+      } else if (contentItem.type === "thinking" || contentItem.type === "redacted_thinking") {
+        // Reasoning already moved above
+        continue;
+      } else {
+        outputContent.push(contentValue);
+      }
+    }
+  }
+
+  // Only add assistant message if content exists
+  if (outputContent.length > 0) {
+    input.push({
+      type: "message",
+      role: "assistant",
+      content: outputContent,
+      status: "completed",
+    });
+  }
+}
+
+function appendAssistantCalls(
+  input: JsonRecord[],
+  msg: JsonRecord,
+  toolHistory: ToolHistoryEncoding,
+  customCallIds: Set<string>
+) {
+  // Convert tool_calls to function_call items
+  if (Array.isArray(msg.tool_calls)) {
+    for (const toolCallValue of msg.tool_calls) {
+      const toolCall = toRecord(toolCallValue);
+      const customCall = chatCustomToolCallToResponses(toolCall, toolHistory);
+      if (customCall) {
+        customCallIds.add(customCall.call_id as string);
+        input.push(customCall);
+        continue;
+      }
+      const fn = toRecord(toolCall.function);
+      // Skip tool calls with empty names to avoid infinite placeholder_tool loops
+      const fnName = toString(fn.name).trim();
+      if (!fnName) {
+        continue;
+      }
+      input.push({
+        type: "function_call",
+        call_id: toolHistory.toolCallId(toolCall.id),
+        name: fnName,
+        arguments: toolHistory.toolArguments(fn.arguments),
+        status: "completed",
+      });
+    }
+  }
+
+  // Handle deprecated function_call field (pre-tool_calls API)
+  if (msg.function_call && !msg.tool_calls) {
+    const fc = toRecord(msg.function_call);
+    const fnName = toString(fc.name).trim();
+    if (fnName) {
+      input.push({
+        type: "function_call",
+        call_id: toolHistory.namedCallId(`call_${fnName}`),
+        name: fnName,
+        arguments: toolHistory.toolArguments(fc.arguments),
+        status: "completed",
+      });
+    }
+  }
+}
+
+function appendAssistantReasoning(
+  input: JsonRecord[],
+  msg: JsonRecord,
+  credentialRecord: JsonRecord,
+  model: unknown
+) {
+  const reasoning = getReadableReasoningValue(msg).trim();
+  // Only presence-enforcing upstreams accept an internal placeholder on replay (#9573).
+  // Other models can echo that sentinel and stop (#9610).
+  if (isInternalReasoningPlaceholder(reasoning)) {
+    if (!requiresReasoningContentPresence(credentialRecord._provider, model)) return;
+  } else if (!reasoning) return;
+  // A fresh plaintext item has no source summary, but strict upstreams require the field (#11108).
+  input.push({
+    type: "reasoning",
+    content: [{ type: "reasoning_text", text: reasoning }],
+    summary: [],
+  });
+}
+
 /** Encode Chat history as Responses input, repairing or rejecting inconsistent tool history. */
 export function openaiToOpenAIResponsesRequest(
   model: unknown,
@@ -373,6 +539,29 @@ export function openaiToOpenAIResponsesRequest(
     result.store = false;
   }
 
+  const leadingDeveloperText = encodeChatHistory(root, result, credentialRecord, model);
+  mapChatTools(root, result, credentialRecord);
+  applyConversationContinuity(root, result, leadingDeveloperText);
+  applyGenerationOptions(root, result, credentialRecord);
+  const defaultedReasoningSummary = applyReasoningOptions(root, result, credentialRecord, model);
+  applyResponseIncludes(root, result, defaultedReasoningSummary);
+  if (storeEnabled) {
+    if (root[RESPONSES_STORE_MARKER] !== undefined) {
+      result.store = root[RESPONSES_STORE_MARKER];
+    } else if (root.store !== undefined) {
+      result.store = root.store;
+    }
+  }
+
+  return result;
+}
+
+function encodeChatHistory(
+  root: JsonRecord,
+  result: JsonRecord,
+  credentialRecord: JsonRecord,
+  model: unknown
+): string {
   const input = result.input as JsonRecord[];
   const customCallIds = new Set<string>();
   const toolHistory = isStrictResponsesToolHistoryEnabled()
@@ -416,69 +605,17 @@ export function openaiToOpenAIResponsesRequest(
       continue;
     }
 
+    appendConversationTurn(msg, role);
+  }
+
+  function appendConversationTurn(msg: JsonRecord, role: string) {
     // Convert user messages
     if (role === "user") {
       const content =
         typeof msg.content === "string"
           ? [{ type: "input_text", text: msg.content }]
           : Array.isArray(msg.content)
-            ? msg.content.map((contentValue) => {
-                const contentItem = toRecord(contentValue);
-                if (contentItem.type === "text") {
-                  return { type: "input_text", text: toString(contentItem.text) };
-                }
-                if (contentItem.type === "image_url") {
-                  const imgUrl = contentItem.image_url as
-                    string | { url?: string; detail?: string };
-                  // Responses API requires ResponseInputImageParam.detail, but Chat-style
-                  // clients (e.g. Claude Code's Anthropic image blocks bridged through
-                  // claude-to-openai) send an image_url without it. Default to "auto" and
-                  // keep any explicit value so nothing overrides the caller's choice.
-                  const imgResult: JsonRecord = {
-                    type: "input_image",
-                    image_url: typeof imgUrl === "string" ? imgUrl : imgUrl?.url || "",
-                    detail: "auto",
-                  };
-                  if (typeof imgUrl === "object" && imgUrl?.detail !== undefined) {
-                    imgResult.detail = imgUrl.detail;
-                  }
-                  return imgResult;
-                }
-                if (
-                  contentItem.type === "image" &&
-                  typeof contentItem.image === "string" &&
-                  isBase64DataUrl(contentItem.image)
-                ) {
-                  // AI SDK-style image part: { type: "image", image: "data:...;base64,..." } (#1330)
-                  const imgResult: JsonRecord = {
-                    type: "input_image",
-                    image_url: contentItem.image,
-                    detail: contentItem.detail !== undefined ? contentItem.detail : "auto",
-                  };
-                  return imgResult;
-                }
-                if (contentItem.type === "file" || contentItem.type === "document") {
-                  // Accept both the OpenAI `file` shape and the Gemini-style `document` shape,
-                  // and map the bare `data`/`url` fields too, so a PDF reaches Codex/Responses
-                  // regardless of which content-part name the client used (#2515).
-                  const file = toRecord(
-                    contentItem.type === "document" ? contentItem.document : contentItem.file
-                  );
-                  const fileResult: JsonRecord = { type: "input_file" };
-                  if (file.file_data !== undefined) fileResult.file_data = file.file_data;
-                  else if (file.data !== undefined) fileResult.file_data = file.data;
-                  if (file.file_id !== undefined) fileResult.file_id = file.file_id;
-                  if (file.file_url !== undefined) fileResult.file_url = file.file_url;
-                  else if (file.url !== undefined) fileResult.file_url = file.url;
-                  // OpenAI Responses rejects `filename` next to `file_url`: send the URL alone.
-                  if (fileResult.file_url === undefined) {
-                    if (file.filename !== undefined) fileResult.filename = file.filename;
-                    else if (file.name !== undefined) fileResult.filename = file.name;
-                  }
-                  return fileResult;
-                }
-                return toCodexAudioPart(credentialRecord._provider, contentValue);
-              })
+            ? msg.content.map((part) => toResponsesUserPart(part, credentialRecord))
             : [{ type: "input_text", text: "" }];
 
       input.push({
@@ -491,116 +628,9 @@ export function openaiToOpenAIResponsesRequest(
 
     // Convert assistant messages
     if (role === "assistant") {
-      const reasoning = getReadableReasoningValue(msg).trim();
-      if (reasoning && !isInternalReasoningPlaceholder(reasoning)) {
-        // Compatibility is decided before protocol translation; this adapter
-        // only encodes the surviving portable plaintext state.
-        input.push({
-          type: "reasoning",
-          content: [{ type: "reasoning_text", text: reasoning }],
-          // Strict Responses-API upstreams (e.g. opencode/zen) require `summary`
-          // on every `input[]` item of type "reasoning", plaintext or opaque —
-          // omitting it rejects the request with `input[N] missing required
-          // field summary`. This item is always freshly built from a chat
-          // client's plaintext reasoning, so there is no source summary to
-          // preserve; default to an empty array like the replay sanitizer does
-          // for opaque items in reasoningInputPolicy.ts (#11108).
-          summary: [],
-        });
-      } else if (
-        isInternalReasoningPlaceholder(reasoning) &&
-        requiresReasoningContentPresence(credentialRecord._provider, model)
-      ) {
-        // Reasoning-presence validation on strict Responses upstreams (opencode
-        // console gateways) rejects thinking-mode history whose assistant turns
-        // lack a reasoning_text item — even when OmniRoute's replay cache missed
-        // and the history only carries the internal sentinel (see
-        // replayOpenAIReasoningMessage's requiresExplicitReasoningReplay branch).
-        // Emit the sentinel text: it satisfies presence validation, and the
-        // response translators suppress the sentinel again on echo (#9573).
-        // Gated to presence-enforcing upstreams only: everywhere else (e.g.
-        // DeepSeek) the sentinel is never promoted, since models echo it as
-        // their own reasoning and stop (#9573/#9610).
-        input.push({
-          type: "reasoning",
-          content: [{ type: "reasoning_text", text: reasoning }],
-          summary: [],
-        });
-      }
-
-      // Thinking blocks remain display-only here. They do not prove that the
-      // selected target accepts their provider-specific replay representation.
-      // Build assistant output content
-      const outputContent: unknown[] = [];
-      if (typeof msg.content === "string" && msg.content) {
-        outputContent.push({ type: "output_text", text: msg.content });
-      } else if (Array.isArray(msg.content)) {
-        for (const contentValue of msg.content) {
-          const contentItem = toRecord(contentValue);
-          if (contentItem.type === "text") {
-            outputContent.push({ type: "output_text", text: toString(contentItem.text) });
-          } else if (contentItem.type === "image_url") {
-            const url = imageUrlToText(contentItem.image_url);
-            outputContent.push({ type: "output_text", text: imagePlaceholderText(url) });
-          } else if (contentItem.type === "thinking" || contentItem.type === "redacted_thinking") {
-            // Reasoning already moved above
-            continue;
-          } else {
-            outputContent.push(contentValue);
-          }
-        }
-      }
-
-      // Only add assistant message if content exists
-      if (outputContent.length > 0) {
-        input.push({
-          type: "message",
-          role: "assistant",
-          content: outputContent,
-          status: "completed",
-        });
-      }
-
-      // Convert tool_calls to function_call items
-      if (Array.isArray(msg.tool_calls)) {
-        for (const toolCallValue of msg.tool_calls) {
-          const toolCall = toRecord(toolCallValue);
-          const customCall = chatCustomToolCallToResponses(toolCall, toolHistory);
-          if (customCall) {
-            customCallIds.add(customCall.call_id as string);
-            input.push(customCall);
-            continue;
-          }
-          const fn = toRecord(toolCall.function);
-          // Skip tool calls with empty names to avoid infinite placeholder_tool loops
-          const fnName = toString(fn.name).trim();
-          if (!fnName) {
-            continue;
-          }
-          input.push({
-            type: "function_call",
-            call_id: toolHistory.toolCallId(toolCall.id),
-            name: fnName,
-            arguments: toolHistory.toolArguments(fn.arguments),
-            status: "completed",
-          });
-        }
-      }
-
-      // Handle deprecated function_call field (pre-tool_calls API)
-      if (msg.function_call && !msg.tool_calls) {
-        const fc = toRecord(msg.function_call);
-        const fnName = toString(fc.name).trim();
-        if (fnName) {
-          input.push({
-            type: "function_call",
-            call_id: toolHistory.namedCallId(`call_${fnName}`),
-            name: fnName,
-            arguments: toolHistory.toolArguments(fc.arguments),
-            status: "completed",
-          });
-        }
-      }
+      appendAssistantReasoning(input, msg, credentialRecord, model);
+      appendAssistantContent(input, msg);
+      appendAssistantCalls(input, msg, toolHistory, customCallIds);
     }
 
     // Convert tool results
@@ -632,6 +662,10 @@ export function openaiToOpenAIResponsesRequest(
     result.instructions = "";
   }
 
+  return leadingDeveloperText;
+}
+
+function mapChatTools(root: JsonRecord, result: JsonRecord, credentialRecord: JsonRecord) {
   // Convert tools format
   if (Array.isArray(root.tools)) {
     result.tools = root.tools.map((toolValue) => {
@@ -659,7 +693,13 @@ export function openaiToOpenAIResponsesRequest(
   if (root.tool_choice !== undefined) {
     result.tool_choice = normalizeResponsesToolChoice(root.tool_choice);
   }
+}
 
+function applyConversationContinuity(
+  root: JsonRecord,
+  result: JsonRecord,
+  leadingDeveloperText: string
+) {
   // Pass through relevant fields
   if (root.previous_response_id !== undefined) {
     result.previous_response_id = root.previous_response_id;
@@ -700,6 +740,13 @@ export function openaiToOpenAIResponsesRequest(
   if (leadingDeveloperText && Array.isArray(result.input)) {
     result.input.unshift(systemPromptDeveloperItem(leadingDeveloperText));
   }
+}
+
+function applyGenerationOptions(
+  root: JsonRecord,
+  result: JsonRecord,
+  credentialRecord: JsonRecord
+) {
   // Only Codex accepts this Responses extension; direct Zed translation shares this helper.
   const summaryDelivery = toRecord(root.stream_options).reasoning_summary_delivery;
   if (credentialRecord._provider === "codex" && summaryDelivery !== undefined) {
@@ -729,6 +776,14 @@ export function openaiToOpenAIResponsesRequest(
   if (chatVerbosity) {
     result.text = { ...toRecord(result.text), verbosity: chatVerbosity };
   }
+}
+
+function applyReasoningOptions(
+  root: JsonRecord,
+  result: JsonRecord,
+  credentialRecord: JsonRecord,
+  model: unknown
+): boolean {
   let defaultedReasoningSummary = false;
   if (root.reasoning !== undefined) {
     result.reasoning = mergeResponsesReasoningEffort(
@@ -763,6 +818,14 @@ export function openaiToOpenAIResponsesRequest(
     }
   }
 
+  return defaultedReasoningSummary;
+}
+
+function applyResponseIncludes(
+  root: JsonRecord,
+  result: JsonRecord,
+  defaultedReasoningSummary: boolean
+) {
   // Propagate Responses-API-only fields when a chat client sent them.
   // Without this, e.g. `include: ["reasoning.encrypted_content"]` is lost on
   // the way upstream and Codex returns an empty reasoning summary, so clients
@@ -778,13 +841,4 @@ export function openaiToOpenAIResponsesRequest(
       result.include = [...include, RESPONSES_REASONING_ENCRYPTED_CONTENT_INCLUDE];
     }
   }
-  if (storeEnabled) {
-    if (root[RESPONSES_STORE_MARKER] !== undefined) {
-      result.store = root[RESPONSES_STORE_MARKER];
-    } else if (root.store !== undefined) {
-      result.store = root.store;
-    }
-  }
-
-  return result;
 }
