@@ -82,3 +82,28 @@ test("multi-connection pool: a cap set on the primary connection's plan is enfor
     `expected the primary connection's cap to block a request served via the secondary connection, got ${JSON.stringify(decision)}`
   );
 });
+
+test("consumption affects only the matching pool when a key belongs to two pools", async () => {
+  const { enforceQuotaShare, recordConsumption } = await import("../../src/lib/quota/enforce.ts");
+  const apiKeyId = "shared-between-pools";
+  const provider = "quota-pool-selection-test";
+  for (const connectionId of ["other-pool", "served-pool"]) {
+    poolsDb.createPool({
+      connectionId,
+      name: connectionId,
+      allocations: [{ apiKeyId, weight: 100, policy: "hard" }],
+    });
+    plansDb.upsertPlan(
+      connectionId,
+      provider,
+      [{ unit: "tokens", window: "daily", limit: 100 }],
+      "manual"
+    );
+  }
+  const served = { apiKeyId, provider, connectionId: "served-pool" };
+  await recordConsumption({ ...served, cost: { tokens: 1500, usd: 0, requests: 1 } });
+  assert.equal((await enforceQuotaShare(served)).kind, "block");
+  for (const connectionId of ["other-pool", "unassigned"]) {
+    assert.equal((await enforceQuotaShare({ ...served, connectionId })).kind, "allow");
+  }
+});

@@ -41,6 +41,33 @@ import {
 
 const SATURATION_THRESHOLD = Number(process.env.QUOTA_SATURATION_THRESHOLD ?? "0.5");
 
+// Use the same first matching pool for enforcement and consumption.
+// Missing allocations or an unavailable database leave the request unrestricted.
+function findAllocatedPool(input: Pick<EnforceInput, "apiKeyId" | "connectionId">) {
+  let allocations: ReturnType<typeof listAllocationsForApiKey>;
+  try {
+    allocations = listAllocationsForApiKey(input.apiKeyId);
+  } catch {
+    return null;
+  }
+
+  for (const { poolId, allocation } of allocations) {
+    let pool: ReturnType<typeof getPool>;
+    try {
+      pool = getPool(poolId);
+    } catch {
+      continue;
+    }
+    if (!pool) continue;
+    // Legacy rows without a membership array use the primary connection.
+    const matches = Array.isArray(pool.connectionIds)
+      ? pool.connectionIds.includes(input.connectionId)
+      : pool.connectionId === input.connectionId;
+    if (matches) return { pool, allocation };
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -56,52 +83,9 @@ const SATURATION_THRESHOLD = Number(process.env.QUOTA_SATURATION_THRESHOLD ?? "0
  * blocks legitimate traffic.
  */
 export async function enforceQuotaShare(input: EnforceInput): Promise<EnforceDecision> {
-  // 1. Find pools that contain this apiKeyId.
-  let allocations: Array<{
-    poolId: string;
-    allocation: import("@/lib/db/quotaPools").PoolAllocation;
-  }>;
-  try {
-    allocations = listAllocationsForApiKey(input.apiKeyId);
-  } catch {
-    // DB not available or migration not run — fail-open
-    return { kind: "allow" };
-  }
-
-  if (!allocations.length) {
-    // No pool assignment → no restriction
-    return { kind: "allow" };
-  }
-
-  // 2. Filter to pool that belongs to the same connectionId.
-  let pool: import("@/lib/db/quotaPools").QuotaPool | null = null;
-  let poolAllocation: import("@/lib/db/quotaPools").PoolAllocation | null = null;
-  for (const { poolId, allocation } of allocations) {
-    let p: import("@/lib/db/quotaPools").QuotaPool | null = null;
-    try {
-      p = getPool(poolId);
-    } catch {
-      continue;
-    }
-    // D2: match if the input connectionId is ANY member of the pool, not only
-    // the legacy primary. Fall back to connectionId equality for rows that
-    // have not yet been backfilled (connectionIds empty/undefined).
-    if (
-      p &&
-      (Array.isArray(p.connectionIds)
-        ? p.connectionIds.includes(input.connectionId)
-        : p.connectionId === input.connectionId)
-    ) {
-      pool = p;
-      poolAllocation = allocation;
-      break;
-    }
-  }
-
-  if (!pool || !poolAllocation) {
-    // API key is in pools but none matches this connection → no restriction
-    return { kind: "allow" };
-  }
+  const match = findAllocatedPool(input);
+  if (!match?.allocation) return { kind: "allow" };
+  const { pool, allocation: poolAllocation } = match;
 
   // Obtain the store early — needed for both the model-cap pre-check (step 3b)
   // and the pool-level dimension loop (step 4).
@@ -348,41 +332,7 @@ export async function enforceQuotaShare(input: EnforceInput): Promise<EnforceDec
  * Errors are swallowed (B29): the LLM response has already been delivered.
  */
 export async function recordConsumption(input: RecordConsumptionInput): Promise<void> {
-  let allocations: Array<{
-    poolId: string;
-    allocation: import("@/lib/db/quotaPools").PoolAllocation;
-  }>;
-  try {
-    allocations = listAllocationsForApiKey(input.apiKeyId);
-  } catch {
-    return; // DB not available — silent no-op
-  }
-
-  if (!allocations.length) return;
-
-  // Find the pool matching this connection.
-  // Keep the matched pool object (not just its id) so plan resolution below
-  // can use the pool's canonical primary connection — see (#13876).
-  let matchedPool: import("@/lib/db/quotaPools").QuotaPool | null = null;
-  for (const { poolId: pid } of allocations) {
-    let p: import("@/lib/db/quotaPools").QuotaPool | null = null;
-    try {
-      p = getPool(pid);
-    } catch {
-      continue;
-    }
-    // D2: membership check — same logic as enforceQuotaShare above.
-    if (
-      p &&
-      (Array.isArray(p.connectionIds)
-        ? p.connectionIds.includes(input.connectionId)
-        : p.connectionId === input.connectionId)
-    ) {
-      matchedPool = p;
-      break;
-    }
-  }
-
+  const matchedPool = findAllocatedPool(input)?.pool;
   if (!matchedPool) return;
   const poolId = matchedPool.id;
 
@@ -441,18 +391,17 @@ export async function recordConsumption(input: RecordConsumptionInput): Promise<
   // total. Only maintained while a window with a budget is open; outside one
   // there is no bucket to keep.
   const budgetSchedule = activeBudgetSchedule(poolId);
-  if (budgetSchedule?.budgetUnit) {
-    const cost = costForUnit(input.cost, budgetSchedule.budgetUnit);
-    if (cost > 0) {
-      const scheduleDimKey = {
-        poolId: scheduleBucketPoolId(poolId, budgetSchedule.id),
-        unit: budgetSchedule.budgetUnit,
-        window: budgetSchedule.budgetWindow,
-      };
-      await store.consume(input.apiKeyId, scheduleDimKey, cost).catch(() => {
-        // Fail-open per B29
-      });
-    }
+  if (!budgetSchedule?.budgetUnit) return;
+  const cost = costForUnit(input.cost, budgetSchedule.budgetUnit);
+  if (cost > 0) {
+    const scheduleDimKey = {
+      poolId: scheduleBucketPoolId(poolId, budgetSchedule.id),
+      unit: budgetSchedule.budgetUnit,
+      window: budgetSchedule.budgetWindow,
+    };
+    await store.consume(input.apiKeyId, scheduleDimKey, cost).catch(() => {
+      // Fail-open per B29
+    });
   }
 }
 
