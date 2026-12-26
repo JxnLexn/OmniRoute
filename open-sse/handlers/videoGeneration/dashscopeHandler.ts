@@ -1,10 +1,10 @@
 import { isJsonObject } from "../../utils/kieTask.ts";
-import { saveCallLog } from "@/lib/usageDb";
 import { resolveAlibabaProviderMediaBaseUrl } from "@/shared/constants/alibabaProviderRegions";
 import { sanitizeErrorMessage } from "../../utils/error.ts";
 import { sleep } from "../../utils/sleep.ts";
 import { clampVideoPollIntervalMs, clampPollTimeoutMs } from "../../utils/pollBounds.ts";
 import { abortedVideoResult } from "./abort.ts";
+import { logVideoCall } from "./videoCallLog.ts";
 
 // Shared with the DashScope TTS executor so the engine keeps a single import of this app
 // module (open-sse → src boundary ratchet).
@@ -166,15 +166,7 @@ export async function handleDashscopeVideoGeneration({
             error: "DashScope task SUCCEEDED but no video_url",
           };
         }
-        saveCallLog({
-          method: "POST",
-          path: "/v1/videos/generations",
-          status: 200,
-          model: `${provider}/${model}`,
-          provider,
-          duration: Date.now() - startTime,
-          responseBody: { videos_count: 1 },
-        }).catch(() => {});
+        logVideoCall({ provider, model, startTime }, 200, { responseBody: { videos_count: 1 } });
         return {
           success: true,
           data: {

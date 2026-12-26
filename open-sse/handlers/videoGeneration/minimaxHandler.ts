@@ -10,7 +10,7 @@
  * so every step checks it in addition to the HTTP status.
  */
 
-import { saveCallLog } from "@/lib/usageDb";
+import { logVideoCall } from "./videoCallLog.ts";
 import { sanitizeErrorMessage } from "../../utils/error.ts";
 import { clampVideoPollIntervalMs, clampPollTimeoutMs } from "../../utils/pollBounds.ts";
 import { isJsonObject } from "../../utils/kieTask.ts";
@@ -216,15 +216,11 @@ export async function handleMinimaxVideoGeneration({
   const headers = { Authorization: `Bearer ${token}` };
 
   const logFailure = (status: number, error: string) => {
-    saveCallLog({
-      method: "POST",
-      path: "/v1/videos/generations",
-      status,
-      model: `${provider}/${model}`,
-      provider,
-      duration: Date.now() - startTime,
-      error: error.slice(0, 500),
-    }).catch(() => {});
+    logVideoCall({ provider, model, startTime }, status, {
+      get error() {
+        return error.slice(0, 500);
+      },
+    });
   };
   const fail = (result: { success: false; status: number; error: string }) => {
     logFailure(result.status, result.error);
@@ -370,15 +366,7 @@ export async function handleMinimaxVideoGeneration({
       });
     }
 
-    saveCallLog({
-      method: "POST",
-      path: "/v1/videos/generations",
-      status: 200,
-      model: `${provider}/${model}`,
-      provider,
-      duration: Date.now() - startTime,
-      responseBody: { videos_count: 1 },
-    }).catch(() => {});
+    logVideoCall({ provider, model, startTime }, 200, { responseBody: { videos_count: 1 } });
     return {
       success: true,
       data: {

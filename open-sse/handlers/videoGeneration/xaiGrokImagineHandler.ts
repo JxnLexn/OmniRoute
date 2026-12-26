@@ -1,5 +1,5 @@
 import { isJsonObject } from "../../utils/kieTask.ts";
-import { saveCallLog } from "@/lib/usageDb";
+import { logVideoCall } from "./videoCallLog.ts";
 import { sanitizeErrorMessage } from "../../utils/error.ts";
 import { getGrokMediaToken, grokMediaHeaders } from "../grokMedia.ts";
 
@@ -403,15 +403,7 @@ function buildXaiVideoResponse({
     return { success: false, status: 502, error: "xAI video job done but no video.url" };
   }
 
-  saveCallLog({
-    method: "POST",
-    path: "/v1/videos/generations",
-    status: 200,
-    model: `${provider}/${model}`,
-    provider,
-    duration: Date.now() - startTime,
-    responseBody: { videos_count: 1 },
-  }).catch(() => {});
+  logVideoCall({ provider, model, startTime }, 200, { responseBody: { videos_count: 1 } });
 
   return {
     success: true,

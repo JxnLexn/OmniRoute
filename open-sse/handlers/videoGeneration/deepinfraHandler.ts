@@ -12,7 +12,7 @@
  */
 
 import { sanitizeErrorMessage } from "../../utils/error.ts";
-import { saveCallLog } from "@/lib/usageDb";
+import { logVideoCall, type VideoCallContext } from "./videoCallLog.ts";
 
 interface DeepinfraHandlerArgs {
   model: string;
@@ -78,42 +78,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return null;
 }
 
-interface CallLogContext {
-  provider: string;
-  model: string;
-  startTime: number;
-}
-
-function logDeepinfraCall(
-  ctx: CallLogContext,
-  status: number,
-  extra: { error?: string; responseBody?: Record<string, unknown> }
-) {
-  saveCallLog({
-    method: "POST",
-    path: "/v1/videos/generations",
-    status,
-    model: `${ctx.provider}/${ctx.model}`,
-    provider: ctx.provider,
-    duration: Date.now() - ctx.startTime,
-    ...extra,
-  }).catch(() => {});
-}
-
 function buildDeepinfraFetchError(
-  ctx: CallLogContext,
+  ctx: VideoCallContext,
   status: number,
   data: unknown,
   log?: DeepinfraHandlerArgs["log"]
 ) {
   const errorMessage = extractDeepinfraErrorMessage(data) || `DeepInfra returned HTTP ${status}`;
   log?.error?.("VIDEO", `${ctx.provider} deepinfra-video error ${status}: ${errorMessage}`);
-  logDeepinfraCall(ctx, status, { error: errorMessage.slice(0, 500) });
+  logVideoCall(ctx, status, { error: errorMessage.slice(0, 500) });
   return { success: false, status, error: errorMessage };
 }
 
-function buildDeepinfraSuccess(ctx: CallLogContext, videoUrl: string) {
-  logDeepinfraCall(ctx, 200, { responseBody: { videos_count: 1 } });
+function buildDeepinfraSuccess(ctx: VideoCallContext, videoUrl: string) {
+  logVideoCall(ctx, 200, { responseBody: { videos_count: 1 } });
   return {
     success: true,
     data: {
@@ -124,13 +102,13 @@ function buildDeepinfraSuccess(ctx: CallLogContext, videoUrl: string) {
 }
 
 function buildDeepinfraCatchError(
-  ctx: CallLogContext,
+  ctx: VideoCallContext,
   err: unknown,
   log?: DeepinfraHandlerArgs["log"]
 ) {
   const errorMessage = sanitizeErrorMessage(err) || "Video provider error";
   log?.error?.("VIDEO", `${ctx.provider} deepinfra-video error: ${errorMessage}`);
-  logDeepinfraCall(ctx, 502, { error: errorMessage });
+  logVideoCall(ctx, 502, { error: errorMessage });
   return { success: false, status: 502, error: errorMessage };
 }
 
@@ -157,7 +135,7 @@ export async function handleDeepinfraVideoGeneration({
   credentials,
   log,
 }: DeepinfraHandlerArgs) {
-  const ctx: CallLogContext = { provider, model, startTime: Date.now() };
+  const ctx: VideoCallContext = { provider, model, startTime: Date.now() };
   const token = credentials?.apiKey || credentials?.accessToken;
   if (!token) {
     return { success: false, status: 401, error: "DeepInfra API key is required" };

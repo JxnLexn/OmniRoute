@@ -4,7 +4,7 @@
 // Credentials: IMS access_token (JWT) or full Cookie header from
 // firefly.adobe.com / new.express.adobe.com.
 
-import { saveCallLog } from "@/lib/usageDb";
+import { logVideoCall } from "./videoCallLog.ts";
 import { sanitizeErrorMessage } from "../../utils/error.ts";
 import {
   AdobeFireflyError,
@@ -120,14 +120,7 @@ export async function handleAdobeFireflyVideoGeneration({
       log,
     });
 
-    saveCallLog({
-      method: "POST",
-      path: "/v1/videos/generations",
-      status: 200,
-      model: `${provider}/${model}`,
-      provider,
-      duration: Date.now() - startTime,
-    }).catch(() => {});
+    logVideoCall({ provider, model, startTime }, 200);
 
     return {
       success: true,
@@ -139,28 +132,20 @@ export async function handleAdobeFireflyVideoGeneration({
   } catch (err) {
     if (err instanceof AdobeFireflyError) {
       log?.error?.("VIDEO", `${provider} adobe-firefly error ${err.status}: ${err.message}`);
-      saveCallLog({
-        method: "POST",
-        path: "/v1/videos/generations",
-        status: err.status,
-        model: `${provider}/${model}`,
-        provider,
-        duration: Date.now() - startTime,
-        error: err.message.slice(0, 500),
-      }).catch(() => {});
+      logVideoCall({ provider, model, startTime }, err.status, {
+        get error() {
+          return err.message.slice(0, 500);
+        },
+      });
       return { success: false, status: err.status, error: err.message };
     }
     const errorText = sanitizeErrorMessage(err instanceof Error ? err.message : String(err));
     log?.error?.("VIDEO", `${provider} adobe-firefly exception: ${errorText}`);
-    saveCallLog({
-      method: "POST",
-      path: "/v1/videos/generations",
-      status: 500,
-      model: `${provider}/${model}`,
-      provider,
-      duration: Date.now() - startTime,
-      error: errorText.slice(0, 500),
-    }).catch(() => {});
+    logVideoCall({ provider, model, startTime }, 500, {
+      get error() {
+        return errorText.slice(0, 500);
+      },
+    });
     return { success: false, status: 500, error: errorText };
   }
 }
