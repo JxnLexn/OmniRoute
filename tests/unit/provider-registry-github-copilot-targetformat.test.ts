@@ -17,11 +17,8 @@ import assert from "node:assert/strict";
 const { REGISTRY } = await import("../../open-sse/config/providerRegistry.ts");
 const { getModelsByProviderId } = await import("../../open-sse/config/providerModels.ts");
 
-type ModelEntry = { id: string; targetFormat?: string; [k: string]: unknown };
-
-function githubModel(id: string): ModelEntry | undefined {
-  const provider = (REGISTRY as Record<string, { models?: ModelEntry[] }>)["github"];
-  return provider?.models?.find((m) => m.id === id);
+function githubModel(id: string) {
+  return REGISTRY.github?.models?.find((model) => model.id === id);
 }
 
 // Claude/Gemini models that must NOT route through the Responses API.
@@ -77,8 +74,40 @@ for (const id of [
 
 // Sanity: lookup-by-id helper resolves the same entries.
 test("#2911 getModelsByProviderId(github) reflects the targetFormat changes", () => {
-  const models = getModelsByProviderId("github") as ModelEntry[];
+  const models = getModelsByProviderId("github");
   const opus5 = models.find((m) => m.id === "claude-opus-5");
   assert.ok(opus5, "claude-opus-5 resolvable via getModelsByProviderId");
   assert.equal(opus5.targetFormat, "claude");
+});
+
+test("Copilot keeps independent effort lists and model-specific sampling restrictions", () => {
+  const efforts = new Set<readonly string[]>();
+  const restrictions = new Set<readonly string[]>();
+  for (const id of [
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-5.6-luna",
+    "claude-fable-5.1",
+    "claude-sonnet-5",
+    "claude-opus-5",
+    "claude-opus-4.8-fast",
+    "claude-opus-4.8",
+  ]) {
+    const model = githubModel(id);
+    assert.ok(model);
+    const gpt = id.startsWith("gpt-");
+    const levels = ["low", "medium", "high", "xhigh", "max"];
+    assert.deepEqual(model.supportedThinkingEfforts, gpt ? ["none", ...levels] : levels, id);
+    assert.equal(model.maxInputTokens, gpt ? 922000 : 936000, id);
+    assert.equal(model.maxOutputTokens, gpt ? 128000 : 64000, id);
+    efforts.add(model.supportedThinkingEfforts);
+    if (id.startsWith("claude-opus-")) {
+      assert.deepEqual(model.unsupportedParams, ["temperature", "top_p", "top_k"]);
+      restrictions.add(model.unsupportedParams);
+    } else {
+      assert.equal(model.unsupportedParams, undefined, id);
+    }
+  }
+  assert.equal(efforts.size, 8);
+  assert.equal(restrictions.size, 3);
 });
