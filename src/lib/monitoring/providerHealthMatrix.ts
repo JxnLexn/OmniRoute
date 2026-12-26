@@ -388,6 +388,38 @@ export async function buildProviderHealthMatrix(
     .map((row) => ({ ...row, provider: canonicalProviderId(row.provider) ?? row.provider }))
     .filter((row) => !providerFilter || row.provider === providerFilter);
 
+  const rows = { connectionRows, breakerRows, lockoutRows, stats };
+  const providerIds = collectProviderIds(rows, providerFilter);
+  const syncedModelsByProvider = new Map<string, SyncedModels>();
+  await Promise.all(
+    [...providerIds].map(async (provider) => {
+      syncedModelsByProvider.set(provider, await getSyncedAvailableModelsByConnection(provider));
+    })
+  );
+  const signals = indexHealthSignals(stats, lockoutRows);
+  const providers = buildProviderRows(
+    rows,
+    providerIds,
+    syncedModelsByProvider,
+    signals,
+    options,
+    includeHealthy,
+    now
+  );
+  return buildReport(providers, providerFilter, checkedAt, range, statsSnapshot.cutoff);
+}
+
+type HealthRows = {
+  connectionRows: JsonRecord[];
+  breakerRows: JsonRecord[];
+  lockoutRows: JsonRecord[];
+  stats: CallLogTargetStats[];
+};
+
+function collectProviderIds(
+  { connectionRows, breakerRows, lockoutRows, stats }: HealthRows,
+  providerFilter: string | null
+) {
   const providerIds = new Set<string>();
   for (const connection of connectionRows) {
     const provider = canonicalProviderId(connection.provider);
@@ -403,17 +435,10 @@ export async function buildProviderHealthMatrix(
   }
   for (const row of stats) providerIds.add(row.provider);
   if (providerFilter) providerIds.add(providerFilter);
+  return providerIds;
+}
 
-  const syncedModelsByProvider = new Map<
-    string,
-    Awaited<ReturnType<typeof getSyncedAvailableModelsByConnection>>
-  >();
-  await Promise.all(
-    [...providerIds].map(async (provider) => {
-      syncedModelsByProvider.set(provider, await getSyncedAvailableModelsByConnection(provider));
-    })
-  );
-
+function indexHealthSignals(stats: CallLogTargetStats[], lockoutRows: JsonRecord[]) {
   const statsByTarget = new Map<string, CallLogTargetStats>();
   const statsByAccount = new Map<string, CallLogTargetStats[]>();
   for (const row of stats) {
@@ -434,7 +459,230 @@ export async function buildProviderHealthMatrix(
     lockoutsByTarget.set(modelLockKey(provider, connectionId, model), lockout);
     lockoutCountByProvider.set(provider, (lockoutCountByProvider.get(provider) ?? 0) + 1);
   }
+  return { statsByTarget, statsByAccount, lockoutsByTarget, lockoutCountByProvider, lockoutRows };
+}
 
+type HealthSignals = ReturnType<typeof indexHealthSignals>;
+type SyncedModels = Awaited<ReturnType<typeof getSyncedAvailableModelsByConnection>>;
+
+function collectAccountRows(
+  provider: string,
+  providerConnections: JsonRecord[],
+  providerStats: CallLogTargetStats[],
+  lockoutRows: JsonRecord[]
+) {
+  const accountRows = new Map<string, JsonRecord | null>();
+  for (const connection of providerConnections) {
+    accountRows.set(accountKey(provider, toString(connection.id)), connection);
+  }
+  for (const stat of providerStats) {
+    const key = accountKey(provider, stat.connectionId);
+    if (!accountRows.has(key)) accountRows.set(key, null);
+  }
+  for (const lockout of lockoutRows) {
+    if (canonicalProviderId(lockout.provider) !== provider) continue;
+    const key = accountKey(provider, toString(lockout.connectionId));
+    if (!accountRows.has(key)) accountRows.set(key, null);
+  }
+  return accountRows;
+}
+
+function syncedModelIds(
+  connectionId: string | null,
+  connection: JsonRecord | null,
+  providerSyncedModels: SyncedModels
+) {
+  const modelIds = new Set<string>();
+  if (connectionId && connection) {
+    const syncedModels = providerSyncedModels[connectionId] ?? [];
+    for (const model of syncedModels) {
+      if (model.id) modelIds.add(model.id);
+    }
+    const defaultModel = toString(connection.defaultModel);
+    if (defaultModel) modelIds.add(defaultModel);
+  }
+  return modelIds;
+}
+
+function collectModelIds(
+  provider: string,
+  connectionId: string | null,
+  connection: JsonRecord | null,
+  providerSyncedModels: SyncedModels,
+  signals: HealthSignals
+) {
+  const { statsByAccount, lockoutRows } = signals;
+  const modelIds = syncedModelIds(connectionId, connection, providerSyncedModels);
+  for (const stat of statsByAccount.get(accountKey(provider, connectionId)) ?? []) {
+    modelIds.add(stat.model);
+  }
+  for (const lockout of lockoutRows) {
+    if (canonicalProviderId(lockout.provider) !== provider) continue;
+    if ((toString(lockout.connectionId) ?? "") !== (connectionId ?? "")) continue;
+    const model = toString(lockout.model);
+    if (model) modelIds.add(model);
+  }
+  return modelIds;
+}
+
+function modelTraffic(stat: CallLogTargetStats | null) {
+  const traffic: Partial<CallLogTargetStats> = stat ?? {};
+  return {
+    requests: traffic.requests ?? 0,
+    successes: traffic.successes ?? 0,
+    successRate: stat ? computeSuccessRate(stat.requests, stat.successes) : null,
+    avgLatencyMs: traffic.avgLatencyMs ?? null,
+    lastStatus: traffic.lastStatus ?? null,
+    lastErrorStatus: traffic.lastErrorStatus ?? null,
+    lastRequestAt: traffic.lastRequestAt ?? null,
+    lastErrorAt: traffic.lastErrorAt ?? null,
+  };
+}
+
+function buildAccountModels(
+  provider: string,
+  connectionId: string | null,
+  modelIds: Set<string>,
+  signals: HealthSignals,
+  options: ProviderHealthMatrixOptions
+) {
+  const { statsByTarget, lockoutsByTarget } = signals;
+  // Idle lines (no traffic in the window and no live lockout) stay out of the
+  // default payload but remain counted, so large catalogs transfer only
+  // the models with activity.
+  const includeIdleModels = options.includeIdleModels === true;
+  const builtModels = [...modelIds].sort().map((model): ProviderHealthMatrixModel => {
+    const stat = statsByTarget.get(statsKey(provider, connectionId, model)) ?? null;
+    const lockout = lockoutsByTarget.get(modelLockKey(provider, connectionId, model)) ?? null;
+    const isLockedOut = Boolean(lockout);
+    const status = classifyModel(stat, isLockedOut);
+    return {
+      model,
+      status,
+      isLockedOut,
+      lockoutReason: lockout ? toString(lockout.reason) : null,
+      lockoutRemainingMs: lockout ? Math.max(0, toNumber(lockout.remainingMs)) : 0,
+      ...modelTraffic(stat),
+    };
+  });
+  const models = includeIdleModels
+    ? builtModels
+    : builtModels.filter((model) => model.status !== "idle");
+  const omittedIdleModelCount = includeIdleModels ? 0 : modelIds.size - models.length;
+  return { modelCount: modelIds.size, models, omittedIdleModelCount };
+}
+
+function buildAccountRow(
+  connection: JsonRecord | null,
+  connectionId: string | null,
+  { modelCount, models, omittedIdleModelCount }: ReturnType<typeof buildAccountModels>,
+  now: number
+): ProviderHealthMatrixAccount {
+  const cooldownUntil = connection ? parseTimeMs(connection.rateLimitedUntil) : null;
+  const cooldownRemainingMs = cooldownUntil ? Math.max(0, cooldownUntil - now) : 0;
+  const state = classifyAccount(connection, models, now);
+  const issueCount =
+    (state === "healthy" ? 0 : 1) +
+    models.filter((model) => model.status === "error" || model.status === "locked").length;
+  return {
+    connectionId,
+    label: connection
+      ? sanitizeConnectionLabel(connection)
+      : connectionId || "Unattributed traffic",
+    isSynthetic: !connection,
+    isActive: connection ? isActiveConnection(connection.isActive) : true,
+    state,
+    testStatus: connection ? toString(connection.testStatus) : null,
+    rateLimitedUntil: connection ? toString(connection.rateLimitedUntil) : null,
+    cooldownRemainingMs,
+    lastErrorType: connection ? toString(connection.lastErrorType) : null,
+    errorCode: connection ? toString(connection.errorCode) : null,
+    backoffLevel: connection ? toNumber(connection.backoffLevel) : 0,
+    modelCount,
+    omittedIdleModelCount,
+    issueCount,
+    models,
+  };
+}
+
+function summarizeProvider(
+  provider: string,
+  providerStats: CallLogTargetStats[],
+  providerConnections: JsonRecord[],
+  circuitBreaker: ProviderHealthMatrixProvider["circuitBreaker"],
+  accounts: ProviderHealthMatrixAccount[],
+  lockoutCountByProvider: Map<string, number>,
+  now: number
+): ProviderHealthMatrixProvider {
+  const requests = providerStats.reduce((sum, row) => sum + row.requests, 0);
+  const successes = providerStats.reduce((sum, row) => sum + row.successes, 0);
+  const successRate = computeSuccessRate(requests, successes);
+  const weightedLatency = providerStats.reduce(
+    (sum, row) => sum + (row.avgLatencyMs ?? 0) * row.requests,
+    0
+  );
+  const state = classifyProvider(circuitBreaker, accounts);
+  const issueCount =
+    (state === "healthy" ? 0 : 1) + accounts.reduce((sum, account) => sum + account.issueCount, 0);
+  const totalConnections = providerConnections.length;
+  const activeConnections = providerConnections.filter((connection) =>
+    isActiveConnection(connection.isActive)
+  ).length;
+  const cooldownConnections = providerConnections.filter((connection) => {
+    const until = parseTimeMs(connection.rateLimitedUntil);
+    return Boolean(until && until > now);
+  }).length;
+  const terminalConnections = providerConnections.filter(isTerminalConnection).length;
+  const modelLockoutCount = lockoutCountByProvider.get(provider) ?? 0;
+  const scorePenalty =
+    (circuitBreaker?.state === "OPEN" ? 0.4 : circuitBreaker?.state === "HALF_OPEN" ? 0.2 : 0) +
+    (totalConnections > 0 ? (cooldownConnections / totalConnections) * 0.2 : 0) +
+    (totalConnections > 0 ? (terminalConnections / totalConnections) * 0.25 : 0) +
+    Math.min(0.2, modelLockoutCount * 0.05) +
+    Math.min(0.15, accounts.filter((account) => account.state === "down").length * 0.05);
+
+  // A provider with calls in the window never scores above the success rate shown next to it.
+  const maxScore = (successRate ?? 100) / 100;
+
+  return {
+    provider,
+    state,
+    score: Number(Math.max(0, Math.min(maxScore, 1 - scorePenalty)).toFixed(2)),
+    circuitBreaker,
+    connections: {
+      total: totalConnections,
+      active: activeConnections,
+      cooldown: cooldownConnections,
+      inactive: providerConnections.filter((connection) => !isActiveConnection(connection.isActive))
+        .length,
+      terminal: terminalConnections,
+    },
+    modelLockoutCount,
+    requests,
+    successRate,
+    avgLatencyMs: requests > 0 ? Math.round(weightedLatency / requests) : null,
+    lastRequestAt: providerStats.reduce<string | null>(
+      (latest, row) => maxIso(latest, row.lastRequestAt),
+      null
+    ),
+    lastErrorAt: providerStats.reduce<string | null>(
+      (latest, row) => maxIso(latest, row.lastErrorAt),
+      null
+    ),
+    issueCount,
+    accounts,
+  };
+}
+
+function buildProviderRows(
+  { connectionRows, breakerRows, stats }: HealthRows,
+  providerIds: Set<string>,
+  syncedModelsByProvider: Map<string, SyncedModels>,
+  signals: HealthSignals,
+  options: ProviderHealthMatrixOptions,
+  includeHealthy: boolean,
+  now: number
+) {
   const providers: ProviderHealthMatrixProvider[] = [];
   for (const provider of [...providerIds].sort()) {
     const providerConnections = connectionRows.filter(
@@ -456,173 +704,56 @@ export async function buildProviderHealthMatrix(
         }
       : null;
 
-    const accountRows = new Map<string, JsonRecord | null>();
-    for (const connection of providerConnections) {
-      accountRows.set(accountKey(provider, toString(connection.id)), connection);
-    }
-    for (const stat of providerStats) {
-      const key = accountKey(provider, stat.connectionId);
-      if (!accountRows.has(key)) accountRows.set(key, null);
-    }
-    for (const lockout of lockoutRows) {
-      if (canonicalProviderId(lockout.provider) !== provider) continue;
-      const key = accountKey(provider, toString(lockout.connectionId));
-      if (!accountRows.has(key)) accountRows.set(key, null);
-    }
-
+    const accountRows = collectAccountRows(
+      provider,
+      providerConnections,
+      providerStats,
+      signals.lockoutRows
+    );
     const accounts: ProviderHealthMatrixAccount[] = [];
     const providerSyncedModels = syncedModelsByProvider.get(provider) ?? {};
     for (const [key, connection] of [...accountRows.entries()].sort()) {
       const [, connectionPart] = key.split("\u0000");
       const connectionId = connection ? toString(connection.id) : connectionPart || null;
-      const modelIds = new Set<string>();
-      if (connectionId && connection) {
-        const syncedModels = providerSyncedModels[connectionId] ?? [];
-        for (const model of syncedModels) {
-          if (model.id) modelIds.add(model.id);
-        }
-        const defaultModel = toString(connection.defaultModel);
-        if (defaultModel) modelIds.add(defaultModel);
-      }
-      for (const stat of statsByAccount.get(accountKey(provider, connectionId)) ?? []) {
-        modelIds.add(stat.model);
-      }
-      for (const lockout of lockoutRows) {
-        if (canonicalProviderId(lockout.provider) !== provider) continue;
-        if ((toString(lockout.connectionId) ?? "") !== (connectionId ?? "")) continue;
-        const model = toString(lockout.model);
-        if (model) modelIds.add(model);
-      }
-
-      // Idle lines (no traffic in the window and no live lockout) stay out of the
-      // default payload but remain counted, so large catalogs transfer only
-      // the models with activity.
-      const includeIdleModels = options.includeIdleModels === true;
-      const builtModels = [...modelIds].sort().map((model): ProviderHealthMatrixModel => {
-        const stat = statsByTarget.get(statsKey(provider, connectionId, model)) ?? null;
-        const lockout = lockoutsByTarget.get(modelLockKey(provider, connectionId, model)) ?? null;
-        const isLockedOut = Boolean(lockout);
-        const status = classifyModel(stat, isLockedOut);
-        return {
-          model,
-          status,
-          isLockedOut,
-          lockoutReason: lockout ? toString(lockout.reason) : null,
-          lockoutRemainingMs: lockout ? Math.max(0, toNumber(lockout.remainingMs)) : 0,
-          requests: stat?.requests ?? 0,
-          successes: stat?.successes ?? 0,
-          successRate: stat ? computeSuccessRate(stat.requests, stat.successes) : null,
-          avgLatencyMs: stat?.avgLatencyMs ?? null,
-          lastStatus: stat?.lastStatus ?? null,
-          lastErrorStatus: stat?.lastErrorStatus ?? null,
-          lastRequestAt: stat?.lastRequestAt ?? null,
-          lastErrorAt: stat?.lastErrorAt ?? null,
-        };
-      });
-      const models = includeIdleModels
-        ? builtModels
-        : builtModels.filter((model) => model.status !== "idle");
-      const omittedIdleModelCount = includeIdleModels ? 0 : modelIds.size - models.length;
-
-      const cooldownUntil = connection ? parseTimeMs(connection.rateLimitedUntil) : null;
-      const cooldownRemainingMs = cooldownUntil ? Math.max(0, cooldownUntil - now) : 0;
-      const state = classifyAccount(connection, models, now);
-      const issueCount =
-        (state === "healthy" ? 0 : 1) +
-        models.filter((model) => model.status === "error" || model.status === "locked").length;
-      accounts.push({
+      const modelIds = collectModelIds(
+        provider,
         connectionId,
-        label: connection
-          ? sanitizeConnectionLabel(connection)
-          : connectionId || "Unattributed traffic",
-        isSynthetic: !connection,
-        isActive: connection ? isActiveConnection(connection.isActive) : true,
-        state,
-        testStatus: connection ? toString(connection.testStatus) : null,
-        rateLimitedUntil: connection ? toString(connection.rateLimitedUntil) : null,
-        cooldownRemainingMs,
-        lastErrorType: connection ? toString(connection.lastErrorType) : null,
-        errorCode: connection ? toString(connection.errorCode) : null,
-        backoffLevel: connection ? toNumber(connection.backoffLevel) : 0,
-        modelCount: modelIds.size,
-        omittedIdleModelCount,
-        issueCount,
-        models,
-      });
+        connection,
+        providerSyncedModels,
+        signals
+      );
+      const accountModels = buildAccountModels(provider, connectionId, modelIds, signals, options);
+      accounts.push(buildAccountRow(connection, connectionId, accountModels, now));
     }
-
-    const requests = providerStats.reduce((sum, row) => sum + row.requests, 0);
-    const successes = providerStats.reduce((sum, row) => sum + row.successes, 0);
-    const successRate = computeSuccessRate(requests, successes);
-    const weightedLatency = providerStats.reduce(
-      (sum, row) => sum + (row.avgLatencyMs ?? 0) * row.requests,
-      0
-    );
-    const state = classifyProvider(circuitBreaker, accounts);
-    const issueCount =
-      (state === "healthy" ? 0 : 1) +
-      accounts.reduce((sum, account) => sum + account.issueCount, 0);
-    const totalConnections = providerConnections.length;
-    const activeConnections = providerConnections.filter((connection) =>
-      isActiveConnection(connection.isActive)
-    ).length;
-    const cooldownConnections = providerConnections.filter((connection) => {
-      const until = parseTimeMs(connection.rateLimitedUntil);
-      return Boolean(until && until > now);
-    }).length;
-    const terminalConnections = providerConnections.filter(isTerminalConnection).length;
-    const modelLockoutCount = lockoutCountByProvider.get(provider) ?? 0;
-    const scorePenalty =
-      (circuitBreaker?.state === "OPEN" ? 0.4 : circuitBreaker?.state === "HALF_OPEN" ? 0.2 : 0) +
-      (totalConnections > 0 ? (cooldownConnections / totalConnections) * 0.2 : 0) +
-      (totalConnections > 0 ? (terminalConnections / totalConnections) * 0.25 : 0) +
-      Math.min(0.2, modelLockoutCount * 0.05) +
-      Math.min(0.15, accounts.filter((account) => account.state === "down").length * 0.05);
-
-    // A provider with calls in the window never scores above the success rate shown next to it.
-    const maxScore = (successRate ?? 100) / 100;
-
-    const providerRow: ProviderHealthMatrixProvider = {
+    const providerRow = summarizeProvider(
       provider,
-      state,
-      score: Number(Math.max(0, Math.min(maxScore, 1 - scorePenalty)).toFixed(2)),
+      providerStats,
+      providerConnections,
       circuitBreaker,
-      connections: {
-        total: totalConnections,
-        active: activeConnections,
-        cooldown: cooldownConnections,
-        inactive: providerConnections.filter(
-          (connection) => !isActiveConnection(connection.isActive)
-        ).length,
-        terminal: terminalConnections,
-      },
-      modelLockoutCount,
-      requests,
-      successRate,
-      avgLatencyMs: requests > 0 ? Math.round(weightedLatency / requests) : null,
-      lastRequestAt: providerStats.reduce<string | null>(
-        (latest, row) => maxIso(latest, row.lastRequestAt),
-        null
-      ),
-      lastErrorAt: providerStats.reduce<string | null>(
-        (latest, row) => maxIso(latest, row.lastErrorAt),
-        null
-      ),
-      issueCount,
       accounts,
-    };
-
+      signals.lockoutCountByProvider,
+      now
+    );
     if (includeHealthy || providerRow.state !== "healthy" || providerRow.issueCount > 0) {
       providers.push(providerRow);
     }
   }
+  return providers;
+}
 
+function buildReport(
+  providers: ProviderHealthMatrixProvider[],
+  providerFilter: string | null,
+  checkedAt: string,
+  range: ProviderHealthMatrixRange,
+  cutoff: string
+): ProviderHealthMatrixResponse {
   const poolReport = getWebSessionPoolHealth(providerFilter ?? undefined);
 
   return {
     checkedAt,
     range,
-    cutoff: statsSnapshot.cutoff,
+    cutoff,
     summary: {
       providerCount: providers.length,
       connectionCount: providers.reduce((sum, provider) => sum + provider.connections.total, 0),

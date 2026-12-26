@@ -553,3 +553,42 @@ test("provider health matrix route rejects invalid query parameters", async () =
   );
   assert.equal(invalidBoolean.status, 400);
 });
+
+test("historical accounts retain sorted models and weighted latency without live connections", async () => {
+  for (const [id, model, duration] of [
+    ["a", "zeta", 60],
+    ["b", "alpha", 120],
+    ["c", "alpha", 180],
+  ] as const) {
+    await callLogs.saveCallLog({
+      id: "history-" + id,
+      timestamp: new Date().toISOString(),
+      status: 200,
+      provider: PROVIDER,
+      connectionId: "retired",
+      model,
+      duration,
+    });
+  }
+  const report = await matrix.buildProviderHealthMatrix({ provider: PROVIDER });
+  const provider = report.providers[0];
+  assert.equal(provider.connections.total, 0);
+  assert.equal(provider.requests, 3);
+  assert.equal(provider.avgLatencyMs, 120);
+  assert.equal(provider.accounts.length, 1);
+  const [account] = provider.accounts;
+  assert.equal(account.isSynthetic, true);
+  assert.equal(account.connectionId, "retired");
+  assert.deepEqual(
+    account.models.map(({ model, requests }) => [model, requests]),
+    [
+      ["alpha", 2],
+      ["zeta", 1],
+    ]
+  );
+  const filtered = await matrix.buildProviderHealthMatrix({
+    provider: PROVIDER,
+    includeHealthy: false,
+  });
+  assert.equal(filtered.providers.length, 0);
+});
