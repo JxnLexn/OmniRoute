@@ -54,9 +54,8 @@ test("resolveProxyLookupResponse returns the proxy when id matches", async () =>
   );
   assert.ok(result instanceof Response);
   assert.equal(result.status, 200);
-  const body = (await result.json()) as Record<string, unknown>;
-  assert.equal(body.id, created.id);
-  assert.equal(body.name, "Lookup Proxy");
+  const body: unknown = await result.json();
+  assert.partialDeepStrictEqual(body, { id: created.id, name: "Lookup Proxy" });
 });
 
 test("resolveProxyLookupResponse returns 404 for an unknown id", async () => {
@@ -86,7 +85,12 @@ test("resolveProxyLookupResponse honors the caller's whereUsed param name (where
   );
   assert.ok(result instanceof Response);
   assert.equal(result.status, 200);
-  // getProxyWhereUsed returns a usage payload (array/object), not the proxy row.
-  const body = await result.json();
-  assert.notEqual((body as Record<string, unknown>)?.name, "Usage Proxy");
+  const body: unknown = await result.json();
+  assert.deepEqual(body, {
+    count: 0,
+    assignmentCount: 0,
+    assignments: [],
+    accountReferenceCount: 0,
+    accountReferences: [],
+  });
 });

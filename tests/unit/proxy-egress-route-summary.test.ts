@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-egress-route-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -77,17 +78,26 @@ test("GET /api/settings/proxies/egress adds an anonymous summary to the existing
   );
   assert.equal(response.status, 200);
 
-  const body = await response.json();
+  const body: unknown = await response.json();
+  assert.ok(body !== null && typeof body === "object" && "summary" in body);
+  const { summary } = z
+    .object({
+      connections: z.array(z.unknown()),
+      byEgressIp: z.record(z.string(), z.unknown()),
+      sharedWithinRotationGroup: z.array(z.unknown()),
+      summary: z.object({
+        distinctEgressIps: z.number(),
+        maxAccountsSharingOneIp: z.number(),
+        sharingByRotationGroup: z.array(z.object({ rotationGroup: z.string() })).min(1),
+      }),
+    })
+    .parse(body);
 
-  // Existing payload shape untouched.
-  assert.ok(Array.isArray(body.connections));
-  assert.ok(body.byEgressIp && typeof body.byEgressIp === "object");
-  assert.ok(Array.isArray(body.sharedWithinRotationGroup));
+  assert.equal(summary.distinctEgressIps, 1);
+  assert.equal(summary.maxAccountsSharingOneIp, 2);
+  assert.equal(summary.sharingByRotationGroup[0].rotationGroup, "openai-auth0");
 
-  // Additive anonymous summary.
-  assert.equal(body.summary.distinctEgressIps, 1);
-  assert.equal(body.summary.maxAccountsSharingOneIp, 2);
-  assert.equal(body.summary.sharingByRotationGroup[0].rotationGroup, "openai-auth0");
+  // Check the original summary so unknown fields cannot hide identifying data.
   const json = JSON.stringify(body.summary);
   assert.ok(!json.includes("100.115.194.84"), "no IP literal in the summary");
   assert.ok(!json.includes("acc-a"), "no account identity in the summary");
