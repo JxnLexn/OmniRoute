@@ -64,6 +64,20 @@ test("sortToolsByName sorts tools deterministically by function name or top-leve
   ]);
 });
 
+test("sortToolsByName keeps unnamed tools stable and prefers a top-level string", () => {
+  const top = { name: "z", function: { name: "a" } };
+  const nested = { name: 42, function: { name: "m" } };
+  const unnamed = [
+    { type: "web_search" },
+    null,
+    { name: "", function: { name: "z" } },
+    { function: { name: 42 } },
+  ];
+  const tools = [top, ...unnamed, nested];
+  assert.deepEqual(sortToolsByName(tools), [...unnamed, nested, top]);
+  assert.deepEqual(tools, [top, ...unnamed, nested]);
+});
+
 // ─── injectMemoryAndSkills ───────────────────────────────────────────────────
 
 test("injectMemoryAndSkills with memoryOwnerId=null skips both branches and returns the body unchanged", async () => {

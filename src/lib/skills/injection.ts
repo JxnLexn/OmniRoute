@@ -433,7 +433,7 @@ export interface InjectSkillsWithMetadataResult {
   injectedNames: string[];
 }
 
-function getToolNameFromDef(tool: unknown): string {
+export function getToolNameFromDef(tool: unknown): string {
   if (!tool || typeof tool !== "object") return "";
   const r = tool as Record<string, unknown>;
   if (typeof r.name === "string") return r.name;

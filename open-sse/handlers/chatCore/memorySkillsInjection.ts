@@ -10,7 +10,10 @@ import {
   shouldInjectMemory,
   type InjectMemoryOptions,
 } from "@/lib/memory/injection";
-import { injectSkillsWithMetadata } from "@/lib/skills/injection";
+import {
+  getToolNameFromDef as getToolName,
+  injectSkillsWithMetadata,
+} from "@/lib/skills/injection";
 import { buildMemoryToolsForProvider } from "@/lib/skills/memoryBuiltins";
 import { skillRegistry } from "@/lib/skills/registry";
 import { FORMATS } from "../../translator/formats.ts";
@@ -33,17 +36,6 @@ export interface MemorySkillsInjectionResult {
   builtinToolNames: string[];
   injectedCustomSkillNames: string[];
   memoryText?: string;
-}
-
-function getToolName(tool: unknown): string {
-  if (!tool || typeof tool !== "object") return "";
-  const r = tool as Record<string, unknown>;
-  if (typeof r.name === "string") return r.name;
-  if (r.function && typeof r.function === "object") {
-    const fn = r.function as Record<string, unknown>;
-    if (typeof fn.name === "string") return fn.name;
-  }
-  return "";
 }
 
 export function sortToolsByName<T>(tools: T[]): T[] {
