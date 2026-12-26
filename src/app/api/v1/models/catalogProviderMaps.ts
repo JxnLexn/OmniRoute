@@ -18,22 +18,7 @@ export const FALLBACK_ALIAS_TO_PROVIDER = {
   kr: "kiro",
 };
 
-export function buildAliasMaps() {
-  const aliasToProviderId: Record<string, string> = {};
-  const providerIdToAlias: Record<string, string> = {};
-
-  // Canonical source for ID/alias pairs used across dashboard/provider config.
-  for (const provider of Object.values(AI_PROVIDERS)) {
-    const providerId = provider?.id;
-    const alias = provider?.alias || providerId;
-    if (!providerId) continue;
-    aliasToProviderId[providerId] = providerId;
-    aliasToProviderId[alias] = providerId;
-    if (!providerIdToAlias[providerId]) {
-      providerIdToAlias[providerId] = alias;
-    }
-  }
-
+function addModelAliases(aliasToProviderId: Record<string, string>) {
   for (const [left, right] of Object.entries(PROVIDER_ID_TO_ALIAS)) {
     // Handle both possible directions:
     // - providerId -> alias
@@ -54,13 +39,12 @@ export function buildAliasMaps() {
       aliasToProviderId[alias] = alias;
     }
   }
+}
 
-  for (const [alias, providerId] of Object.entries(aliasToProviderId)) {
-    if (!providerIdToAlias[providerId]) {
-      providerIdToAlias[providerId] = alias;
-    }
-  }
-
+function fillFallbackAliases(
+  aliasToProviderId: Record<string, string>,
+  providerIdToAlias: Record<string, string>
+) {
   // Safety net for environments where alias maps are partially loaded during
   // module initialization/circular imports.
   for (const [alias, providerId] of Object.entries(FALLBACK_ALIAS_TO_PROVIDER)) {
@@ -68,7 +52,33 @@ export function buildAliasMaps() {
     if (!aliasToProviderId[providerId]) aliasToProviderId[providerId] = providerId;
     if (!providerIdToAlias[providerId]) providerIdToAlias[providerId] = alias;
   }
+}
 
+export function buildAliasMaps() {
+  const aliasToProviderId: Record<string, string> = {};
+  const providerIdToAlias: Record<string, string> = {};
+
+  // Canonical source for ID/alias pairs used across dashboard/provider config.
+  for (const provider of Object.values(AI_PROVIDERS)) {
+    const providerId = provider?.id;
+    const alias = provider?.alias || providerId;
+    if (!providerId) continue;
+    aliasToProviderId[providerId] = providerId;
+    aliasToProviderId[alias] = providerId;
+    if (!providerIdToAlias[providerId]) {
+      providerIdToAlias[providerId] = alias;
+    }
+  }
+
+  addModelAliases(aliasToProviderId);
+
+  for (const [alias, providerId] of Object.entries(aliasToProviderId)) {
+    if (!providerIdToAlias[providerId]) {
+      providerIdToAlias[providerId] = alias;
+    }
+  }
+
+  fillFallbackAliases(aliasToProviderId, providerIdToAlias);
   providerIdToAlias.moonshot = "kimi";
   return { aliasToProviderId, providerIdToAlias };
 }

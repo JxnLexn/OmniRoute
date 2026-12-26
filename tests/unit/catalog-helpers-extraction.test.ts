@@ -279,3 +279,14 @@ test("host catalog.ts preserves its public API after the extraction", async () =
     "isVisionModelId re-export (vision-detection-consistency.test.ts)"
   );
 });
+
+test("catalogProviderMaps keeps reverse aliases independent across builds", () => {
+  const first = buildAliasMaps();
+  assert.equal(first.providerIdToAlias.moonshot, "kimi");
+  assert.equal(first.aliasToProviderId.moonshot, "kimi");
+  first.providerIdToAlias.moonshot = "changed";
+  first.aliasToProviderId.cx = "changed";
+  const next = buildAliasMaps();
+  assert.equal(next.providerIdToAlias.moonshot, "kimi");
+  assert.equal(next.aliasToProviderId.cx, "codex");
+});
