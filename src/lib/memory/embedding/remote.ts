@@ -43,31 +43,7 @@ export async function embedRemote(
     };
   }
 
-  if (!resp.ok) {
-    const status = resp.status;
-    if (status === 401 || status === 403) {
-      return {
-        source: "remote",
-        model,
-        reason: "no_key",
-        message: sanitizeErrorMessage(`Embedding provider returned ${status}`),
-      };
-    }
-    if (status === 429) {
-      return {
-        source: "remote",
-        model,
-        reason: "rate_limited",
-        message: sanitizeErrorMessage(`Embedding provider returned 429 (rate limited)`),
-      };
-    }
-    return {
-      source: "remote",
-      model,
-      reason: "request_failed",
-      message: sanitizeErrorMessage(`Embedding provider returned HTTP ${status}`),
-    };
-  }
+  if (!resp.ok) return embeddingHttpError(resp.status, model);
 
   let json: unknown;
   try {
@@ -83,6 +59,39 @@ export async function embedRemote(
     };
   }
 
+  return parseEmbeddingResult(json, model, t0);
+}
+
+function embeddingHttpError(status: number, model: string): EmbeddingError {
+  if (status === 401 || status === 403) {
+    return {
+      source: "remote",
+      model,
+      reason: "no_key",
+      message: sanitizeErrorMessage(`Embedding provider returned ${status}`),
+    };
+  }
+  if (status === 429) {
+    return {
+      source: "remote",
+      model,
+      reason: "rate_limited",
+      message: sanitizeErrorMessage(`Embedding provider returned 429 (rate limited)`),
+    };
+  }
+  return {
+    source: "remote",
+    model,
+    reason: "request_failed",
+    message: sanitizeErrorMessage(`Embedding provider returned HTTP ${status}`),
+  };
+}
+
+function parseEmbeddingResult(
+  json: unknown,
+  model: string,
+  t0: number
+): EmbeddingResult | EmbeddingError {
   try {
     const data = (json as { data?: Array<{ embedding: number[] }> }).data;
     if (!Array.isArray(data) || data.length === 0 || !Array.isArray(data[0].embedding)) {
