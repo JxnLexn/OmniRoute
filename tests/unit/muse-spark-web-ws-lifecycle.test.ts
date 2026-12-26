@@ -241,3 +241,34 @@ test("muse-spark-web: close codes 1000 and 1005 after text still succeed", async
   assert.equal(await statusAfterClose(1000), 200);
   assert.equal(await statusAfterClose(1005), 200);
 });
+
+test("muse-spark-web: mixed frames preserve escaped delimiters and skip malformed objects", async () => {
+  __resetMuseSparkConversationCacheForTesting();
+  const { state, ScriptedWs } = scriptedSocket();
+  const restore = __setMuseSparkWebSocketForTesting(ScriptedWs as unknown as typeof WebSocket);
+  try {
+    await withStubbedFetch(async () => {
+      const pending = new MuseSparkWebExecutor().execute(makeInput("conn-ws-mixed"));
+      await state.ready;
+      state.ws.readyState = 1;
+      state.ws.onopen();
+      const prefix = 'one }\\" {';
+      state.ws.onmessage({
+        data:
+          "prefix" +
+          fullFrame(prefix) +
+          "{bad}" +
+          patchFrame("two") +
+          patchFrame("three") +
+          '{"unfinished":',
+      });
+      state.ws.onclose({ code: 1000 });
+      const result = await pending;
+      const body = await result.response.json();
+      assert.equal(result.response.status, 200);
+      assert.equal(body.choices[0].message.content, prefix + "twothree");
+    });
+  } finally {
+    restore();
+  }
+});

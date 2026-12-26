@@ -730,48 +730,38 @@ type WsResponseEvent = {
   operations?: Array<{ op?: string; path?: string; value?: string }>;
 };
 
+function findWsObjectEnd(payload: string, start: number): number {
+  let depth = 1;
+  let inString = false;
+  for (let i = start + 1; i < payload.length; i++) {
+    const ch = payload[i];
+    if (inString) {
+      if (ch === "\\") i++;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
 function parseWsResponseEvents(payload: string): WsResponseEvent[] {
   const events: WsResponseEvent[] = [];
-  let start: number | null = null;
-  let depth = 0;
-  let inString = false;
-  let escape = false;
-  for (let i = 0; i < payload.length; i++) {
-    const ch = payload[i];
-    if (start === null) {
-      if (ch === "{") {
-        start = i;
-        depth = 1;
-        inString = false;
-        escape = false;
-      }
-      continue;
+  let start = payload.indexOf("{");
+  while (start !== -1) {
+    const end = findWsObjectEnd(payload, start);
+    if (end === -1) break;
+    try {
+      events.push(JSON.parse(payload.slice(start, end + 1)));
+    } catch {
+      // A malformed object can be followed by valid events in the same frame.
     }
-    if (inString) {
-      if (escape) {
-        escape = false;
-      } else if (ch === "\\") {
-        escape = true;
-      } else if (ch === '"') {
-        inString = false;
-      }
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-    } else if (ch === "{") {
-      depth++;
-    } else if (ch === "}") {
-      depth--;
-      if (depth === 0 && start !== null) {
-        try {
-          events.push(JSON.parse(payload.slice(start, i + 1)));
-        } catch {
-          /* skip */
-        }
-        start = null;
-      }
-    }
+    start = payload.indexOf("{", end + 1);
   }
   return events;
 }
