@@ -1,5 +1,6 @@
 import { skillRegistry } from "./registry";
 import { Skill } from "./types";
+import { getToolNameFromDef } from "../../../open-sse/utils/injectedToolName.ts";
 import { logger } from "../../../open-sse/utils/logger.ts";
 
 const log = logger("SKILLS_INJECTION");
@@ -431,17 +432,6 @@ export function injectSkills(options: InjectionOptions): unknown[] {
 export interface InjectSkillsWithMetadataResult {
   tools: unknown[];
   injectedNames: string[];
-}
-
-function getToolNameFromDef(tool: unknown): string {
-  if (!tool || typeof tool !== "object") return "";
-  const r = tool as Record<string, unknown>;
-  if (typeof r.name === "string") return r.name;
-  if (r.function && typeof r.function === "object") {
-    const fn = r.function as Record<string, unknown>;
-    if (typeof fn.name === "string") return fn.name;
-  }
-  return "";
 }
 
 function selectAutoSkills(autoCandidates: Skill[], options: InjectionOptions): Skill[] {

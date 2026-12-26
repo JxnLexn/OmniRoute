@@ -24,6 +24,7 @@ import {
   type ConnectionCacheOverride,
   type GeminiPromptCacheMode,
 } from "../../utils/cacheControlPolicy.ts";
+import { getToolNameFromDef as getToolName } from "../../utils/injectedToolName.ts";
 
 type MemorySkillsLogger = { debug?: (...args: unknown[]) => void } | null | undefined;
 
@@ -33,17 +34,6 @@ export interface MemorySkillsInjectionResult {
   builtinToolNames: string[];
   injectedCustomSkillNames: string[];
   memoryText?: string;
-}
-
-function getToolName(tool: unknown): string {
-  if (!tool || typeof tool !== "object") return "";
-  const r = tool as Record<string, unknown>;
-  if (typeof r.name === "string") return r.name;
-  if (r.function && typeof r.function === "object") {
-    const fn = r.function as Record<string, unknown>;
-    if (typeof fn.name === "string") return fn.name;
-  }
-  return "";
 }
 
 export function sortToolsByName<T>(tools: T[]): T[] {
