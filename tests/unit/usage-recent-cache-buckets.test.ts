@@ -100,3 +100,33 @@ for (const { name, rows, expected, complete } of cases) {
     }
   });
 }
+
+test("partial cache evidence agrees across minute, model, provider, account and key totals", async () => {
+  const timestamp = new Date(Date.now() - 60_000).toISOString();
+  const insert = getDbInstance().prepare(`INSERT INTO usage_history
+    (provider, model, timestamp, connection_id, api_key_id, tokens_input, tokens_output,
+     tokens_cache_read, calculated_cost_usd)
+    VALUES ('cache-bucket-fixture', 'example', ?, 'account-a', 'key-a', ?, ?, ?, ?)`);
+  insert.run(timestamp, 80, 5, 40, 0.25);
+  insert.run(timestamp, 30, 8, null, 0.5);
+
+  const stats = await getUsageStats();
+  assert.equal(stats.totalCachedInputTokens, 40);
+  assert.equal(stats.totalCachedInputTokensComplete, false);
+  for (const buckets of [
+    Object.values(stats.byProvider),
+    Object.values(stats.byModel),
+    Object.values(stats.byAccount),
+    Object.values(stats.byApiKey),
+    stats.last10Minutes.filter((bucket) => bucket.requests > 0),
+  ]) {
+    assert.equal(buckets.length, 1);
+    const [bucket] = buckets;
+    assert.equal(bucket.requests, 2);
+    assert.equal(bucket.promptTokens, 110);
+    assert.equal(bucket.completionTokens, 13);
+    assert.equal(bucket.cachedInputTokens, 40);
+    assert.equal(bucket.cachedInputTokensComplete, false);
+    assert.equal(bucket.cost, 0.75);
+  }
+});

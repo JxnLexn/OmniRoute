@@ -301,22 +301,25 @@ async function calculateAggregateCost(row: JsonRecord): Promise<number> {
   return (isFlatRateProvider(provider) ? 0 : storedCost) + calculatedCost;
 }
 
-function addUsage(
-  bucket: UsageBucket,
-  requests: number,
-  promptTokens: number,
-  completionTokens: number,
-  cost: number,
-  cachedInputTokens: number | null,
-  cachedInputTokensComplete = true
-) {
-  bucket.requests += requests;
-  bucket.promptTokens += promptTokens;
-  bucket.completionTokens += completionTokens;
+function readUsageCounts(row: JsonRecord, archivedIdentityMissing = false) {
+  return {
+    requests: toNumber(row.request_count),
+    promptTokens: toNumber(row.tokens_input),
+    completionTokens: toNumber(row.tokens_output),
+    cachedInputTokens: row.tokens_cache_read == null ? null : toNumber(row.tokens_cache_read),
+    cachedInputTokensComplete:
+      !archivedIdentityMissing && toNumber(row.cached_input_unknown_requests) === 0,
+  };
+}
+
+function addUsage(bucket: UsageBucket, counts: ReturnType<typeof readUsageCounts>, cost: number) {
+  bucket.requests += counts.requests;
+  bucket.promptTokens += counts.promptTokens;
+  bucket.completionTokens += counts.completionTokens;
   bucket.cost += cost;
-  if (cachedInputTokens !== null)
-    bucket.cachedInputTokens = (bucket.cachedInputTokens ?? 0) + cachedInputTokens;
-  bucket.cachedInputTokensComplete &&= cachedInputTokensComplete;
+  if (counts.cachedInputTokens !== null)
+    bucket.cachedInputTokens = (bucket.cachedInputTokens ?? 0) + counts.cachedInputTokens;
+  bucket.cachedInputTokensComplete &&= counts.cachedInputTokensComplete;
 }
 
 function getApiKeyStatsKey(apiKeyId: string | null, apiKeyName: string | null): string {
@@ -581,23 +584,18 @@ export async function getUsageStats() {
     const provider = toStringOrEmpty(row.provider) || "unknown";
     const model = toStringOrEmpty(row.model) || "unknown";
     const timestamp = toStringOrEmpty(row.last_used) || new Date(0).toISOString();
-    const requestCount = toNumber(row.request_count);
-    const promptTokens = toNumber(row.tokens_input);
-    const completionTokens = toNumber(row.tokens_output);
-    const cachedInputTokens =
-      row.tokens_cache_read == null ? null : toNumber(row.tokens_cache_read);
-    const cachedInputTokensComplete = toNumber(row.cached_input_unknown_requests) === 0;
+    const counts = readUsageCounts(row);
     const entryCost = await calculateAggregateCost(row);
 
     stats.estimated ||= toNumber(row.estimated_requests) > 0;
     stats.unknownEvidence ||= toNumber(row.unknown_evidence_requests) > 0;
-    stats.totalRequests += requestCount;
-    stats.totalPromptTokens += promptTokens;
-    stats.totalCompletionTokens += completionTokens;
+    stats.totalRequests += counts.requests;
+    stats.totalPromptTokens += counts.promptTokens;
+    stats.totalCompletionTokens += counts.completionTokens;
     stats.totalCost += entryCost;
-    if (cachedInputTokens !== null)
-      stats.totalCachedInputTokens = (stats.totalCachedInputTokens ?? 0) + cachedInputTokens;
-    stats.totalCachedInputTokensComplete &&= cachedInputTokensComplete;
+    if (counts.cachedInputTokens !== null)
+      stats.totalCachedInputTokens = (stats.totalCachedInputTokens ?? 0) + counts.cachedInputTokens;
+    stats.totalCachedInputTokensComplete &&= counts.cachedInputTokensComplete;
 
     // By Provider
     if (!stats.byProvider[provider]) {
@@ -610,15 +608,7 @@ export async function getUsageStats() {
         cost: 0,
       };
     }
-    addUsage(
-      stats.byProvider[provider],
-      requestCount,
-      promptTokens,
-      completionTokens,
-      entryCost,
-      cachedInputTokens,
-      cachedInputTokensComplete
-    );
+    addUsage(stats.byProvider[provider], counts, entryCost);
 
     // By Model
     const modelKey = provider ? `${model} (${provider})` : model;
@@ -635,15 +625,7 @@ export async function getUsageStats() {
         lastUsed: timestamp,
       };
     }
-    addUsage(
-      stats.byModel[modelKey],
-      requestCount,
-      promptTokens,
-      completionTokens,
-      entryCost,
-      cachedInputTokens,
-      cachedInputTokensComplete
-    );
+    addUsage(stats.byModel[modelKey], counts, entryCost);
     if (new Date(timestamp) > new Date(stats.byModel[modelKey].lastUsed || timestamp)) {
       stats.byModel[modelKey].lastUsed = timestamp;
     }
@@ -655,13 +637,7 @@ export async function getUsageStats() {
     const model = toStringOrEmpty(row.model) || "unknown";
     const timestamp = toStringOrEmpty(row.last_used) || new Date(0).toISOString();
     const connectionId = toStringOrEmpty(row.connection_id);
-    const requestCount = toNumber(row.request_count);
-    const promptTokens = toNumber(row.tokens_input);
-    const completionTokens = toNumber(row.tokens_output);
-    const cachedInputTokens =
-      row.tokens_cache_read == null ? null : toNumber(row.tokens_cache_read);
-    const cachedInputTokensComplete =
-      !archivedIdentityMissing && toNumber(row.cached_input_unknown_requests) === 0;
+    const counts = readUsageCounts(row, archivedIdentityMissing);
     const entryCost = await calculateAggregateCost(row);
 
     if (connectionId) {
@@ -683,15 +659,7 @@ export async function getUsageStats() {
           lastUsed: timestamp,
         };
       }
-      addUsage(
-        stats.byAccount[accountKey],
-        requestCount,
-        promptTokens,
-        completionTokens,
-        entryCost,
-        cachedInputTokens,
-        cachedInputTokensComplete
-      );
+      addUsage(stats.byAccount[accountKey], counts, entryCost);
       if (new Date(timestamp) > new Date(stats.byAccount[accountKey].lastUsed || timestamp)) {
         stats.byAccount[accountKey].lastUsed = timestamp;
       }
@@ -703,13 +671,7 @@ export async function getUsageStats() {
     const timestamp = toStringOrEmpty(row.last_used) || new Date(0).toISOString();
     const apiKeyId = toStringOrEmpty(row.api_key_id) || null;
     const apiKeyName = toStringOrEmpty(row.api_key_name) || null;
-    const requestCount = toNumber(row.request_count);
-    const promptTokens = toNumber(row.tokens_input);
-    const completionTokens = toNumber(row.tokens_output);
-    const cachedInputTokens =
-      row.tokens_cache_read == null ? null : toNumber(row.tokens_cache_read);
-    const cachedInputTokensComplete =
-      !archivedIdentityMissing && toNumber(row.cached_input_unknown_requests) === 0;
+    const counts = readUsageCounts(row, archivedIdentityMissing);
     const entryCost = await calculateAggregateCost(row);
 
     if (apiKeyId || apiKeyName) {
@@ -738,15 +700,7 @@ export async function getUsageStats() {
         apiKeyStats.historicalApiKeyNames?.push(apiKeyName);
       }
       apiKeyStats.apiKeyName = displayName;
-      addUsage(
-        apiKeyStats,
-        requestCount,
-        promptTokens,
-        completionTokens,
-        entryCost,
-        cachedInputTokens,
-        cachedInputTokensComplete
-      );
+      addUsage(apiKeyStats, counts, entryCost);
       if (new Date(timestamp) > new Date(apiKeyStats.lastUsed || timestamp)) {
         apiKeyStats.lastUsed = timestamp;
       }
@@ -761,22 +715,9 @@ export async function getUsageStats() {
     const bucketKey = new Date(minute).getTime();
     if (!bucketMap[bucketKey]) continue;
 
-    const requestCount = toNumber(row.request_count);
-    const promptTokens = toNumber(row.tokens_input);
-    const completionTokens = toNumber(row.tokens_output);
-    const cachedInputTokens =
-      row.tokens_cache_read == null ? null : toNumber(row.tokens_cache_read);
-    const cachedInputTokensComplete = toNumber(row.cached_input_unknown_requests) === 0;
+    const counts = readUsageCounts(row);
     const entryCost = await calculateAggregateCost(row);
-    addUsage(
-      bucketMap[bucketKey],
-      requestCount,
-      promptTokens,
-      completionTokens,
-      entryCost,
-      cachedInputTokens,
-      cachedInputTokensComplete
-    );
+    addUsage(bucketMap[bucketKey], counts, entryCost);
   }
 
   for (const bucket of [
