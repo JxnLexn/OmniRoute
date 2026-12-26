@@ -25,6 +25,7 @@
  *                               same threshold, not independently tunable.
  */
 
+import { isBackgroundServicesDisabled } from "@/lib/env/backgroundServices";
 import { deleteProxyById, listProxies, updateProxy } from "@/lib/db/proxies";
 import { exportProxyLogsSince } from "@/lib/db/proxyLogs";
 import { isProxyLogIncludeIps } from "@/lib/proxyLogger";
@@ -454,12 +455,6 @@ function getRemoveAfter(): number {
 
 function isBuildProcess(): boolean {
   return typeof process !== "undefined" && process.env.NEXT_PHASE === "phase-production-build";
-}
-
-function isBackgroundServicesDisabled(): boolean {
-  const raw = process.env.OMNIROUTE_DISABLE_BACKGROUND_SERVICES;
-  if (!raw) return false;
-  return ["1", "true", "yes", "on"].includes(raw.trim().toLowerCase());
 }
 
 /**

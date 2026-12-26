@@ -21,6 +21,7 @@
  *                                        sources without their own TTL guard)
  */
 
+import { isBackgroundServicesDisabled } from "@/lib/env/backgroundServices";
 import { getEnabledProviders } from "@/lib/freeProxyProviders";
 import { getFreeProxyStats } from "@/lib/db/freeProxies";
 import { runFreeProxySyncCycle, type FreeProxySyncCycleResult } from "./syncCycle";
@@ -57,12 +58,6 @@ export function getFreeProxyAutoSyncIntervalMs(): number {
 
 function isBuildProcess(): boolean {
   return typeof process !== "undefined" && process.env.NEXT_PHASE === "phase-production-build";
-}
-
-function isBackgroundServicesDisabled(): boolean {
-  const raw = process.env.OMNIROUTE_DISABLE_BACKGROUND_SERVICES;
-  if (!raw) return false;
-  return ["1", "true", "yes", "on"].includes(raw.trim().toLowerCase());
 }
 
 async function runCycle(): Promise<void> {
