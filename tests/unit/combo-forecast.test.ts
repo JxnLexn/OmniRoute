@@ -259,3 +259,31 @@ test("combo forecast reports credit-metered providers as unpriced, not as a zero
   assert.equal(forecast.combos[0].history.costUsd, 0);
   assert.equal(forecast.combos[0].dataQuality.pricingCoveragePct, 0);
 });
+
+test("combo forecast uses provider snapshots only for targets without connection history", async () => {
+  const { combo } = await seedForecastCombo();
+  const options = { range: "7d", horizon: "7d", comboId: String(combo.id) } as const;
+  const scopes = async () =>
+    (await comboForecast.buildComboForecastResponse(options)).combos[0].targets.map((target) => [
+      target.connectionId,
+      target.quota.scope,
+    ]);
+  assert.deepEqual(await scopes(), [
+    ["forecast-conn-a", "none"],
+    ["forecast-conn-b", "none"],
+  ]);
+  quotaSnapshotsDb.saveQuotaSnapshot({
+    provider: "openai",
+    connection_id: "forecast-conn-b",
+    window_key: "daily",
+    remaining_percentage: 42,
+    is_exhausted: 0,
+    next_reset_at: null,
+    window_duration_ms: 86_400_000,
+    raw_data: null,
+  });
+  assert.deepEqual(await scopes(), [
+    ["forecast-conn-a", "provider"],
+    ["forecast-conn-b", "connection"],
+  ]);
+});

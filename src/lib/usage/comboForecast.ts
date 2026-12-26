@@ -262,43 +262,13 @@ function groupRowsByExecutionKey(rows: CostedUsageRow[]): Map<string, CostedUsag
   return grouped;
 }
 
-async function buildComboForecast(
-  combo: ComboRecord,
-  allCombos: ComboRecord[],
-  rows: CostedUsageRow[],
-  rangeDays: number,
-  horizonDays: number,
-  projectionFactor: number,
-  since: string
-): Promise<ComboForecastMetrics | null> {
-  const comboId = typeof combo.id === "string" ? combo.id : "";
-  const comboName = typeof combo.name === "string" ? combo.name : "";
-  if (!comboId || !comboName) return null;
-
-  const targets = resolveNestedComboTargets(
-    {
-      ...combo,
-      name: comboName,
-      models: combo.models ?? [],
-      config: toRecord(combo.config),
-      autoConfig: toRecord(combo.autoConfig),
-    },
-    allCombos.map((item) => ({
-      ...item,
-      name: typeof item.name === "string" ? item.name : "",
-      models: item.models ?? [],
-    }))
-  ) as ResolvedComboTargetView[];
-  const rowsByTarget = groupRowsByExecutionKey(rows);
-  const totalRequests = rows.reduce((sum, row) => sum + row.requests, 0);
-  const totalCostUsd = rows.reduce((sum, row) => sum + row.costUsd, 0);
-  const totalTokens = rows.reduce((sum, row) => sum + row.totalTokens, 0);
-  const pricedRequests = rows.reduce(
-    (sum, row) => sum + (row.pricingCovered ? row.requests : 0),
-    0
-  );
-  const pricingCoveragePct = totalRequests > 0 ? (pricedRequests / totalRequests) * 100 : 0;
-
+function buildTargetForecasts(
+  targets: ResolvedComboTargetView[],
+  rowsByTarget: Map<string, CostedUsageRow[]>,
+  totalRequests: number,
+  window: { rangeDays: number; horizonDays: number; projectionFactor: number; since: string }
+): ComboForecastTarget[] {
+  const { rangeDays, horizonDays, projectionFactor, since } = window;
   const targetForecasts: ComboForecastTarget[] = [];
   for (const target of targets) {
     const targetRows =
@@ -346,6 +316,10 @@ async function buildComboForecast(
     });
   }
 
+  return targetForecasts;
+}
+
+function forecastQualityNotes(totalRequests: number, pricingCoveragePct: number): string[] {
   const notes: string[] = [];
   if (totalRequests === 0) {
     notes.push("No historical combo traffic in the selected range; forecast is unavailable.");
@@ -354,6 +328,54 @@ async function buildComboForecast(
     notes.push("Some target models have no pricing data; cost forecast may be underreported.");
   }
   notes.push("Call logs do not include service tier; standard pricing is assumed.");
+  return notes;
+}
+
+async function buildComboForecast(
+  combo: ComboRecord,
+  allCombos: ComboRecord[],
+  rows: CostedUsageRow[],
+  rangeDays: number,
+  horizonDays: number,
+  projectionFactor: number,
+  since: string
+): Promise<ComboForecastMetrics | null> {
+  const comboId = typeof combo.id === "string" ? combo.id : "";
+  const comboName = typeof combo.name === "string" ? combo.name : "";
+  if (!comboId || !comboName) return null;
+
+  const targets = resolveNestedComboTargets(
+    {
+      ...combo,
+      name: comboName,
+      models: combo.models ?? [],
+      config: toRecord(combo.config),
+      autoConfig: toRecord(combo.autoConfig),
+    },
+    allCombos.map((item) => ({
+      ...item,
+      name: typeof item.name === "string" ? item.name : "",
+      models: item.models ?? [],
+    }))
+  ) as ResolvedComboTargetView[];
+  const rowsByTarget = groupRowsByExecutionKey(rows);
+  const totalRequests = rows.reduce((sum, row) => sum + row.requests, 0);
+  const totalCostUsd = rows.reduce((sum, row) => sum + row.costUsd, 0);
+  const totalTokens = rows.reduce((sum, row) => sum + row.totalTokens, 0);
+  const pricedRequests = rows.reduce(
+    (sum, row) => sum + (row.pricingCovered ? row.requests : 0),
+    0
+  );
+  const pricingCoveragePct = totalRequests > 0 ? (pricedRequests / totalRequests) * 100 : 0;
+
+  const targetForecasts = buildTargetForecasts(targets, rowsByTarget, totalRequests, {
+    rangeDays,
+    horizonDays,
+    projectionFactor,
+    since,
+  });
+
+  const notes = forecastQualityNotes(totalRequests, pricingCoveragePct);
 
   return {
     comboId,
