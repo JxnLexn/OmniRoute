@@ -3,9 +3,9 @@
 import Card from "@/shared/components/Card";
 import Button from "@/shared/components/Button";
 import Icon from "@/shared/components/Icon";
-import Toggle from "@/shared/components/Toggle";
 
 import { useTranslations } from "next-intl";
+import { ApiKeyBehaviourToggle } from "@/app/(dashboard)/dashboard/api-manager/components/ApiKeyBehaviourToggle";
 import { ApiKeyCompressionToggle } from "@/app/(dashboard)/dashboard/api-manager/components/ApiKeyCompressionToggle";
 import { ChaosModeAccessToggle } from "@/app/(dashboard)/dashboard/api-manager/components/ChaosModeAccessToggle";
 import { BypassProviderQuotaToggle } from "@/app/(dashboard)/dashboard/api-manager/components/BypassProviderQuotaToggle";
@@ -30,48 +30,6 @@ type BehaviourSectionProps<K extends keyof BehaviourTabProps> = Pick<
   BehaviourTabProps,
   "formState" | K
 >;
-
-function PayloadPrivacyToggle({ formState, setNoLog }: BehaviourSectionProps<"setNoLog">) {
-  const t = useTranslations("apiManager");
-
-  return (
-    <Card.Section className="flex items-start justify-between gap-3">
-      <div className="flex flex-col gap-1">
-        <p className="text-sm font-medium text-text-main">{t("noLogPayloadPrivacy")}</p>
-        <p className="text-xs text-text-muted">
-          Disable request/response payload persistence for this API key.
-        </p>
-      </div>
-      <Toggle
-        size="sm"
-        className="shrink-0"
-        checked={formState.noLog}
-        onChange={() => setNoLog(!formState.noLog)}
-        ariaLabel={t("noLogPayloadPrivacy")}
-      />
-    </Card.Section>
-  );
-}
-
-function AutoResolveToggle({ formState, setAutoResolve }: BehaviourSectionProps<"setAutoResolve">) {
-  const t = useTranslations("apiManager");
-
-  return (
-    <Card.Section className="flex items-start justify-between gap-3">
-      <div className="flex flex-col gap-1">
-        <p className="text-sm font-medium text-text-main">{t("autoResolve")}</p>
-        <p className="text-xs text-text-muted">{t("autoResolveDesc")}</p>
-      </div>
-      <Toggle
-        size="sm"
-        className="shrink-0"
-        checked={formState.autoResolve}
-        onChange={() => setAutoResolve(!formState.autoResolve)}
-        ariaLabel={t("autoResolve")}
-      />
-    </Card.Section>
-  );
-}
 
 function StreamDefaultModeSelector({
   formState,
@@ -130,10 +88,22 @@ export default function BehaviourTab({
       <TabErrorList errors={errors} />
 
       {/* Privacy Toggle */}
-      <PayloadPrivacyToggle formState={formState} setNoLog={setNoLog} />
+      <ApiKeyBehaviourToggle
+        label={t("noLogPayloadPrivacy")}
+        description="Disable request/response payload persistence for this API key."
+        className="shrink-0"
+        checked={formState.noLog}
+        onToggle={() => setNoLog(!formState.noLog)}
+      />
 
       {/* Auto-Resolve Toggle */}
-      <AutoResolveToggle formState={formState} setAutoResolve={setAutoResolve} />
+      <ApiKeyBehaviourToggle
+        label={t("autoResolve")}
+        description={t("autoResolveDesc")}
+        className="shrink-0"
+        checked={formState.autoResolve}
+        onToggle={() => setAutoResolve(!formState.autoResolve)}
+      />
 
       {/* Stream Default Compatibility */}
       <StreamDefaultModeSelector
@@ -159,19 +129,13 @@ export default function BehaviourTab({
       />
 
       {/* Local Usage Command Toggle */}
-      <Card.Section className="flex items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <p className="text-sm font-medium text-text-main">{t("localUsageCommand")}</p>
-          <p className="text-xs text-text-muted">{t("localUsageCommandDesc")}</p>
-        </div>
-        <Toggle
-          size="sm"
-          className="shrink-0"
-          checked={formState.allowUsageCommand}
-          onChange={() => setAllowUsageCommand(!formState.allowUsageCommand)}
-          ariaLabel={t("localUsageCommand")}
-        />
-      </Card.Section>
+      <ApiKeyBehaviourToggle
+        label={t("localUsageCommand")}
+        description={t("localUsageCommandDesc")}
+        className="shrink-0"
+        checked={formState.allowUsageCommand}
+        onToggle={() => setAllowUsageCommand(!formState.allowUsageCommand)}
+      />
 
       {/* Advanced Provider Quota Policy Override */}
       <BypassProviderQuotaToggle

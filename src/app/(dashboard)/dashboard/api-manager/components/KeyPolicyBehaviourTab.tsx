@@ -8,6 +8,7 @@ import Select from "@/shared/components/Select";
 import Toggle from "@/shared/components/Toggle";
 import { KeyTemplateReasoningFields } from "./KeyTemplatePolicyDetails";
 import { API_KEY_CODEX_SERVICE_MODES } from "@/shared/constants/codexServiceMode";
+import { ApiKeyBehaviourToggle } from "./ApiKeyBehaviourToggle";
 import { ApiKeyCompressionToggle } from "./ApiKeyCompressionToggle";
 import { ChaosModeAccessToggle } from "./ChaosModeAccessToggle";
 import { BypassProviderQuotaToggle } from "./BypassProviderQuotaToggle";
@@ -24,20 +25,19 @@ export default function KeyPolicyBehaviourTab() {
   const { t, formState, updateState } = useKeyPolicyEditor();
   return (
     <div className="flex flex-col gap-4">
-      <PayloadPrivacy />
+      <ApiKeyBehaviourToggle
+        label={t("noLogPayloadPrivacy")}
+        description={t("templateNoLogDesc")}
+        checked={formState.noLog}
+        onToggle={() => updateState((p) => ({ ...p, noLog: !p.noLog }))}
+      />
 
-      <Card.Section className="flex items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <p className="text-sm font-medium text-text-main">{t("autoResolve")}</p>
-          <p className="text-xs text-text-muted">{t("autoResolveDesc")}</p>
-        </div>
-        <Toggle
-          size="sm"
-          checked={formState.autoResolve}
-          onChange={() => updateState((p) => ({ ...p, autoResolve: !p.autoResolve }))}
-          ariaLabel={t("autoResolve")}
-        />
-      </Card.Section>
+      <ApiKeyBehaviourToggle
+        label={t("autoResolve")}
+        description={t("autoResolveDesc")}
+        checked={formState.autoResolve}
+        onToggle={() => updateState((p) => ({ ...p, autoResolve: !p.autoResolve }))}
+      />
 
       <ProtocolDefaults />
 
@@ -51,18 +51,12 @@ export default function KeyPolicyBehaviourTab() {
         onToggle={() => updateState((p) => ({ ...p, chaosModeEnabled: !p.chaosModeEnabled }))}
       />
 
-      <Card.Section className="flex items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <p className="text-sm font-medium text-text-main">{t("localUsageCommand")}</p>
-          <p className="text-xs text-text-muted">{t("localUsageCommandDesc")}</p>
-        </div>
-        <Toggle
-          size="sm"
-          checked={formState.allowUsageCommand}
-          onChange={() => updateState((p) => ({ ...p, allowUsageCommand: !p.allowUsageCommand }))}
-          ariaLabel={t("localUsageCommand")}
-        />
-      </Card.Section>
+      <ApiKeyBehaviourToggle
+        label={t("localUsageCommand")}
+        description={t("localUsageCommandDesc")}
+        checked={formState.allowUsageCommand}
+        onToggle={() => updateState((p) => ({ ...p, allowUsageCommand: !p.allowUsageCommand }))}
+      />
 
       <BypassProviderQuotaToggle
         enabled={formState.bypassProviderQuotaPolicyEnabled}
@@ -406,24 +400,6 @@ function ReasoningRules() {
           />
         </Card.Section>
       ))}
-    </Card.Section>
-  );
-}
-
-function PayloadPrivacy() {
-  const { t, formState, updateState } = useKeyPolicyEditor();
-  return (
-    <Card.Section className="flex items-start justify-between gap-3">
-      <div className="flex flex-col gap-1">
-        <p className="text-sm font-medium text-text-main">{t("noLogPayloadPrivacy")}</p>
-        <p className="text-xs text-text-muted">{t("templateNoLogDesc")}</p>
-      </div>
-      <Toggle
-        size="sm"
-        checked={formState.noLog}
-        onChange={() => updateState((p) => ({ ...p, noLog: !p.noLog }))}
-        ariaLabel={t("noLogPayloadPrivacy")}
-      />
     </Card.Section>
   );
 }
