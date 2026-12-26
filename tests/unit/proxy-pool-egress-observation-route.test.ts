@@ -63,6 +63,27 @@ async function pooledProxyWithTraffic() {
     .run(randomUUID(), new Date(Date.now() - 60_000).toISOString());
 }
 
+test("both observation routes trim scoped IDs and reject blank IDs consistently", async () => {
+  const memberRoute =
+    await import("../../src/app/api/settings/proxies/pool/member-egress/route.ts");
+  const memberPath = "/api/settings/proxies/pool/member-egress";
+  await pooledProxyWithTraffic();
+  const padded = { scope: "provider", scopeId: "  openai  " };
+  const members = await memberRoute.GET(request(memberPath, padded));
+  const summary = await GET(request(OBSERVATION_PATH, padded));
+  assert.equal(members.status, 200);
+  assert.equal(summary.status, 200);
+  assert.equal((await members.json()).members.length, 1);
+  assert.equal((await summary.json()).connections, 1);
+
+  const blank = { scope: "provider", scopeId: "  " };
+  const memberError = await memberRoute.GET(request(memberPath, blank));
+  const summaryError = await GET(request(OBSERVATION_PATH, blank));
+  assert.equal(memberError.status, 400);
+  assert.equal(summaryError.status, 400);
+  assert.deepEqual(await memberError.json(), await summaryError.json());
+});
+
 test("the four original keys are never removed or renamed", async () => {
   await pooledProxyWithTraffic();
   const response = await GET(request(OBSERVATION_PATH, { scope: "provider", scopeId: "openai" }));

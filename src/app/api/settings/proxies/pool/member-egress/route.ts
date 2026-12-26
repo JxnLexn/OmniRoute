@@ -1,12 +1,7 @@
 import { errorResponse } from "@omniroute/open-sse/utils/error";
 import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
 import { readPoolMemberEgressObservation } from "@/lib/proxyPoolEgressObservation";
-import { proxyPoolEgressObservationQuerySchema } from "@/shared/validation/schemas";
-import {
-  formatValidationMessage,
-  isValidationFailure,
-  validateBody,
-} from "@/shared/validation/helpers";
+import { parsePoolEgressQuery } from "../poolEgressQuery";
 
 // Last observed egress IP per member of a proxy pool, read from the proxy log. Kept
 // apart from GET /api/settings/proxies/pool on purpose: a failure here answers null and
@@ -21,18 +16,9 @@ export async function GET(request: Request) {
   const authError = await requireManagementAuth(request);
   if (authError) return authError;
   try {
-    const { searchParams } = new URL(request.url);
-    const validation = validateBody(proxyPoolEgressObservationQuerySchema, {
-      scope: searchParams.get("scope") ?? undefined,
-      scopeId: searchParams.get("scopeId"),
-    });
-    if (isValidationFailure(validation)) {
-      return errorResponse(400, formatValidationMessage(validation.error));
-    }
-    const { scope, scopeId } = validation.data;
-    return Response.json(
-      await readPoolMemberEgressObservation(scope, scope === "global" ? null : (scopeId ?? null))
-    );
+    const query = parsePoolEgressQuery(request.url);
+    if ("rejection" in query) return query.rejection;
+    return Response.json(await readPoolMemberEgressObservation(query.scope, query.scopeId));
   } catch {
     return errorResponse(500, "Failed to load pool member egress");
   }
