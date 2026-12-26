@@ -13,6 +13,9 @@ const { createClaudeOpenBlockTracker } =
   await import("../../open-sse/utils/streamClaudeOpenBlocks.ts");
 const { FORMATS } = await import("../../open-sse/translator/formats.ts");
 
+const { resetDbInstance } = await import("../../src/lib/db/core.ts");
+test.after(() => resetDbInstance());
+
 const frame = (type: string, payload: object) =>
   `event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`;
 
@@ -136,6 +139,25 @@ const stringIndexStart =
 
 // Contract: concurrently open blocks remembered for one stream. Must match the tracker.
 const OPEN_BLOCK_CAP = 64;
+
+test("the tracker waits for complete CRLF boundaries across chunks", () => {
+  const tracker = createClaudeOpenBlockTracker();
+  const start = blockStart(3).replaceAll("\n", "\r\n");
+  const stop = blockStop(3).replaceAll("\n", "\r\n");
+
+  tracker.note(start.slice(0, -1));
+  assert.deepEqual(tracker.openIndexes(), []);
+  tracker.note("\n" + stop.slice(0, -1));
+  assert.deepEqual(tracker.openIndexes(), [3]);
+  tracker.note("\n");
+  assert.deepEqual(tracker.openIndexes(), []);
+});
+
+test("a disabled tracker ignores Claude blocks for other client formats", () => {
+  const tracker = createClaudeOpenBlockTracker(false);
+  tracker.note(blockStart(3));
+  assert.deepEqual(tracker.openIndexes(), []);
+});
 
 test("the tracker accepts only safe non-negative integer indexes", () => {
   const tracker = createClaudeOpenBlockTracker();
