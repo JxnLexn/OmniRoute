@@ -5,7 +5,6 @@
 //   node --import tsx/esm scripts/docs/gen-readme-provider-numbers.mjs [--out path.svg]
 
 import { realpathSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { esc, gridDefs, roleWidth, svgOpen } from "./readme-diagram-theme.mjs";
 import { outlineSvg } from "./readme-outline.mjs";
 import { readmeFact, RF } from "./readmeFacts.mjs";

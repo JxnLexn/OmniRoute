@@ -13,7 +13,6 @@
 // (scripts/docs/readme-outline.mjs). Version strings stay real text on the mono subset; the rest
 // is Inter drawn as outlines.
 import { realpathSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { outlineSvg } from "./readme-outline.mjs";
 import { svgOpen, esc, afterKicker } from "./readme-diagram-theme.mjs";
 
