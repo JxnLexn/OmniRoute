@@ -56,7 +56,7 @@ export function Step3EventsAndTest({
       }
       setTestResult(data);
       setTestState("ok");
-    } catch (err) {
+    } catch (err: unknown) {
       setTestState("fail");
       setTestResult((prev) => ({
         delivered: false,
