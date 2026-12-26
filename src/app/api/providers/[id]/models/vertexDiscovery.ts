@@ -4,6 +4,7 @@ import { getStaticModelsForProvider } from "@/lib/providers/staticModels";
 import { updateProviderConnection } from "@/lib/db/providers";
 import { SAFE_OUTBOUND_FETCH_PRESETS, safeOutboundFetch } from "@/shared/network/safeOutboundFetch";
 import { getProviderOutboundGuard } from "@/shared/network/outboundUrlGuardPolicy";
+import type { VertexModelDiscoveryResult } from "@/lib/providerModels/vertexModelDiscovery";
 import type { VertexMetadataModel } from "@/lib/providerModels/vertexModelMetadata";
 import { asRecord, mergeLocalCatalogModels, toNonEmptyString } from "./discovery/helpers";
 import { sanitizeErrorMessage } from "@omniroute/open-sse/utils/errorSanitization.ts";
@@ -297,6 +298,13 @@ export async function maybeHandleVertexModelDiscovery(
     region: connectionRegion(options.connection),
   });
 
+  return buildVertexCatalogResponse(options, discovery);
+}
+
+async function buildVertexCatalogResponse(
+  options: VertexDiscoveryRouteOptions,
+  discovery: VertexModelDiscoveryResult
+): Promise<Response> {
   if (discovery.models.length > 0) {
     const liveModels = asNamedModels(discovery.models);
     let enrichedLiveModels = liveModels;

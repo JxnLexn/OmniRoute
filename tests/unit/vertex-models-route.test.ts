@@ -428,3 +428,37 @@ test("Vertex discovers publishers with server ADC on a keyless connection", asyn
     assert.equal(headers.get("x-goog-user-project"), "billing-project");
   }
 });
+
+test("Vertex keeps a live model when its optional documentation is unavailable", async () => {
+  const { clearVertexModelMetadataCache } =
+    await import("../../src/lib/providerModels/vertexModelMetadata.ts");
+  clearVertexModelMetadataCache();
+  const connection = await seedVertexConnection({ accessToken: "ya29.vertex-metadata-test" });
+  let documentationRequested = false;
+  globalThis.fetch = async (url) => {
+    const target = String(url);
+    if (isUrlHost(target, "generativelanguage.googleapis.com")) {
+      return Response.json({
+        models: [
+          {
+            name: "models/gemini-3.7-flash",
+            displayName: "Gemini 3.7 Flash",
+            supportedGenerationMethods: ["generateContent"],
+          },
+        ],
+      });
+    }
+    if (target.includes("/models/gemini/3-7-flash?hl=en")) {
+      documentationRequested = true;
+      throw new Error("Offline documentation");
+    }
+    return Response.json({ publisherModels: [] });
+  };
+
+  const response = await callRoute(connection.id);
+  const body = await response.json();
+  assert.equal(documentationRequested, true);
+  assert.equal(response.status, 200);
+  assert.equal(body.catalogMode, "live_vertex_catalog");
+  assert.ok(body.models.some((model: { id: string }) => model.id === "gemini-3.7-flash"));
+});
