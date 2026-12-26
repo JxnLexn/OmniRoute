@@ -311,6 +311,108 @@ async function wait(ms: number) {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+type FalQueueInput = {
+  model: string;
+  body: FalBody;
+  kind: MediaKind;
+  provider: string;
+  providerConfig: FalProviderConfig;
+  credentials: FalCredentials | null | undefined;
+  log?: FalLog | null;
+  signal?: AbortSignal | null;
+  native?: boolean;
+};
+
+type FalJob = Pick<FalQueueInput, "model" | "provider" | "kind" | "signal" | "native"> & {
+  token: string;
+  deadline: number;
+  startTime: number;
+  timeoutMs: number;
+};
+
+async function fetchFalResult(responseUrl: string, job: FalJob) {
+  const { signal, token, deadline, kind, native, provider, model, startTime } = job;
+  const resultResponse = await fetchWithTimeout(responseUrl, {
+    signal,
+    headers: { Authorization: `Key ${token}` },
+    timeoutMs: Math.min(getConfiguredTimeout(), Math.max(1000, deadline - Date.now())),
+  });
+  const resultPayload = await resultResponse.json().catch(() => ({}));
+  if (!resultResponse.ok) {
+    return {
+      success: false as const,
+      status: resultResponse.status,
+      error: JSON.stringify(resultPayload).slice(0, 500),
+    };
+  }
+
+  const normalized = normalizeFalMediaResult(resultPayload, kind);
+  if (native && normalized.success) {
+    Object.assign(normalized.data, normalizeFalOutput(resultPayload));
+  }
+  saveCallLog({
+    method: "POST",
+    path: `/v1/${kind === "video" ? "videos" : "music"}/generations`,
+    status: normalized.success ? 200 : normalized.status,
+    model: `${provider}/${model}`,
+    provider,
+    duration: Date.now() - startTime,
+    ...(normalized.success ? {} : { error: normalized.error }),
+  }).catch(() => {});
+  return normalized;
+}
+
+async function pollFalJob(statusUrl: string, responseUrl: string, job: FalJob) {
+  const { signal, token, deadline, kind, timeoutMs } = job;
+  while (Date.now() < deadline) {
+    const statusResponse = await fetchWithTimeout(statusUrl, {
+      signal,
+      headers: { Authorization: `Key ${token}` },
+      timeoutMs: Math.min(getConfiguredTimeout(), Math.max(1000, deadline - Date.now())),
+    });
+    const statusPayload = await statusResponse.json().catch(() => ({}));
+
+    if (!statusResponse.ok) {
+      const error = JSON.stringify(statusPayload).slice(0, 500);
+      return { success: false as const, status: statusResponse.status, error };
+    }
+
+    const status = stringValue(statusPayload?.status);
+    if (status === "COMPLETED") {
+      return fetchFalResult(responseUrl, job);
+    }
+
+    if (status && !["IN_QUEUE", "IN_PROGRESS"].includes(status)) {
+      return {
+        success: false as const,
+        status: 502,
+        error: `Fal ${kind} generation ended with status ${status}`,
+      };
+    }
+
+    await wait(Math.min(1000, Math.max(100, deadline - Date.now())));
+  }
+
+  return {
+    success: false as const,
+    status: 504,
+    error: `Fal ${kind} generation timed out after ${timeoutMs}ms`,
+  };
+}
+
+function falRequestError(error: unknown, provider: string, kind: MediaKind, log?: FalLog | null) {
+  const message = error instanceof Error ? error.message : String(error);
+  const isTimeout =
+    error instanceof FetchTimeoutError || (error as { name?: string })?.name === "AbortError";
+  const status = isTimeout ? 504 : 502;
+  log?.error?.("MEDIA", `${provider} ${kind} request failed: ${sanitizeErrorMessage(message)}`);
+  return {
+    success: false as const,
+    status,
+    error: `Fal ${kind} provider error: ${sanitizeErrorMessage(message)}`,
+  };
+}
+
 async function runFalQueue({
   model,
   body,
@@ -321,17 +423,7 @@ async function runFalQueue({
   log,
   signal,
   native = false,
-}: {
-  model: string;
-  body: FalBody;
-  kind: MediaKind;
-  provider: string;
-  providerConfig: FalProviderConfig;
-  credentials: FalCredentials | null | undefined;
-  log?: FalLog | null;
-  signal?: AbortSignal | null;
-  native?: boolean;
-}) {
+}: FalQueueInput) {
   const startTime = Date.now();
   const baseUrl = providerConfig.baseUrl.replace(/\/$/, "");
   const token = getToken(credentials);
@@ -380,11 +472,7 @@ async function runFalQueue({
     }
 
     const requestId = stringValue(createPayload?.request_id);
-    if (!requestId) {
-      const normalized = normalizeFalMediaResult(createPayload, kind);
-      if (!normalized.success) return normalized;
-      return normalized;
-    }
+    if (!requestId) return normalizeFalMediaResult(createPayload, kind);
 
     const statusUrl =
       falQueueUrl(createPayload.status_url, requestId, baseUrl, native) ||
@@ -393,78 +481,19 @@ async function runFalQueue({
       falQueueUrl(createPayload.response_url, requestId, baseUrl, native) ||
       `${queueUrl}/requests/${requestId}`;
 
-    while (Date.now() < deadline) {
-      const statusResponse = await fetchWithTimeout(statusUrl, {
-        signal,
-        headers: { Authorization: `Key ${token}` },
-        timeoutMs: Math.min(getConfiguredTimeout(), Math.max(1000, deadline - Date.now())),
-      });
-      const statusPayload = await statusResponse.json().catch(() => ({}));
-
-      if (!statusResponse.ok) {
-        const error = JSON.stringify(statusPayload).slice(0, 500);
-        return { success: false as const, status: statusResponse.status, error };
-      }
-
-      const status = stringValue(statusPayload?.status);
-      if (status === "COMPLETED") {
-        const resultResponse = await fetchWithTimeout(responseUrl, {
-          signal,
-          headers: { Authorization: `Key ${token}` },
-          timeoutMs: Math.min(getConfiguredTimeout(), Math.max(1000, deadline - Date.now())),
-        });
-        const resultPayload = await resultResponse.json().catch(() => ({}));
-        if (!resultResponse.ok) {
-          return {
-            success: false as const,
-            status: resultResponse.status,
-            error: JSON.stringify(resultPayload).slice(0, 500),
-          };
-        }
-
-        const normalized = normalizeFalMediaResult(resultPayload, kind);
-        if (native && normalized.success) {
-          Object.assign(normalized.data, normalizeFalOutput(resultPayload));
-        }
-        saveCallLog({
-          method: "POST",
-          path: `/v1/${kind === "video" ? "videos" : "music"}/generations`,
-          status: normalized.success ? 200 : normalized.status,
-          model: `${provider}/${model}`,
-          provider,
-          duration: Date.now() - startTime,
-          ...(normalized.success ? {} : { error: normalized.error }),
-        }).catch(() => {});
-        return normalized;
-      }
-
-      if (status && !["IN_QUEUE", "IN_PROGRESS"].includes(status)) {
-        return {
-          success: false as const,
-          status: 502,
-          error: `Fal ${kind} generation ended with status ${status}`,
-        };
-      }
-
-      await wait(Math.min(1000, Math.max(100, deadline - Date.now())));
-    }
-
-    return {
-      success: false as const,
-      status: 504,
-      error: `Fal ${kind} generation timed out after ${timeoutMs}ms`,
-    };
+    return await pollFalJob(statusUrl, responseUrl, {
+      model,
+      provider,
+      kind,
+      signal,
+      native,
+      token,
+      deadline,
+      startTime,
+      timeoutMs,
+    });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const isTimeout =
-      error instanceof FetchTimeoutError || (error as { name?: string })?.name === "AbortError";
-    const status = isTimeout ? 504 : 502;
-    log?.error?.("MEDIA", `${provider} ${kind} request failed: ${sanitizeErrorMessage(message)}`);
-    return {
-      success: false as const,
-      status,
-      error: `Fal ${kind} provider error: ${sanitizeErrorMessage(message)}`,
-    };
+    return falRequestError(error, provider, kind, log);
   }
 }
 

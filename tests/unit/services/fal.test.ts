@@ -399,3 +399,49 @@ test("handleFalMusicGeneration uses the provider-neutral queue contract", async 
     globalThis.fetch = originalFetch;
   }
 });
+
+test.after(async () => {
+  const { waitForCallLogSaves } = await import("../../../src/lib/usage/callLogs.ts");
+  await waitForCallLogSaves(10000);
+  const { resetDbInstance } = await import("../../../src/lib/db/core.ts");
+  resetDbInstance();
+});
+
+test("Fal queue only requests the result after completion and catches result aborts", async (t) => {
+  const args = {
+    model: "veo3.1/lite",
+    provider: "fal-ai",
+    providerConfig: { baseUrl: "https://example.invalid" },
+    body: { prompt: "clouds" },
+    credentials: { apiKey: "test-key" },
+  };
+  const paths: string[] = [];
+  let status = "FAILED";
+  let abort = false;
+  t.mock.method(globalThis, "fetch", async (input: unknown) => {
+    const path = new URL(String(input)).pathname;
+    paths.push(path);
+    if (path.endsWith("/status")) return Response.json({ status });
+    if (path.endsWith("/requests/job")) {
+      if (abort) throw new DOMException("cancelled", "AbortError");
+      return Response.json({ video: { url: "https://example.invalid/video.mp4" } });
+    }
+    return Response.json({ request_id: "job" });
+  });
+  const base = "/fal-ai/veo3.1/lite";
+  const poll = base + "/requests/job/status";
+  const failed = await handleFalVideoGeneration(args);
+  assert.deepEqual(failed, {
+    success: false,
+    status: 502,
+    error: "Fal video generation ended with status FAILED",
+  });
+  assert.deepEqual(paths.splice(0), [base, poll]);
+  status = "COMPLETED";
+  assert.equal((await handleFalVideoGeneration(args)).success, true);
+  assert.deepEqual(paths.splice(0), [base, poll, base + "/requests/job"]);
+  abort = true;
+  const aborted = await handleFalVideoGeneration(args);
+  assert.equal(aborted.success, false);
+  if (!aborted.success) assert.equal(aborted.status, 504);
+});
