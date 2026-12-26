@@ -29,6 +29,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DATA_DIR } from "@/lib/db/core";
 import { upsertVersionManagerTool } from "@/lib/db/versionManager";
+import { createNpmVersions } from "./npmVersions";
 import { runNpm, InstallError } from "./utils";
 
 export const OPENWA_PACKAGE = "@open-wa/wa-automate";
@@ -52,9 +53,7 @@ export interface SpawnArgs {
   cwd: string;
 }
 
-// In-memory latest-version cache, 1h TTL — mirrors mux.ts / ninerouter.ts.
-let latestVersionCache: { value: string; expiresAt: number } | null = null;
-const VERSION_CACHE_TTL_MS = 3_600_000;
+const versions = createNpmVersions(OPENWA_PACKAGE, getInstalledPkgPath);
 
 function getServerPath(): string {
   return path.join(
@@ -72,30 +71,10 @@ function getInstalledPkgPath(): string {
 }
 
 export async function getInstalledVersion(): Promise<string | null> {
-  try {
-    const raw = fs.readFileSync(getInstalledPkgPath(), "utf8");
-    const parsed = JSON.parse(raw) as { version?: string };
-    return typeof parsed.version === "string" ? parsed.version : null;
-  } catch {
-    return null;
-  }
+  return versions.getInstalledVersionSync();
 }
 
-export async function getLatestVersion(): Promise<string | null> {
-  if (latestVersionCache && latestVersionCache.expiresAt > Date.now()) {
-    return latestVersionCache.value;
-  }
-  try {
-    const { stdout } = await runNpm(["view", OPENWA_PACKAGE, "version"], { timeoutMs: 30_000 });
-    const version = stdout.trim();
-    if (version) {
-      latestVersionCache = { value: version, expiresAt: Date.now() + VERSION_CACHE_TTL_MS };
-    }
-    return version || null;
-  } catch {
-    return null;
-  }
-}
+export const getLatestVersion = versions.getLatestVersion;
 
 /**
  * Download and install open-wa from npm.
@@ -144,7 +123,7 @@ export async function install(version = "latest"): Promise<InstallResult> {
   });
 
   // Invalidate cache so next getLatestVersion() re-fetches
-  latestVersionCache = null;
+  versions.invalidateLatest();
 
   return {
     installedVersion,

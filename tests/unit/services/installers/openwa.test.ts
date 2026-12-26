@@ -39,6 +39,10 @@ if [ "$CMD" = "install" ]; then
   exit 0
 fi
 if [ "$CMD" = "view" ]; then
+  if [ -f "$DATA_DIR/view-version" ]; then
+    cat "$DATA_DIR/view-version"
+    exit 0
+  fi
   echo "${MOCK_OPENWA_VERSION}"
   exit 0
 fi
@@ -98,6 +102,43 @@ test("install captures real version from node_modules/@open-wa/wa-automate/packa
   assert.equal(ver, MOCK_OPENWA_VERSION, "should read version from installed package");
 });
 
+test("installed version reads fresh package metadata and tolerates invalid versions", async (t) => {
+  await install(MOCK_OPENWA_VERSION);
+  const pkg = path.join(
+    OPENWA_INSTALL_DIR,
+    "node_modules",
+    "@open-wa",
+    "wa-automate",
+    "package.json"
+  );
+  const original = fs.readFileSync(pkg);
+  t.after(() => fs.writeFileSync(pkg, original));
+  for (const raw of ["{", '{"version":42}', "null"]) {
+    fs.writeFileSync(pkg, raw);
+    assert.equal(await getInstalledVersion(), null);
+  }
+  fs.writeFileSync(pkg, '{"version":"4.79.0"}');
+  assert.equal(await getInstalledVersion(), "4.79.0");
+});
+
+test("getLatestVersion caches nonempty npm results for one hour and resets on install", async (t) => {
+  const view = path.join(TEST_DATA_DIR, "view-version");
+  t.after(() => fs.rmSync(view, { force: true }));
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  assert.equal(await getLatestVersion(), MOCK_OPENWA_VERSION);
+  fs.writeFileSync(view, "   ");
+  now += 3_599_999;
+  assert.equal(await getLatestVersion(), MOCK_OPENWA_VERSION);
+  now++;
+  assert.equal(await getLatestVersion(), null);
+  fs.writeFileSync(view, " 4.77.0 ");
+  assert.equal(await getLatestVersion(), "4.77.0");
+  fs.writeFileSync(view, "4.78.0");
+  await install(MOCK_OPENWA_VERSION);
+  assert.equal(await getLatestVersion(), "4.78.0");
+});
+
 test("update calls npm install with latest (idempotent)", async () => {
   const result = await update();
   assert.equal(result.installedVersion, MOCK_OPENWA_VERSION);
@@ -122,11 +163,6 @@ test("uninstall removes node_modules and marks not_installed in DB", async () =>
     fs.existsSync(path.join(OPENWA_INSTALL_DIR, "package.json")),
     "host package.json should be kept after uninstall"
   );
-});
-
-test("getLatestVersion returns version string from npm view", async () => {
-  const ver = await getLatestVersion();
-  assert.equal(ver, MOCK_OPENWA_VERSION);
 });
 
 test("resolveSpawnArgs returns expected env, args and command", () => {
