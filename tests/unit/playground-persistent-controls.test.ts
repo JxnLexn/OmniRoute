@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { handlePersistentJsonResponse } from "../../src/app/(dashboard)/dashboard/playground/components/tabs/chatTabPersistent.ts";
 import {
   buildReasoningRequestFields,
   extractPersistentOutputText,
@@ -84,4 +85,31 @@ test("en.json includes all Playground Persistent mode UI translation keys", () =
     assert.equal(typeof messages.playground[key], "string", `missing playground.${key}`);
     assert.ok(messages.playground[key].length > 0);
   }
+});
+
+test("a queued Playground turn shares its callbacks and stops polling after completion", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1000 });
+  const fetchStatus = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ status: "completed", output_text: "answer" })
+  );
+  const events: (string | number)[] = [];
+  const pollRef: { current: ReturnType<typeof setInterval> | null } = { current: null };
+  const handled = await handlePersistentJsonResponse({
+    res: Response.json({ id: "turn/1", status: "queued" }),
+    startTime: Date.now(),
+    onText: (text) => events.push(text),
+    onTaskState: (task) => events.push(task.id, task.status),
+    onComplete: (elapsed) => events.push(elapsed),
+    pollRef,
+  });
+  assert.equal(handled, true);
+  assert.deepEqual(events, ["[queued]", "turn/1", "queued"]);
+  assert.ok(pollRef.current);
+  t.mock.timers.tick(2000);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(events, ["[queued]", "turn/1", "queued", "turn/1", "completed", "answer", 2000]);
+  assert.equal(pollRef.current, null);
+  t.mock.timers.tick(2000);
+  assert.equal(fetchStatus.mock.callCount(), 1);
+  assert.equal(fetchStatus.mock.calls[0].arguments[0], "/api/v1/responses/turn%2F1");
 });

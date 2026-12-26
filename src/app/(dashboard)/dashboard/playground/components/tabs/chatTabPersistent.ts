@@ -14,15 +14,18 @@ export function isPersistentEnabledForConfig(configState: ConfigState): boolean 
   return Boolean(configState.params.persistent && configState.reasoning?.supportsPersistent);
 }
 
-/** Parse an initial JSON response for a background Persistent turn and start bounded polling if active. */
-export async function handlePersistentJsonResponse(params: {
-  res: Response;
+type PersistentPollingParams = {
   startTime: number;
   onText: (text: string) => void;
   onTaskState: (task: PersistentTaskState) => void;
   onComplete: (durationMs: number) => void;
   pollRef: { current: ReturnType<typeof setInterval> | null };
-}): Promise<boolean> {
+};
+
+/** Parse an initial JSON response for a background Persistent turn and start bounded polling if active. */
+export async function handlePersistentJsonResponse(
+  params: PersistentPollingParams & { res: Response }
+): Promise<boolean> {
   const ct = params.res.headers.get("content-type") || "";
   if (!ct.includes("application/json")) return false;
 
@@ -46,13 +49,7 @@ export async function handlePersistentJsonResponse(params: {
 async function pollOncePersistentTask(
   responseId: string,
   fallbackStatus: string,
-  params: {
-    startTime: number;
-    onText: (text: string) => void;
-    onTaskState: (task: PersistentTaskState) => void;
-    onComplete: (durationMs: number) => void;
-    pollRef: { current: ReturnType<typeof setInterval> | null };
-  }
+  params: PersistentPollingParams
 ): Promise<void> {
   try {
     const res = await fetch(`/api/v1/responses/${encodeURIComponent(responseId)}`);
