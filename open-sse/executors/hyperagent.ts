@@ -96,6 +96,51 @@ export function resolveHyperAgentCredentials(credentials: ExecuteInput["credenti
 
 // ─── Message helpers ────────────────────────────────────────────────────────
 
+function formatToolCall(p: Record<string, unknown>): string {
+  const name = typeof p.name === "string" ? p.name : "tool";
+  let args = "";
+  if (p.input != null) {
+    try {
+      args = typeof p.input === "string" ? p.input : JSON.stringify(p.input);
+    } catch {
+      args = String(p.input);
+    }
+  } else if (typeof p.arguments === "string") {
+    args = p.arguments;
+  }
+  return args ? `[tool call ${name}] ${args}` : `[tool call ${name}]`;
+}
+
+function formatToolResult(p: Record<string, unknown>): string {
+  const name = typeof p.name === "string" ? p.name : "tool";
+  const body = extractMessageText(p.content ?? p.output ?? p.result ?? "");
+  return body ? `[tool result ${name}]\n${body}` : `[tool result ${name}]`;
+}
+
+function messagePartText(part: unknown): string {
+  if (typeof part === "string") return part;
+  if (!part || typeof part !== "object") return "";
+  const p = part as Record<string, unknown>;
+  const type = typeof p.type === "string" ? p.type.toLowerCase() : "";
+
+  // Anthropic tool_result — content may be string or nested parts
+  if (type === "tool_result" || type === "function_result") {
+    return formatToolResult(p);
+  }
+
+  // Anthropic tool_use — include so fingerprints / observations stay non-empty
+  if (type === "tool_use" || type === "function_call" || type === "tool_call") {
+    return formatToolCall(p);
+  }
+
+  if (typeof p.text === "string") return p.text;
+  if (typeof p.content === "string") return p.content;
+  if (p.content != null && typeof p.content !== "string") {
+    return extractMessageText(p.content);
+  }
+  return "";
+}
+
 /**
  * Flatten message content for chat + fingerprints.
  * Handles OpenAI string/parts and Anthropic content blocks (tool_use / tool_result).
@@ -106,45 +151,7 @@ export function extractMessageText(content: unknown): string {
   if (typeof content === "string") return content;
   if (content == null) return "";
   if (Array.isArray(content)) {
-    return content
-      .map((part) => {
-        if (typeof part === "string") return part;
-        if (!part || typeof part !== "object") return "";
-        const p = part as Record<string, unknown>;
-        const type = typeof p.type === "string" ? p.type.toLowerCase() : "";
-
-        // Anthropic tool_result — content may be string or nested parts
-        if (type === "tool_result" || type === "function_result") {
-          const name = typeof p.name === "string" ? p.name : "tool";
-          const body = extractMessageText(p.content ?? p.output ?? p.result ?? "");
-          return body ? `[tool result ${name}]\n${body}` : `[tool result ${name}]`;
-        }
-
-        // Anthropic tool_use — include so fingerprints / observations stay non-empty
-        if (type === "tool_use" || type === "function_call" || type === "tool_call") {
-          const name = typeof p.name === "string" ? p.name : "tool";
-          let args = "";
-          if (p.input != null) {
-            try {
-              args = typeof p.input === "string" ? p.input : JSON.stringify(p.input);
-            } catch {
-              args = String(p.input);
-            }
-          } else if (typeof p.arguments === "string") {
-            args = p.arguments;
-          }
-          return args ? `[tool call ${name}] ${args}` : `[tool call ${name}]`;
-        }
-
-        if (typeof p.text === "string") return p.text;
-        if (typeof p.content === "string") return p.content;
-        if (p.content != null && typeof p.content !== "string") {
-          return extractMessageText(p.content);
-        }
-        return "";
-      })
-      .filter(Boolean)
-      .join("\n");
+    return content.map(messagePartText).filter(Boolean).join("\n");
   }
   if (content && typeof content === "object") {
     const o = content as Record<string, unknown>;

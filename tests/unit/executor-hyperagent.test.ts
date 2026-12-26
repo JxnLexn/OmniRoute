@@ -484,3 +484,35 @@ describe("HyperAgent — OpenAI models (#22417)", () => {
     ]);
   });
 });
+
+it("extractMessageText preserves mixed part order, empty results and input precedence", () => {
+  const circular: Record<string, unknown> = {};
+  circular.self = circular;
+  assert.equal(
+    mod.extractMessageText([
+      null,
+      "before",
+      {
+        type: "FUNCTION_RESULT",
+        name: "read",
+        output: [{ text: "nested" }, { content: ["next"] }],
+      },
+      { type: "tool_result", content: "", output: "ignored" },
+      { type: "function_call", name: "list", input: { limit: 0 }, arguments: "ignored" },
+      { type: "tool_call", arguments: "fallback" },
+      { type: "tool_use", input: circular },
+      { text: "after" },
+    ]),
+    [
+      "before",
+      "[tool result read]",
+      "nested",
+      "next",
+      "[tool result tool]",
+      '[tool call list] {"limit":0}',
+      "[tool call tool] fallback",
+      "[tool call tool] [object Object]",
+      "after",
+    ].join("\n")
+  );
+});
