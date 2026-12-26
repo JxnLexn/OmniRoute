@@ -6,6 +6,7 @@ import { Button } from "@/shared/components";
 import { LocalOnlyNotice } from "@/shared/components/LocalOnlyNotice";
 import { useLocalOnlyBlocked } from "@/shared/hooks/useLocalOnlyAccess";
 import { detectLocalOnlyRejection } from "@/shared/utils/localOnlyAccess";
+import { ServiceStartStopControls } from "./ServiceStartStopControls";
 import { useServiceStatus } from "../hooks/useServiceStatus";
 
 interface ServiceLifecycleButtonsProps {
@@ -63,33 +64,25 @@ export function ServiceLifecycleButtons({ name }: ServiceLifecycleButtonsProps) 
   }
 
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" disabled={busy || running} onClick={() => action("start")}>
-          {pending === "start" ? t("starting") : t("start")}
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy || !running}
-          onClick={() => action("stop")}
-        >
-          {pending === "stop" ? t("stopping") : t("stop")}
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy || !running}
-          onClick={() => action("restart")}
-        >
-          {pending === "restart" ? t("restarting") : t("restart")}
-        </Button>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => action("update")}>
-          {pending === "update" ? t("updating") : t("update")}
-        </Button>
-      </div>
-      {error && <p className="text-xs text-error">{error}</p>}
-    </div>
+    <ServiceStartStopControls
+      running={running}
+      busy={busy}
+      pending={pending}
+      error={error}
+      action={action}
+    >
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={busy || !running}
+        onClick={() => action("restart")}
+      >
+        {pending === "restart" ? t("restarting") : t("restart")}
+      </Button>
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => action("update")}>
+        {pending === "update" ? t("updating") : t("update")}
+      </Button>
+    </ServiceStartStopControls>
   );
 
   function LifecycleButtonGroup({ error }: { error: string | null }) {
