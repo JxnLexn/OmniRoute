@@ -108,13 +108,6 @@ export function setCustomAgents(agents: CustomAgentDef[]): void {
   _cachedAgents = null; // invalidate cache
 }
 
-/**
- * Get current custom agent definitions.
- */
-export function getCustomAgentDefs(): CustomAgentDef[] {
-  return _customAgentDefs;
-}
-
 /** Resolve a registered launch contract without probing executables on PATH. */
 export function getRegisteredAgentById(
   id: string
