@@ -114,6 +114,54 @@ function selectConnectionBreaker(
     : connectionBreaker;
 }
 
+function connectionTiming(row: Record<string, unknown>, now: number) {
+  const testStatus = row.testStatus ? String(row.testStatus).trim().toLowerCase() : null; // normalize to match TERMINAL_CONNECTION_STATUSES
+  const rateLimitedUntil = row.rateLimitedUntil ? String(row.rateLimitedUntil) : null;
+  // cooldownUntilMs() handles both ISO strings and numeric epoch TEXT (#3954)
+  const rawCooldown = rateLimitedUntil ? cooldownUntilMs(rateLimitedUntil) - now : 0;
+  const cooldownRemainingMs = Number.isFinite(rawCooldown) ? Math.max(0, rawCooldown) : 0;
+
+  return { testStatus, rateLimitedUntil, cooldownRemainingMs };
+}
+
+function connectionBadge(
+  testStatus: string | null,
+  breaker: BreakerWithHistory | null,
+  cooldownRemainingMs: number
+): ConnectionState["connectionStatus"] {
+  if (testStatus && TERMINAL_CONNECTION_STATUSES.has(testStatus)) return "terminal";
+  if (breaker?.state === "OPEN") return "circuit_open";
+  return cooldownRemainingMs > 0 ? "cooling_down" : "healthy";
+}
+
+function connectionHistory(row: Record<string, unknown>) {
+  return {
+    lastErrorType: row.lastErrorType ? String(row.lastErrorType) : null,
+    lastErrorAt: row.lastErrorAt ? String(row.lastErrorAt) : null,
+    errorCode: row.errorCode != null ? categorizeErrorCode(String(row.errorCode)) : null, // coarse category, not raw upstream code
+    lastUsedAt: row.lastUsedAt ? String(row.lastUsedAt) : null,
+  };
+}
+
+function connectionAvailability(
+  row: Record<string, unknown>,
+  testStatus: string | null,
+  rateLimitedUntil: string | null,
+  now: number
+) {
+  return resolveProviderAvailability(
+    {
+      hasCredential: true,
+      isActive: Boolean(row.isActive),
+      testStatus,
+      lastErrorType: row.lastErrorType ? String(row.lastErrorType) : null,
+      rateLimitedUntil,
+      lastErrorAt: row.lastErrorAt ? String(row.lastErrorAt) : null,
+    },
+    now
+  );
+}
+
 function toConnectionState(
   row: Record<string, unknown>,
   breakersMap: Map<string, BreakerWithHistory>,
@@ -129,22 +177,8 @@ function toConnectionState(
     breakersMap.get(connectionCircuitBreakerName(provider, id))
   );
   const lockouts = lockoutsMap.get(id) ?? [];
-  const testStatus = row.testStatus ? String(row.testStatus).trim().toLowerCase() : null; // normalize to match TERMINAL_CONNECTION_STATUSES
-  const rateLimitedUntil = row.rateLimitedUntil ? String(row.rateLimitedUntil) : null;
-  // cooldownUntilMs() handles both ISO strings and numeric epoch TEXT (#3954)
-  const rawCooldown = rateLimitedUntil ? cooldownUntilMs(rateLimitedUntil) - now : 0;
-  const cooldownRemainingMs = Number.isFinite(rawCooldown) ? Math.max(0, rawCooldown) : 0;
-
-  // Derive connection status for UI badge (terminal states take priority over cooldown)
-  let connectionStatus: ConnectionState["connectionStatus"] = "healthy";
-  if (testStatus && TERMINAL_CONNECTION_STATUSES.has(testStatus)) {
-    connectionStatus = "terminal"; // permanent unavailability takes priority
-  } else if (breaker?.state === "OPEN") {
-    connectionStatus = "circuit_open";
-  } else if (cooldownRemainingMs > 0) {
-    connectionStatus = "cooling_down";
-  }
-
+  const { testStatus, rateLimitedUntil, cooldownRemainingMs } = connectionTiming(row, now);
+  const connectionStatus = connectionBadge(testStatus, breaker, cooldownRemainingMs);
   return {
     id,
     provider,
@@ -156,10 +190,7 @@ function toConnectionState(
     rateLimitedUntil,
     backoffLevel: Number(row.backoffLevel ?? 0),
     testStatus,
-    lastErrorType: row.lastErrorType ? String(row.lastErrorType) : null,
-    lastErrorAt: row.lastErrorAt ? String(row.lastErrorAt) : null,
-    errorCode: row.errorCode != null ? categorizeErrorCode(String(row.errorCode)) : null, // coarse category, not raw upstream code
-    lastUsedAt: row.lastUsedAt ? String(row.lastUsedAt) : null,
+    ...connectionHistory(row),
     cooldownRemainingMs,
     isCoolingDown: cooldownRemainingMs > 0,
     breaker: breaker
@@ -179,18 +210,75 @@ function toConnectionState(
     rotation: rotationByConnection?.get(String(row.id ?? "")) ?? null,
     // Typed availability (Section 2): a richer, honest classification alongside the
     // coarse `connectionStatus` badge. Pure read-only derivation — never mutates.
-    availability: resolveProviderAvailability(
-      {
-        hasCredential: true,
-        isActive: Boolean(row.isActive),
-        testStatus,
-        lastErrorType: row.lastErrorType ? String(row.lastErrorType) : null,
-        rateLimitedUntil,
-        lastErrorAt: row.lastErrorAt ? String(row.lastErrorAt) : null,
-      },
-      now
-    ),
+    availability: connectionAvailability(row, testStatus, rateLimitedUntil, now),
   };
+}
+
+function readBreakers(degraded: string[]) {
+  // NOTE: getAllCircuitBreakerStatuses() calls getStatus() internally. If a single
+  // getStatus() throws (e.g., onStateChange callback error), the entire function
+  // throws before reaching our loop. This is an accepted limitation - per-item
+  // fault tolerance is not possible with the current getAllCircuitBreakerStatuses()
+  // API. The outer try/catch handles this case.
+  let breakers: BreakerWithHistory[] = [];
+  try {
+    const allStatuses = getAllCircuitBreakerStatuses();
+    breakers = allStatuses.map((status) => ({
+      name: status.name,
+      state: status.state,
+      failureCount: status.failureCount,
+      retryAfterMs: status.retryAfterMs,
+      lastFailureKind: status.lastFailureKind,
+      transitionHistory: status.transitionHistory ?? [],
+    }));
+  } catch (err) {
+    degraded.push("circuitBreaker");
+    console.error("[API] resilience/connections breaker module error:", err);
+  }
+
+  return breakers;
+}
+
+function readLockouts(degraded: string[]): ModelLockoutInfo[] {
+  try {
+    return getAllModelLockouts();
+  } catch (err) {
+    degraded.push("modelLockouts");
+    console.error("[API] resilience/connections lockout module error:", err);
+    return [];
+  }
+}
+
+function readRotationSnapshots(
+  rawConnections: Record<string, unknown>[],
+  now: number,
+  degraded: string[]
+) {
+  // Rotation attribution: read-only per-connection snapshots (loopback-gated
+  // route, same tier as the rest of this response). A missing snapshot is the
+  // nominal multi-process case — rotation stays null, never a degradation.
+  // Single flag read per request; only a throwing store degrades.
+  const rotationByConnection = new Map<string, RotationAccountState[] | null>();
+  let attributionOn = false;
+  try {
+    attributionOn = isRotationAttributionEnabled();
+  } catch {
+    attributionOn = false;
+  }
+  if (attributionOn) {
+    for (const row of rawConnections) {
+      const id = String(row.id ?? "");
+      try {
+        rotationByConnection.set(id, toRotationState(id, now, true));
+      } catch (err) {
+        degraded.push("rotation");
+        console.error("[API] resilience/connections rotation snapshot error:", err);
+        rotationByConnection.set(id, null);
+        break;
+      }
+    }
+  }
+  return rotationByConnection;
 }
 
 export async function GET(req: NextRequest) {
@@ -220,27 +308,7 @@ export async function GET(req: NextRequest) {
       console.error("[API] resilience/connections database error:", err);
     }
 
-    // NOTE: getAllCircuitBreakerStatuses() calls getStatus() internally. If a single
-    // getStatus() throws (e.g., onStateChange callback error), the entire function
-    // throws before reaching our loop. This is an accepted limitation - per-item
-    // fault tolerance is not possible with the current getAllCircuitBreakerStatuses()
-    // API. The outer try/catch handles this case.
-    let breakers: BreakerWithHistory[] = [];
-    try {
-      const allStatuses = getAllCircuitBreakerStatuses();
-      breakers = allStatuses.map((status) => ({
-        name: status.name,
-        state: status.state,
-        failureCount: status.failureCount,
-        retryAfterMs: status.retryAfterMs,
-        lastFailureKind: status.lastFailureKind,
-        transitionHistory: status.transitionHistory ?? [],
-      }));
-    } catch (err) {
-      degraded.push("circuitBreaker");
-      console.error("[API] resilience/connections breaker module error:", err);
-    }
-
+    let breakers = readBreakers(degraded);
     // Capture window timestamps AFTER source fetches complete (includes lazy recovery transitions)
     const now = Date.now();
     const sinceMs = windowMs ? now - windowMs : 0;
@@ -255,13 +323,7 @@ export async function GET(req: NextRequest) {
           : b.transitionHistory,
     }));
 
-    let lockouts: ModelLockoutInfo[] = [];
-    try {
-      lockouts = getAllModelLockouts();
-    } catch (err) {
-      degraded.push("modelLockouts");
-      console.error("[API] resilience/connections lockout module error:", err);
-    }
+    const lockouts = readLockouts(degraded);
 
     // Join all sources AFTER all fetches complete (so toConnectionState has full context)
     // Canonicalize provider aliases. Scoped names are already canonicalized by
@@ -274,30 +336,7 @@ export async function GET(req: NextRequest) {
       arr.push(l);
       lockoutsMap.set(l.connectionId, arr);
     }
-    // Rotation attribution: read-only per-connection snapshots (loopback-gated
-    // route, same tier as the rest of this response). A missing snapshot is the
-    // nominal multi-process case — rotation stays null, never a degradation.
-    // Single flag read per request; only a throwing store degrades.
-    const rotationByConnection = new Map<string, RotationAccountState[] | null>();
-    let attributionOn = false;
-    try {
-      attributionOn = isRotationAttributionEnabled();
-    } catch {
-      attributionOn = false;
-    }
-    if (attributionOn) {
-      for (const row of rawConnections) {
-        const id = String(row.id ?? "");
-        try {
-          rotationByConnection.set(id, toRotationState(id, now, true));
-        } catch (err) {
-          degraded.push("rotation");
-          console.error("[API] resilience/connections rotation snapshot error:", err);
-          rotationByConnection.set(id, null);
-          break;
-        }
-      }
-    }
+    const rotationByConnection = readRotationSnapshots(rawConnections, now, degraded);
     const connections = rawConnections.map((row) =>
       toConnectionState(row, breakersMap, lockoutsMap, now, rotationByConnection)
     );

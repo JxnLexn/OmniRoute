@@ -554,3 +554,28 @@ test("availability: old terminal -> STALE_TERMINAL (never silently cleared)", as
   assert.equal(conn.availability.state, "STALE_TERMINAL");
   assert.notEqual(conn.availability.state, "AVAILABLE");
 });
+
+test("terminal status wins over an open breaker and cooldown while both counts remain visible", async (t) => {
+  const provider = "priority-matrix";
+  const until = Date.now() + 60000;
+  const id = await seedConnection({
+    provider,
+    authType: "apikey",
+    name: "expired",
+    testStatus: "expired",
+    rateLimitedUntil: String(until),
+  });
+  const circuit = getCircuitBreaker(connectionCircuitBreakerName(provider, id), {
+    failureThreshold: 1,
+    resetTimeout: 30000,
+  });
+  t.after(() => circuit.reset());
+  circuit._onFailure("rate_limit");
+  const report = await json(await GET(makeReq("?provider=" + provider)));
+  const row = findConn(report, id);
+  assert.equal(row.connectionStatus, "terminal");
+  assert.equal(row.breaker?.state, "OPEN");
+  assert.equal(row.cooldownRemainingMs, until - report.window.now);
+  assert.equal(report.meta.coolingDownCount, 1);
+  assert.equal(report.meta.unhealthyBreakerCount, 1);
+});
