@@ -46,3 +46,54 @@ test("shows a secondary budget refusal and its reset in the dashboard", async ()
   expect.soft(screen.queryByText(/Mar 16, 2026/)).not.toBeNull();
   expect(screen.queryByText(/Mar 12, 2026/)).toBeNull();
 });
+
+test("saves the selected key's limits, warning fraction and reset schedule", async () => {
+  const saved: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/keys") return Response.json([{ id: "key-2", name: "Team" }]);
+      if (url === "/api/usage/budget/bulk") {
+        return Response.json({
+          budgets: {
+            "key-2": {
+              dailyLimitUsd: 4.5,
+              weeklyLimitUsd: 25,
+              monthlyLimitUsd: 90,
+              warningThreshold: 0.65,
+              resetInterval: "weekly",
+              resetTime: "03:30",
+            },
+          },
+        });
+      }
+      if (url === "/api/usage/budget" && init?.method === "POST") {
+        saved.push(JSON.parse(String(init.body)));
+      }
+      return Response.json({});
+    })
+  );
+  render(
+    <NextIntlClientProvider locale="en-US" messages={messages} timeZone="UTC">
+      <BudgetTab />
+    </NextIntlClientProvider>
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "Team key-2" }));
+  const save = await screen.findByRole("button", { name: "Save Limits" });
+  await act(async () => {
+    fireEvent.click(save);
+  });
+
+  expect(saved).toEqual([
+    {
+      apiKeyId: "key-2",
+      dailyLimitUsd: 4.5,
+      weeklyLimitUsd: 25,
+      monthlyLimitUsd: 90,
+      warningThreshold: 0.65,
+      resetInterval: "weekly",
+      resetTime: "03:30",
+    },
+  ]);
+});

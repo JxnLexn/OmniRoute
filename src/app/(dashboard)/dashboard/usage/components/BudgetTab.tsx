@@ -41,6 +41,8 @@ type BudgetSummary = {
   budgetCheck?: { allowed: boolean; reason?: string; blockedUntil?: number };
 };
 
+type BudgetSavePayload = Partial<BudgetSummary> & { warningThresholdPct?: number };
+
 type KeyRow = ApiKey & { budget: BudgetSummary | null };
 
 type StatusKey = "all" | "blocked" | "alerting" | "warning" | "safe" | "no-limit";
@@ -351,10 +353,7 @@ export default function BudgetTab() {
   // ── Mutations ────────────────────────────────────────────────────────────
 
   const saveBudgetForKey = useCallback(
-    async (
-      apiKeyId: string,
-      payload: Partial<BudgetSummary> & { warningThresholdPct?: number }
-    ) => {
+    async (apiKeyId: string, payload: BudgetSavePayload) => {
       setSaving(true);
       try {
         const body: Record<string, unknown> = {
@@ -721,7 +720,7 @@ function BudgetRow({
   formatCurrency: (v: number | undefined) => string;
   formatDateTime: (v: number | string | null | undefined) => string;
   breakdown?: ProviderBreakdown[];
-  onSave: (payload: any) => void;
+  onSave: (payload: BudgetSavePayload) => void;
   saving: boolean;
 }) {
   const t = useTranslations("usage");
@@ -881,7 +880,7 @@ function BudgetRowExpanded({
   breakdown?: ProviderBreakdown[];
   formatCurrency: (v: number | undefined) => string;
   formatDateTime: (v: number | string | null | undefined) => string;
-  onSave: (payload: any) => void;
+  onSave: (payload: BudgetSavePayload) => void;
   saving: boolean;
 }) {
   const t = useTranslations("usage");
