@@ -1,16 +1,4 @@
-// Every wave N3 entry is an LLM API key provider that passes model IDs through unchanged.
-function llmApiKeyProvider<const Id extends string, const Fields extends object>(
-  id: Id,
-  fields: Fields
-) {
-  return {
-    id,
-    alias: id,
-    serviceKinds: ["llm"] as const,
-    passthroughModels: true as const,
-    ...fields,
-  };
-}
+import { llmApiKeyProvider } from "./llmApiKeyProvider";
 
 export const APIKEY_PROVIDERS_COVERAGE_N3 = {
   wallaby: llmApiKeyProvider("wallaby", {
