@@ -404,3 +404,31 @@ test("many Unicode fragments retain linear text storage and reconcile an exact s
   chunks.push(...run([completed(message("m", fragments.join("") + "終"))], state));
   assert.equal(text(chunks), fragments.join("") + "終");
 });
+
+test("a settled item allows an unrelated message to reuse its output index", () => {
+  assert.equal(
+    text(
+      run([
+        delta("Alpha", { item_id: "a", output_index: 0, content_index: 0 }),
+        done("Alpha!", { item_id: "a", content_index: 0 }),
+        delta("Beta", { item_id: "b", output_index: 0, content_index: 0 }),
+        done("Beta?", { item_id: "b", content_index: 0 }),
+      ])
+    ),
+    "Alpha!Beta?"
+  );
+});
+
+test("an open part accepts a rotated ID and reconciles the full text through the original ID", () => {
+  assert.equal(
+    text(
+      run([
+        delta("Alpha", { item_id: "a", output_index: 0, content_index: 0 }),
+        delta("Beta", { item_id: "b", output_index: 0, content_index: 0 }),
+        done("AlphaBeta!", { item_id: "a", content_index: 0 }),
+        done("AlphaBeta!", { item_id: "b", content_index: 0 }),
+      ])
+    ),
+    "AlphaBeta!"
+  );
+});

@@ -155,6 +155,37 @@ function messageTexts(snapshot: Snapshot): SnapshotTexts {
   });
   return texts;
 }
+function findTrackedItem(
+  t: TextTracker,
+  id: string | undefined,
+  outputIndex: number | undefined,
+  evidence?: RotationEvidence
+): TextItem | undefined {
+  const byId = id ? t.byId.get(id) : undefined;
+  const byIndex = outputIndex !== undefined ? t.byIndex.get(outputIndex) : undefined;
+  // Explicit IDs are authoritative; a malformed reused output index must not merge them.
+  // An unseen id on a tracked index is adopted only when the event proves it continues
+  // that item (a rotated id), never merely because the index matches (#19218, #19575).
+  const sameId = byIndex && (!id || !byIndex.id || byIndex.id === id);
+  const rotatedId = byIndex && !sameId && !byId && isRotatedAlias(byIndex, evidence);
+  const compatibleIndex = sameId || rotatedId ? byIndex : undefined;
+
+  if (byId && compatibleIndex && byId !== compatibleIndex) mergeItems(t, byId, compatibleIndex);
+  return byId ?? compatibleIndex;
+}
+
+function reconcileAnonymousItem(t: TextTracker, item: TextItem | undefined): TextItem | undefined {
+  // Only a complete, single-message snapshot can prove where anonymous deltas belong.
+  if (t.anonymous && t.items.size === (item ? 2 : 1)) {
+    if (item) mergeItems(t, item, t.anonymous);
+    else {
+      item = t.anonymous;
+      t.anonymous = undefined;
+    }
+  }
+  return item;
+}
+
 function resolveItem(
   t: TextTracker,
   identity: Identity,
@@ -165,24 +196,8 @@ function resolveItem(
     typeof identity.item_id === "string" && identity.item_id ? identity.item_id : undefined;
   const outputIndex = index(identity.output_index);
   if (!id && outputIndex === undefined && t.anonymous) return t.anonymous;
-  const byId = id ? t.byId.get(id) : undefined;
-  const byIndex = outputIndex !== undefined ? t.byIndex.get(outputIndex) : undefined;
-  // Explicit IDs are authoritative; a malformed reused output index must not merge them.
-  // An unseen id on a tracked index is adopted only when the event proves it continues
-  // that item (a rotated id), never merely because the index matches (#19218, #19575).
-  const sameId = byIndex && (!id || !byIndex.id || byIndex.id === id);
-  const rotatedId = byIndex && !sameId && !byId && isRotatedAlias(byIndex, evidence);
-  const compatibleIndex = sameId || rotatedId ? byIndex : undefined;
-  let item = byId ?? compatibleIndex;
-  if (byId && compatibleIndex && byId !== compatibleIndex) mergeItems(t, byId, compatibleIndex);
-  // Only a complete, single-message snapshot can prove where anonymous deltas belong.
-  if (allowAnonymous && t.anonymous && t.items.size === (item ? 2 : 1)) {
-    if (item) mergeItems(t, item, t.anonymous);
-    else {
-      item = t.anonymous;
-      t.anonymous = undefined;
-    }
-  }
+  let item = findTrackedItem(t, id, outputIndex, evidence);
+  if (allowAnonymous) item = reconcileAnonymousItem(t, item);
   if (!item) {
     item = { parts: new Map(), created: t.created++ };
     t.items.add(item);
