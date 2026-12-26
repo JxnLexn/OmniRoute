@@ -54,14 +54,14 @@ export function googleLangFor(code) {
 const PUA_BASE = 0xe000;
 const SPAN = (id) => `<span translate="no">${id}</span>`;
 // Letters only: digits inside the span could be localized (bn ৩, fa ۳) by some engines.
-export const tokenId = (i) =>
+const tokenId = (i) =>
   "zq" +
   i
     .toString(26)
     .split("")
     .map((d) => String.fromCharCode(97 + parseInt(d, 26)))
     .join("");
-export const idIndex = (id) =>
+const idIndex = (id) =>
   parseInt(
     id
       .slice(2)
@@ -130,7 +130,7 @@ const INLINE_PATTERNS = [
 
 // Company / product names a translator transliterates (am rendered "Tencent" in Ge'ez, which a
 // mirror test pins verbatim). Merged with the caller's protected terms.
-export const BRAND_TERMS = [
+const BRAND_TERMS = [
   "Tencent",
   "Google",
   "Microsoft",
@@ -402,7 +402,7 @@ const LIST_ITEM = /^(\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)(.*)$/;
 const QUOTE = /^(\s*(?:>\s?)+)(.*)$/;
 const HR = /^\s*(?:-{3,}|\*{3,}|_{3,}|={3,})\s*$/;
 
-export function splitCells(row) {
+function splitCells(row) {
   // split on `|` outside inline code; escaped pipes stay inside the cell
   const cells = [];
   let cur = "";
@@ -432,7 +432,7 @@ export function splitCells(row) {
 // movable token: the translator could swap them (ja) and rewrite code-span content (am).
 const HTML_PIECE =
   /<!--[\s\S]*?-->|<(code|kbd|samp)\b[^>]*>[\s\S]*?<\/\1\s*>|<\/?[A-Za-z][\w-]*(?=[\s/>])[^>]*>/gi;
-export function splitHtmlLine(line) {
+function splitHtmlLine(line) {
   const pieces = [];
   let text = "";
   let last = 0;
@@ -460,7 +460,7 @@ export function splitHtmlLine(line) {
  * joined into one line (a sentence split across lines would otherwise be translated in
  * two halves).
  */
-export function segmentMarkdown(markdown) {
+function segmentMarkdown(markdown) {
   const lines = markdown.split("\n");
   const parts = [];
   let fence = null;
@@ -945,7 +945,7 @@ export async function translateStringsWithGoogle(texts, localeCode, options = {}
  * restored like a table cell. Returns the translations, null where restore failed; segments
  * without prose come back unchanged.
  */
-export async function translateSegmentsWithGoogle(segments, localeCode, options = {}) {
+async function translateSegmentsWithGoogle(segments, localeCode, options = {}) {
   const {
     fetchImpl = globalThis.fetch,
     apiKey = process.env.OMNIROUTE_TRANSLATION_GOOGLE_API_KEY || "",
