@@ -188,40 +188,17 @@ export function mapProviderId(modelsDevProviderId: string): string[] {
   return MODELS_DEV_PROVIDER_MAP[modelsDevProviderId] || [modelsDevProviderId];
 }
 
-// ─── Transform: Pricing ──────────────────────────────────
-
-/**
- * Transform models.dev raw data → OmniRoute PricingByProvider format.
- *
- * models.dev costs are already in $/1M tokens (same as OmniRoute format).
- * Maps: cache_read → cached, cache_write → cache_creation.
- */
-export function transformModelsDevToPricing(raw: ModelsDevData): PricingByProvider {
-  const result: PricingByProvider = {};
-
+function mapProviderModels<T>(
+  raw: ModelsDevData,
+  convert: (model: ModelsDevModel) => T | null
+): Record<string, Record<string, T>> {
+  const result: Record<string, Record<string, T>> = {};
   for (const [providerId, providerData] of Object.entries(raw)) {
     const omniRouteProviders = mapProviderId(providerId);
 
     for (const [modelId, model] of Object.entries(providerData.models || {})) {
-      if (!model.cost) continue;
-
-      // Must have at least input pricing
-      if (model.cost.input == null) continue;
-
-      const entry: PricingEntry = {
-        input: model.cost.input,
-        output: model.cost.output ?? 0,
-      };
-
-      if (model.cost.cache_read != null) {
-        entry.cached = model.cost.cache_read;
-      }
-      if (model.cost.cache_write != null) {
-        entry.cache_creation = model.cost.cache_write;
-      }
-      if (model.cost.reasoning != null) {
-        entry.reasoning = model.cost.reasoning;
-      }
+      const entry = convert(model);
+      if (entry === null) continue;
 
       // Write to ALL mapped OmniRoute providers
       for (const omniProvider of omniRouteProviders) {
@@ -232,6 +209,41 @@ export function transformModelsDevToPricing(raw: ModelsDevData): PricingByProvid
   }
 
   return result;
+}
+
+// ─── Transform: Pricing ──────────────────────────────────
+
+function pricingEntry(model: ModelsDevModel): PricingEntry | null {
+  if (!model.cost) return null;
+
+  // Must have at least input pricing
+  if (model.cost.input == null) return null;
+
+  const entry: PricingEntry = {
+    input: model.cost.input,
+    output: model.cost.output ?? 0,
+  };
+
+  if (model.cost.cache_read != null) {
+    entry.cached = model.cost.cache_read;
+  }
+  if (model.cost.cache_write != null) {
+    entry.cache_creation = model.cost.cache_write;
+  }
+  if (model.cost.reasoning != null) {
+    entry.reasoning = model.cost.reasoning;
+  }
+  return entry;
+}
+
+/**
+ * Transform models.dev raw data → OmniRoute PricingByProvider format.
+ *
+ * models.dev costs are already in $/1M tokens (same as OmniRoute format).
+ * Maps: cache_read → cached, cache_write → cache_creation.
+ */
+export function transformModelsDevToPricing(raw: ModelsDevData): PricingByProvider {
+  return mapProviderModels(raw, pricingEntry);
 }
 
 // ─── Transform: Capabilities ─────────────────────────────
@@ -263,64 +275,64 @@ export function knownReasoningEffortTiers(
   return known.length > 0 ? [...new Set(known)] : null;
 }
 
+function modelModalities(model: ModelsDevModel) {
+  const modalitiesInput = model.modalities?.input ?? [];
+  const modalitiesOutput = model.modalities?.output ?? [];
+  // #8250: models.dev can ship attachment=false while modalities.input still
+  // lists image/video (Kimi K3). Normalize at sync so persisted rows stay
+  // internally consistent before resolve-time reconciliation.
+  let attachment = model.attachment ?? null;
+  if (
+    attachment === false &&
+    modalitiesInput.some((entry) => {
+      const lower = String(entry).toLowerCase();
+      return lower.includes("image") || lower.includes("video");
+    })
+  ) {
+    attachment = true;
+  }
+
+  return { modalitiesInput, modalitiesOutput, attachment };
+}
+
+function modelLimitsAndInterleaving(model: ModelsDevModel) {
+  return {
+    limit_context: model.limit?.context ?? null,
+    limit_input: model.limit?.input ?? null,
+    limit_output: model.limit?.output ?? null,
+    interleaved_field:
+      typeof model.interleaved === "object" && model.interleaved?.field
+        ? model.interleaved.field
+        : model.interleaved === true
+          ? "reasoning_content"
+          : null,
+  };
+}
+
+function capabilityEntry(model: ModelsDevModel): ModelCapabilityEntry {
+  const { modalitiesInput, modalitiesOutput, attachment } = modelModalities(model);
+  return {
+    tool_call: model.tool_call ?? null,
+    reasoning: model.reasoning ?? null,
+    reasoning_efforts: modelsDevEffortValues(model.reasoning_options),
+    attachment,
+    structured_output: model.structured_output ?? null,
+    temperature: model.temperature ?? null,
+    modalities_input: JSON.stringify(modalitiesInput),
+    modalities_output: JSON.stringify(modalitiesOutput),
+    knowledge_cutoff: model.knowledge ?? null,
+    release_date: model.release_date ?? null,
+    last_updated: model.last_updated ?? null,
+    status: model.status ?? null,
+    family: model.family ?? null,
+    open_weights: model.open_weights ?? null,
+    ...modelLimitsAndInterleaving(model),
+  };
+}
+
 /**
  * Transform models.dev raw data → CapabilitiesByProvider format.
  */
 export function transformModelsDevToCapabilities(raw: ModelsDevData): CapabilitiesByProvider {
-  const result: CapabilitiesByProvider = {};
-
-  for (const [providerId, providerData] of Object.entries(raw)) {
-    const omniRouteProviders = mapProviderId(providerId);
-
-    for (const [modelId, model] of Object.entries(providerData.models || {})) {
-      const modalitiesInput = model.modalities?.input ?? [];
-      const modalitiesOutput = model.modalities?.output ?? [];
-      // #8250: models.dev can ship attachment=false while modalities.input still
-      // lists image/video (Kimi K3). Normalize at sync so persisted rows stay
-      // internally consistent before resolve-time reconciliation.
-      let attachment = model.attachment ?? null;
-      if (
-        attachment === false &&
-        modalitiesInput.some((entry) => {
-          const lower = String(entry).toLowerCase();
-          return lower.includes("image") || lower.includes("video");
-        })
-      ) {
-        attachment = true;
-      }
-
-      const cap: ModelCapabilityEntry = {
-        tool_call: model.tool_call ?? null,
-        reasoning: model.reasoning ?? null,
-        reasoning_efforts: modelsDevEffortValues(model.reasoning_options),
-        attachment,
-        structured_output: model.structured_output ?? null,
-        temperature: model.temperature ?? null,
-        modalities_input: JSON.stringify(modalitiesInput),
-        modalities_output: JSON.stringify(modalitiesOutput),
-        knowledge_cutoff: model.knowledge ?? null,
-        release_date: model.release_date ?? null,
-        last_updated: model.last_updated ?? null,
-        status: model.status ?? null,
-        family: model.family ?? null,
-        open_weights: model.open_weights ?? null,
-        limit_context: model.limit?.context ?? null,
-        limit_input: model.limit?.input ?? null,
-        limit_output: model.limit?.output ?? null,
-        interleaved_field:
-          typeof model.interleaved === "object" && model.interleaved?.field
-            ? model.interleaved.field
-            : model.interleaved === true
-              ? "reasoning_content"
-              : null,
-      };
-
-      for (const omniProvider of omniRouteProviders) {
-        if (!result[omniProvider]) result[omniProvider] = {};
-        result[omniProvider][modelId] = cap;
-      }
-    }
-  }
-
-  return result;
+  return mapProviderModels(raw, capabilityEntry);
 }

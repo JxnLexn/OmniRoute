@@ -99,6 +99,41 @@ describe("modelsDevSync/transform split-guard", () => {
     assert.deepEqual(caps.cc["claude-x"], caps.anthropic["claude-x"]);
   });
 
+  it("preserves zero prices and shares each model across aliases without dropping unpriced capabilities", () => {
+    const raw = {
+      openai: {
+        id: "openai",
+        models: {
+          free: {
+            id: "free",
+            name: "Free",
+            cost: { input: 0, cache_read: 0, cache_write: 0, reasoning: 0 },
+          },
+          visual: {
+            id: "visual",
+            name: "Visual",
+            attachment: false,
+            modalities: { input: ["VIDEO"] },
+            interleaved: { field: "reasoning_text" },
+            limit: { context: 0 },
+          },
+        },
+      },
+    };
+    const pricing = transformModelsDevToPricing(raw);
+    assert.deepEqual(pricing.openai, {
+      free: { input: 0, output: 0, cached: 0, cache_creation: 0, reasoning: 0 },
+    });
+    assert.equal(pricing.openai.free, pricing.cx.free);
+    const capabilities = transformModelsDevToCapabilities(raw);
+    assert.deepEqual(Object.keys(capabilities.cx), ["free", "visual"]);
+    assert.equal(capabilities.openai.visual, capabilities.cx.visual);
+    assert.equal(capabilities.cx.visual.attachment, true);
+    assert.equal(capabilities.cx.visual.interleaved_field, "reasoning_text");
+    assert.equal(capabilities.cx.visual.limit_context, 0);
+    assert.equal(capabilities.cx.free.attachment, null);
+  });
+
   it("host re-exports the pure transform functions (public API preserved)", async () => {
     const host = await import("../../src/lib/modelsDevSync.ts");
     assert.equal(typeof host.mapProviderId, "function");
