@@ -1,8 +1,6 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { fork } from "node:child_process";
 import type { DbHealthCheckResult, PagerCorruptionNote } from "./healthCheck";
+import { resolveDbWorkerEntry } from "./dbWorkerEntry.ts";
 
 export interface DbHealthJob {
   filePath: string;
@@ -94,31 +92,8 @@ export function createDbHealthCoordinator(
   };
 }
 
-function safeModuleDir(moduleUrl: string): string | null {
-  try {
-    return path.dirname(fileURLToPath(moduleUrl));
-  } catch {
-    return null;
-  }
-}
-
 export function resolveDbHealthWorker(): { workerFile: string; execArgv: string[] } {
-  const moduleDir = safeModuleDir(import.meta.url);
-  const entryDir = process.argv[1] ? path.dirname(path.resolve(process.argv[1])) : process.cwd();
-  const candidates = [
-    moduleDir ? path.join(moduleDir, "healthCheckWorker.js") : null,
-    path.join(entryDir, "src/lib/db/healthCheckWorker.js"),
-    path.resolve("src/lib/db/healthCheckWorker.js"),
-    moduleDir ? path.join(moduleDir, "healthCheckWorker.ts") : null,
-    path.resolve("src/lib/db/healthCheckWorker.ts"),
-  ];
-  for (const workerFile of candidates) {
-    // Explicit packaging owns these files; keep the dynamic probe opaque to Next tracing.
-    if (workerFile && Reflect.apply(fs.existsSync, fs, [workerFile])) {
-      return { workerFile, execArgv: workerFile.endsWith(".ts") ? ["--import", "tsx/esm"] : [] };
-    }
-  }
-  throw new Error("Database health worker is missing");
+  return resolveDbWorkerEntry(import.meta.url, "health");
 }
 
 function isHealthResult(value: unknown): value is DbHealthCheckResult {

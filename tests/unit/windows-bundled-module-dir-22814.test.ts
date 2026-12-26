@@ -17,7 +17,7 @@ describe("#22814: safe module dir resolution when fileURLToPath throws on bundle
       "bin/cli/i18n.mjs",
       "bin/cli/provider-catalog.mjs",
       "src/lib/logExport/childRunner.ts",
-      "src/lib/db/healthCheckRunner.ts",
+      "src/lib/db/dbWorkerEntry.ts",
       "src/lib/copilot/codegraphKnowledge.ts",
     ];
     for (const rel of files) {
