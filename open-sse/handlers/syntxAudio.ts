@@ -4,7 +4,7 @@
  */
 import { CORS_HEADERS } from "../utils/cors.ts";
 import { errorResponse, sanitizeErrorMessage } from "../utils/error.ts";
-import { saveCallLog } from "@/lib/usageDb";
+import { logMusicCall } from "./mediaGeneration/musicCallLog.ts";
 import {
   SyntxMediaError,
   fetchSyntxMediaBytes,
@@ -156,14 +156,14 @@ async function runSyntxMusicJob(options: {
     String(options.body.response_format || "").toLowerCase() === "b64_json",
     options.signal ?? null
   );
-  saveCallLog({
-    method: "POST",
-    path: "/v1/music/generations",
-    status: 200,
-    model: `${options.provider}/${options.model}`,
-    provider: options.provider,
-    duration: Date.now() - options.startTime,
-  }).catch(() => {});
+  logMusicCall(
+    {
+      model: `${options.provider}/${options.model}`,
+      provider: options.provider,
+      duration: Date.now() - options.startTime,
+    },
+    null
+  );
   options.log?.info?.("MUSIC", `SYNTX generated music via ${options.model}`);
   return { success: true as const, data: { created: Math.floor(Date.now() / 1000), data: [item] } };
 }

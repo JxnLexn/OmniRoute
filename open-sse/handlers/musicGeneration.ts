@@ -25,7 +25,7 @@ import {
   extractComfyOutputFiles,
   resolveComfyUiBaseUrl,
 } from "../utils/comfyuiClient.ts";
-import { saveCallLog } from "@/lib/usageDb";
+import { logMusicCall } from "./mediaGeneration/musicCallLog.ts";
 import {
   getKieCallbackUrl,
   getKieTaskId,
@@ -310,15 +310,14 @@ async function handleComfyUIMusicGeneration({ model, provider, providerConfig, b
       audioFiles.push({ b64_json: base64, format: "wav" });
     }
 
-    saveCallLog({
-      method: "POST",
-      path: "/v1/music/generations",
-      status: 200,
-      model: `${provider}/${model}`,
-      provider,
-      duration: Date.now() - startTime,
-      responseBody: { audio_count: audioFiles.length },
-    }).catch(() => {});
+    logMusicCall(
+      {
+        model: `${provider}/${model}`,
+        provider,
+        duration: Date.now() - startTime,
+      },
+      audioFiles.length
+    );
 
     return {
       success: true as const,
@@ -326,15 +325,13 @@ async function handleComfyUIMusicGeneration({ model, provider, providerConfig, b
     };
   } catch (err) {
     if (log) log.error("MUSIC", `${provider} comfyui error: ${err.message}`);
-    saveCallLog({
-      method: "POST",
-      path: "/v1/music/generations",
+    logMusicCall({
       status: 502,
       model: `${provider}/${model}`,
       provider,
       duration: Date.now() - startTime,
       error: err.message,
-    }).catch(() => {});
+    });
     return {
       success: false as const,
       status: 502,
@@ -468,15 +465,14 @@ async function handleKieMusicGeneration({
         .filter((url): url is string => typeof url === "string" && url.length > 0)
         .map((url: string) => ({ url, format: "mp3" }));
 
-      saveCallLog({
-        method: "POST",
-        path: "/v1/music/generations",
-        status: 200,
-        model: `${provider}/${model}`,
-        provider,
-        duration: Date.now() - startTime,
-        responseBody: { audio_count: audioFiles.length },
-      }).catch(() => {});
+      logMusicCall(
+        {
+          model: `${provider}/${model}`,
+          provider,
+          duration: Date.now() - startTime,
+        },
+        audioFiles.length
+      );
 
       return {
         success: true as const,
@@ -523,29 +519,25 @@ async function handleUdioMusicGeneration({
     });
     if (!res.ok) {
       const errorText = await res.text();
-      saveCallLog({
-        method: "POST",
-        path: "/v1/music/generations",
+      logMusicCall({
         status: res.status,
         model: `${provider}/${model}`,
         provider,
         duration: Date.now() - startTime,
         error: errorText.slice(0, 500),
-      }).catch(() => {});
+      });
       return { success: false as const, status: res.status, error: errorText };
     }
     const data = await res.json();
     const trackIds = data.track_ids || [];
     if (trackIds.length === 0) {
-      saveCallLog({
-        method: "POST",
-        path: "/v1/music/generations",
+      logMusicCall({
         status: 502,
         model: `${provider}/${model}`,
         provider,
         duration: Date.now() - startTime,
         error: "No tracks returned from Udio",
-      }).catch(() => {});
+      });
       return { success: false as const, status: 502, error: "No tracks returned from Udio" };
     }
     const deadline = Date.now() + 300000;
@@ -571,14 +563,14 @@ async function handleUdioMusicGeneration({
             error: `Failed to download audio: ${sanitizeErrorMessage(upstreamMediaErrorText(err))}`,
           };
         }
-        saveCallLog({
-          method: "POST",
-          path: "/v1/music/generations",
-          status: 200,
-          model: `${provider}/${model}`,
-          provider,
-          duration: Date.now() - startTime,
-        }).catch(() => {});
+        logMusicCall(
+          {
+            model: `${provider}/${model}`,
+            provider,
+            duration: Date.now() - startTime,
+          },
+          null
+        );
         return {
           success: true as const,
           data: {
@@ -588,27 +580,23 @@ async function handleUdioMusicGeneration({
         };
       }
     }
-    saveCallLog({
-      method: "POST",
-      path: "/v1/music/generations",
+    logMusicCall({
       status: 504,
       model: `${provider}/${model}`,
       provider,
       duration: Date.now() - startTime,
       error: "Udio music generation timed out",
-    }).catch(() => {});
+    });
     return { success: false as const, status: 504, error: "Udio music generation timed out" };
   } catch (err) {
     if (log) log.error("MUSIC", `${provider} udio error: ${err.message}`);
-    saveCallLog({
-      method: "POST",
-      path: "/v1/music/generations",
+    logMusicCall({
       status: 502,
       model: `${provider}/${model}`,
       provider,
       duration: Date.now() - startTime,
       error: err.message,
-    }).catch(() => {});
+    });
     return {
       success: false as const,
       status: 502,
