@@ -44,13 +44,13 @@ import {
   prepareClaudeWebTurn,
   type PreparedClaudeWebTurn,
 } from "./claude-web/session.ts";
+import { readClaudeWebErrorBody } from "./claude-web/errorBody.ts";
 import { createClaudeWebResponse } from "./claude-web/stream.ts";
 import { isClaudeWebChallenge, sendClaudeWebDirect } from "./claude-web/transport.ts";
 
 const CLAUDE_WEB_API_BASE = "https://claude.ai/api";
 const CLAUDE_WEB_ORGS_URL = `${CLAUDE_WEB_API_BASE}/organizations`;
 const CLAUDE_SESSION_COOKIE_NAME = "sessionKey";
-const MAX_ERROR_BODY_BYTES = 64 * 1024;
 const MAX_LOGGED_ERROR_BODY_CHARS = 500;
 // The capability list the claude.ai web client sends with a completion request.
 const CLAUDE_WEB_CLIENT_CAPABILITIES =
@@ -361,37 +361,6 @@ function makeAuditBody(
   };
 }
 
-async function readTransportErrorText(result: ClaudeWebTransportResult): Promise<string> {
-  if (result.bodyText !== undefined) return result.bodyText;
-  if (!result.body) return "";
-  const reader = result.body.getReader();
-  const decoder = new TextDecoder();
-  let total = 0;
-  let output = "";
-  try {
-    while (total < MAX_ERROR_BODY_BYTES) {
-      const { value, done } = await reader.read();
-      if (done || !value) break;
-      const remaining = MAX_ERROR_BODY_BYTES - total;
-      const chunk = value.byteLength > remaining ? value.slice(0, remaining) : value;
-      total += chunk.byteLength;
-      output += decoder.decode(chunk, { stream: total < MAX_ERROR_BODY_BYTES });
-      if (chunk.byteLength < value.byteLength) break;
-    }
-    output += decoder.decode();
-    return output;
-  } finally {
-    await reader.cancel().catch(() => {
-      // The bounded error body is already captured; cancel can race an upstream close.
-    });
-    try {
-      reader.releaseLock();
-    } catch {
-      // The reader may already be released by cancel().
-    }
-  }
-}
-
 function normalizeForwardedRetryAfter(value: string | null): string | null {
   const trimmed = value?.trim();
   if (!trimmed) return null;
@@ -419,7 +388,9 @@ async function errorResponseForTransport(
 ): Promise<Response> {
   const sink = currentAppliedProxySink();
   if (sink && result.status >= 400) sink.upstreamStatus = result.status;
-  const bodyText = await readTransportErrorText(result);
+  const bodyText = await (result.bodyText !== undefined
+    ? result.bodyText
+    : readClaudeWebErrorBody(result.body));
   if (result.status === 429) {
     // Logged, never returned: the reason claude.ai gives is the only way to tell its limits apart.
     log?.warn?.(

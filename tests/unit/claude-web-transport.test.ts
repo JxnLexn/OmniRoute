@@ -103,6 +103,70 @@ afterEach(() => {
 });
 
 describe("Claude Web direct transport", () => {
+  it("prefers streamed error bytes, handles split UTF-8 and cancels at 64 KiB", async () => {
+    const prefix = "x".repeat(64 * 1024 - 3);
+    const bytes = new TextEncoder().encode(prefix + "€extra");
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes.subarray(0, prefix.length + 1));
+        controller.enqueue(bytes.subarray(prefix.length + 1));
+      },
+      cancel() {
+        cancelled = true;
+        throw new Error("already closed");
+      },
+    });
+    const response = await sendClaudeWebDirect(transportRequest(), {
+      async tlsFetch() {
+        return { status: 503, headers: new Headers(), text: "fallback", body };
+      },
+    });
+    assert.equal(response.bodyText?.length, prefix.length + 1);
+    assert.equal(response.bodyText, prefix + "€");
+    assert.equal(cancelled, true);
+    assert.equal(body.locked, false);
+  });
+
+  it("uses the direct text fallback only when the stream is absent", async () => {
+    const response = await sendClaudeWebDirect(transportRequest(), {
+      async tlsFetch() {
+        return { status: 503, headers: new Headers(), text: "fallback", body: null };
+      },
+    });
+    assert.equal(response.bodyText, "fallback");
+  });
+
+  for (const bodyText of [undefined, ""]) {
+    it(`reads the executor error stream only for absent buffered text (buffered=${bodyText !== undefined})`, async () => {
+      let cancelled = false;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(64 * 1024 + 1));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      const executor = new ClaudeWebExecutor({
+        async sendDirect() {
+          return { ...result(503, body), bodyText };
+        },
+      });
+      const execution = await executor.execute({
+        model: "claude-haiku-5-5",
+        body: { messages: [{ role: "user", content: "hello" }] },
+        stream: true,
+        credentials: credentials(),
+        signal: null,
+      });
+      assert.equal(execution.response.status, 503);
+      assert.equal(cancelled, bodyText === undefined);
+      assert.equal(body.locked, false);
+      if (!cancelled) await body.cancel();
+    });
+  }
+
   it("sends only the prepared endpoint, headers, cookie, and payload", async () => {
     const request = transportRequest();
     let capturedUrl = "";

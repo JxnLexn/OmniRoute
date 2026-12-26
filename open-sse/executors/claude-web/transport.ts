@@ -6,9 +6,8 @@ import {
   type TlsFetchOptions,
   type TlsFetchResult,
 } from "../../services/claudeTlsClient.ts";
+import { readClaudeWebErrorBody } from "./errorBody.ts";
 import type { ClaudeWebTransportRequest, ClaudeWebTransportResult } from "./browserTransport.ts";
-
-const MAX_ERROR_BODY_BYTES = 64 * 1024;
 
 export interface ClaudeWebDirectDeps {
   tlsFetch(url: string, options: TlsFetchOptions): Promise<TlsFetchResult>;
@@ -24,37 +23,6 @@ function expectedRequestUrl(request: ClaudeWebTransportRequest): string {
     `${encodeURIComponent(request.organizationId)}/chat_conversations/` +
     `${encodeURIComponent(request.conversationId)}/${request.endpointSuffix}`
   );
-}
-
-async function readErrorBody(
-  body: ReadableStream<Uint8Array> | null,
-  text: string | null
-): Promise<string> {
-  if (!body) return text ?? "";
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let total = 0;
-  let output = "";
-  try {
-    while (total < MAX_ERROR_BODY_BYTES) {
-      const { value, done } = await reader.read();
-      if (done || !value) break;
-      const remaining = MAX_ERROR_BODY_BYTES - total;
-      const chunk = value.byteLength > remaining ? value.slice(0, remaining) : value;
-      total += chunk.byteLength;
-      output += decoder.decode(chunk, { stream: total < MAX_ERROR_BODY_BYTES });
-      if (chunk.byteLength < value.byteLength) break;
-    }
-    output += decoder.decode();
-    return output;
-  } finally {
-    await reader.cancel().catch(() => {});
-    try {
-      reader.releaseLock();
-    } catch {
-      // The stream may already have released the reader after cancel().
-    }
-  }
 }
 
 export function isClaudeWebChallenge(result: ClaudeWebTransportResult): boolean {
@@ -98,7 +66,7 @@ export async function sendClaudeWebDirect(
     };
   }
 
-  const bodyText = await readErrorBody(response.body, response.text);
+  const bodyText = await readClaudeWebErrorBody(response.body, response.text);
   return {
     status: response.status,
     headers: response.headers,
