@@ -1,9 +1,9 @@
 import type { AntigravityClientProfile } from "@/shared/constants/antigravityClientProfile";
 import {
-  BACKGROUND_REFRESH_RETRY_AFTER_FAILURE_MS,
-  canStartBackgroundRefresh,
-  canStartClientVersionLookup,
-} from "@/shared/utils/backgroundRefresh";
+  compareDottedTriple,
+  nextVersionRefreshAt,
+  shouldRefreshPinnedVersion,
+} from "../utils/pinnedClientVersion.ts";
 import { getAntigravityContentHeaders } from "../services/antigravityHeaders.ts";
 
 // GitHub Copilot request identity. Ported to match the GitHub Copilot CLI
@@ -48,18 +48,9 @@ function parseCopilotDottedTriple(value: unknown): string | null {
   return COPILOT_DOTTED_TRIPLE_PATTERN.test(trimmed) ? trimmed : null;
 }
 
-function compareCopilotDottedTriple(left: string, right: string): number {
-  const leftParts = left.split(".").map((part) => Number.parseInt(part, 10) || 0);
-  const rightParts = right.split(".").map((part) => Number.parseInt(part, 10) || 0);
-  for (let i = 0; i < 3; i += 1) {
-    if (leftParts[i] !== rightParts[i]) return leftParts[i] - rightParts[i];
-  }
-  return 0;
-}
-
 /** A fetched version replaces the pin only when it is strictly newer. */
 function pickCopilotVersionAtLeastPin(candidate: string | null): string {
-  if (candidate && compareCopilotDottedTriple(candidate, GITHUB_COPILOT_CLI_VERSION) > 0) {
+  if (candidate && compareDottedTriple(candidate, GITHUB_COPILOT_CLI_VERSION) > 0) {
     return candidate;
   }
   return GITHUB_COPILOT_CLI_VERSION;
@@ -107,12 +98,10 @@ export function resolveGitHubCopilotCliVersion(
       clearTimeout(timeoutId);
     }
 
-    if (resolved && compareCopilotDottedTriple(resolved, GITHUB_COPILOT_CLI_VERSION) > 0) {
+    if (resolved && compareDottedTriple(resolved, GITHUB_COPILOT_CLI_VERSION) > 0) {
       copilotVersionCache = { fetchedAt: Date.now(), version: resolved };
     }
-    copilotNextRefreshAt =
-      Date.now() +
-      (resolved ? GITHUB_COPILOT_VERSION_CACHE_TTL_MS : BACKGROUND_REFRESH_RETRY_AFTER_FAILURE_MS);
+    copilotNextRefreshAt = nextVersionRefreshAt(resolved, GITHUB_COPILOT_VERSION_CACHE_TTL_MS);
     return pickCopilotVersionAtLeastPin(resolved ?? readFreshCopilotVersionCache());
   })();
 
@@ -138,12 +127,13 @@ export function getGitHubCopilotCliVersion(): string {
   );
   if (override) return override;
   if (
-    canStartBackgroundRefresh() &&
-    !process.env.NODE_TEST_CONTEXT &&
-    !readFreshCopilotVersionCache() &&
-    !copilotVersionInFlight &&
-    Date.now() >= copilotNextRefreshAt &&
-    canStartClientVersionLookup("copilot-cli")
+    shouldRefreshPinnedVersion(
+      () =>
+        !readFreshCopilotVersionCache() &&
+        !copilotVersionInFlight &&
+        Date.now() >= copilotNextRefreshAt,
+      "copilot-cli"
+    )
   )
     void resolveGitHubCopilotCliVersion();
   return pickCopilotVersionAtLeastPin(readFreshCopilotVersionCache());
@@ -269,15 +259,6 @@ function parseDottedTriple(value: unknown): string | null {
   return QWEN_DOTTED_TRIPLE_PATTERN.test(trimmed) ? trimmed : null;
 }
 
-function compareDottedTriple(left: string, right: string): number {
-  const leftParts = left.split(".").map((part) => Number.parseInt(part, 10) || 0);
-  const rightParts = right.split(".").map((part) => Number.parseInt(part, 10) || 0);
-  for (let i = 0; i < 3; i += 1) {
-    if (leftParts[i] !== rightParts[i]) return leftParts[i] - rightParts[i];
-  }
-  return 0;
-}
-
 function readFreshVersionCache(
   cache: VersionCache | null,
   ttlMs: number,
@@ -286,11 +267,6 @@ function readFreshVersionCache(
   if (!cache) return null;
   if (now - cache.fetchedAt >= ttlMs) return null;
   return cache.version;
-}
-
-function shouldAutoRefreshCliVersion(): boolean {
-  if (!canStartBackgroundRefresh()) return false;
-  return !process.env.NODE_TEST_CONTEXT;
 }
 
 /**
@@ -341,9 +317,7 @@ function refreshNpmDottedTriple(options: {
 
     // Any answer counts as checked for the TTL — the cache only keeps newer-than-pin versions,
     // so an answer equal to the pin would otherwise be re-fetched on every call.
-    options.setNextRefreshAt(
-      Date.now() + (resolved ? options.ttlMs : BACKGROUND_REFRESH_RETRY_AFTER_FAILURE_MS)
-    );
+    options.setNextRefreshAt(nextVersionRefreshAt(resolved, options.ttlMs));
     if (resolved && compareDottedTriple(resolved, options.pin) > 0) {
       options.setCache({ fetchedAt: Date.now(), version: resolved });
       return resolved;
@@ -362,7 +336,7 @@ function refreshNpmDottedTriple(options: {
 
 /** Sync hot path. Cache if newer than the pin, else the pin. Never waits. */
 export function getQwenCliVersion(): string {
-  if (shouldAutoRefreshCliVersion() && !qwenVersionInFlight && Date.now() >= qwenNextRefreshAt) {
+  if (shouldRefreshPinnedVersion(() => !qwenVersionInFlight && Date.now() >= qwenNextRefreshAt)) {
     const fresh = readFreshVersionCache(qwenVersionCache, QWEN_CLI_VERSION_CACHE_TTL_MS);
     if (!fresh || compareDottedTriple(fresh, QWEN_CLI_VERSION) <= 0) {
       void refreshQwenCliVersion();
@@ -416,9 +390,9 @@ export function getCodeBuddyCnUserAgent(): string {
   const pinned = parseDottedTriple(raw);
   if (pinned) return formatCodeBuddyCnUserAgent(pinned);
   if (
-    shouldAutoRefreshCliVersion() &&
-    !codeBuddyVersionInFlight &&
-    Date.now() >= codeBuddyNextRefreshAt
+    shouldRefreshPinnedVersion(
+      () => !codeBuddyVersionInFlight && Date.now() >= codeBuddyNextRefreshAt
+    )
   ) {
     const fresh = readFreshVersionCache(codeBuddyVersionCache, CODEBUDDY_CN_VERSION_CACHE_TTL_MS);
     if (!fresh) void refreshCodeBuddyCnUserAgent();

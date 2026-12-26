@@ -8,9 +8,10 @@
  */
 
 import {
-  BACKGROUND_REFRESH_RETRY_AFTER_FAILURE_MS,
-  canStartBackgroundRefresh,
-} from "@/shared/utils/backgroundRefresh";
+  compareDottedTriple,
+  nextVersionRefreshAt,
+  shouldRefreshPinnedVersion,
+} from "../utils/pinnedClientVersion.ts";
 
 export const ZED_CLIENT_VERSION = "1.32.0";
 
@@ -34,15 +35,6 @@ function parseReleaseTag(tagName: unknown): string | null {
   return DOTTED_TRIPLE_PATTERN.test(stripped) ? stripped : null;
 }
 
-function compareDottedTriple(left: string, right: string): number {
-  const leftParts = left.split(".").map((part) => Number.parseInt(part, 10) || 0);
-  const rightParts = right.split(".").map((part) => Number.parseInt(part, 10) || 0);
-  for (let i = 0; i < 3; i += 1) {
-    if (leftParts[i] !== rightParts[i]) return leftParts[i] - rightParts[i];
-  }
-  return 0;
-}
-
 function pickAtLeastPin(version: string | null): string {
   if (!version || compareDottedTriple(version, ZED_CLIENT_VERSION) <= 0) {
     return ZED_CLIENT_VERSION;
@@ -63,11 +55,9 @@ function readFreshCache(): string | null {
  */
 export function getZedClientVersion(): string {
   if (
-    canStartBackgroundRefresh() &&
-    !process.env.NODE_TEST_CONTEXT &&
-    !readFreshCache() &&
-    !inFlight &&
-    Date.now() >= nextBackgroundRefreshAt
+    shouldRefreshPinnedVersion(
+      () => !readFreshCache() && !inFlight && Date.now() >= nextBackgroundRefreshAt
+    )
   ) {
     void refreshZedClientVersion();
   }
@@ -111,9 +101,7 @@ export function refreshZedClientVersion(fetchImpl: FetchLike = fetch): Promise<s
       cachedVersion = resolved;
       cachedAt = Date.now();
     }
-    nextBackgroundRefreshAt =
-      Date.now() +
-      (resolved ? ZED_VERSION_CACHE_TTL_MS : BACKGROUND_REFRESH_RETRY_AFTER_FAILURE_MS);
+    nextBackgroundRefreshAt = nextVersionRefreshAt(resolved, ZED_VERSION_CACHE_TTL_MS);
     return pickAtLeastPin(resolved ?? readFreshCache());
   })();
 

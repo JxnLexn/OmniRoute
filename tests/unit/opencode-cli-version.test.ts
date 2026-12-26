@@ -91,3 +91,35 @@ test("malformed registry payloads are rejected", () => {
   assert.equal(isOpencodeCliVersion(null), false);
   assert.throws(() => configureOpencodeCliVersionForTests("not-a-version"), TypeError);
 });
+test("OpenCode checks its additional runner guards before starting a live version refresh", async (t) => {
+  const { resolveOpencodeCliDefaults } = await import("../../open-sse/utils/opencodeHeaders.ts");
+  const keys = ["NODE_TEST_CONTEXT", "VITEST", "NODE_ENV", "OPENCODE_SYNTHESIZE_CLI_HEADERS"];
+  const saved = keys.map((k) => process.env[k]);
+  t.after(() => {
+    keys.forEach((key, i) => {
+      const value = saved[i];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    });
+  });
+  for (const key of keys) delete process.env[key];
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    requests++;
+    return Response.json({ version: "9.9.9" });
+  });
+  process.env.VITEST = "true";
+  resolveOpencodeCliDefaults("opencode", false);
+  delete process.env.VITEST;
+  process.env.NODE_ENV = "test";
+  resolveOpencodeCliDefaults("opencode", false);
+  process.env.NODE_ENV = "production";
+  process.env.OPENCODE_SYNTHESIZE_CLI_HEADERS = "off";
+  assert.equal(resolveOpencodeCliDefaults("opencode", false), undefined);
+  assert.equal(requests, 0);
+  delete process.env.OPENCODE_SYNTHESIZE_CLI_HEADERS;
+  resolveOpencodeCliDefaults("opencode", false);
+  assert.equal(requests, 1);
+  assert.equal(await refreshOpencodeCliVersion(), "9.9.9");
+  assert.equal(requests, 1);
+});
