@@ -4,12 +4,15 @@ import { useState, useEffect } from "react";
 import { useTranslations } from "next-intl";
 import {
   AI_PROVIDERS,
+  type AiProviderDefinition,
   CLAUDE_CODE_COMPATIBLE_PREFIX,
   OPENAI_COMPATIBLE_PREFIX,
   ANTHROPIC_COMPATIBLE_PREFIX,
 } from "@/shared/constants/providers";
 import { compareTr } from "@/shared/utils/turkishText";
 
+type ProviderLabel = Pick<AiProviderDefinition, "name">;
+type ConnectionList = { connections?: Array<{ provider: string; isActive?: boolean }> };
 type ProviderNode = { id: string; name?: string; prefix?: string };
 type ProviderNodeList = { nodes?: ProviderNode[] };
 
@@ -52,21 +55,21 @@ export function useProviderOptions(initialProvider = "openai") {
           fetch("/api/providers"),
           fetchProviderNodes(),
         ]);
-        const connData = await connRes.json();
+        const connData: ConnectionList = await connRes.json();
         const nodeMap = new Map((nodesData.nodes || []).map((n) => [n.id, n]));
         const activeProviders = new Set(
           (connData.connections || []).filter((c) => c.isActive !== false).map((c) => c.provider)
         );
         const options = [...activeProviders]
           .map((pid) => {
-            const info = (AI_PROVIDERS as any)[pid as string];
-            const node: any = nodeMap.get(pid as string);
+            const info: ProviderLabel | undefined = AI_PROVIDERS[pid];
+            const node = nodeMap.get(pid);
             let label = info?.name || node?.name || pid;
-            if (!info && (pid as string).startsWith(CLAUDE_CODE_COMPATIBLE_PREFIX))
+            if (!info && pid.startsWith(CLAUDE_CODE_COMPATIBLE_PREFIX))
               label = node?.name || "CC Compatible";
-            if (!info && (pid as string).startsWith(OPENAI_COMPATIBLE_PREFIX))
+            if (!info && pid.startsWith(OPENAI_COMPATIBLE_PREFIX))
               label = node?.name || t("openaiCompatibleLabel");
-            if (!info && (pid as string).startsWith(ANTHROPIC_COMPATIBLE_PREFIX))
+            if (!info && pid.startsWith(ANTHROPIC_COMPATIBLE_PREFIX))
               label = node?.name || t("anthropicCompatibleLabel");
             // #3505: compatible providers emit catalog models under the node's custom prefix
             // (e.g. "myprefix/gpt-4o"), not under the connection id (`value`). Expose the prefix
@@ -80,7 +83,7 @@ export function useProviderOptions(initialProvider = "openai") {
         const nextOptions =
           options.length > 0
             ? options
-            : Object.entries(AI_PROVIDERS).map(([id, info]: [string, any]) => ({
+            : Object.entries<ProviderLabel>(AI_PROVIDERS).map(([id, info]) => ({
                 value: id,
                 label: info.name,
               }));
@@ -88,13 +91,11 @@ export function useProviderOptions(initialProvider = "openai") {
         setProviderOptions(nextOptions);
         if (nextOptions.length > 0) {
           setProvider((current: string): string =>
-            nextOptions.some((opt: any) => opt.value === current)
-              ? current
-              : ((nextOptions[0] as any).value as string)
+            nextOptions.some((opt) => opt.value === current) ? current : nextOptions[0].value
           );
         }
       } catch {
-        const fallbackOptions = Object.entries(AI_PROVIDERS).map(([id, info]) => ({
+        const fallbackOptions = Object.entries<ProviderLabel>(AI_PROVIDERS).map(([id, info]) => ({
           value: id,
           label: info.name,
         }));
