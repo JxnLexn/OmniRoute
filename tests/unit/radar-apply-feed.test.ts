@@ -910,3 +910,37 @@ test("FIX4: feed-only entry with NO override still gets disabled with disabledBy
   assert.equal(entry.enabled, false);
   assert.equal(entry.disabledBy, "radar");
 });
+
+test("baseline merge distinguishes undefined overrides from missing keys and keeps feed disables", () => {
+  const [base] = makeBaseline();
+  const { provider, modelId } = base;
+  const feed = makeFeedModel({
+    provider,
+    modelId,
+    enabled: false,
+    displayName: "Updated",
+    metadataEvidenceUrls: ["https://example.com/model"],
+  });
+  const overrides: Partial<MergedEntry> = {
+    displayName: undefined,
+    monthlyTokens: 0,
+    enabled: true,
+    contextWindow: 4096,
+    trainsOnPrompts: false,
+  };
+  const [entry] = applyFeed({
+    baseline: [base],
+    feed: [feed],
+    localOverrides: new Map([[`${provider}:${modelId}`, overrides]]),
+    tombstones: new Set(),
+  });
+  assert.equal(entry.displayName, base.displayName);
+  assert.equal(entry.monthlyTokens, 0);
+  assert.equal(entry.trainsOnPrompts, false);
+  assert.equal(entry.contextWindow, 4096);
+  assert.deepEqual(entry.metadataEvidenceUrls, []);
+  assert.deepEqual(entry.capabilities, feed.capabilities);
+  assert.equal(entry.origin, "local");
+  assert.equal(entry.enabled, false);
+  assert.equal(entry.disabledBy, "radar");
+});

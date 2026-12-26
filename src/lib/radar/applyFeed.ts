@@ -272,29 +272,13 @@ function applyLocalOverrideToBaseEntry(
   return localEntry;
 }
 
-/**
- * Merge a single baseline entry with a feed entry and optional local overrides.
- * Rule 1: local overrides take precedence over feed values.
- * Rule 2: feed `enabled: false` disables with provenance.
- */
-function mergeOne(
-  base: MergedEntry,
+function applyFeedTerms(
+  result: MergedEntry,
   feed: FeedModel,
-  overrides: Partial<MergedEntry> | undefined
-): MergedEntry {
-  const { monthlyTokens, poolKey, ...gateFields } = resolveFeedBudget(feed, base);
-  const result: MergedEntry = { ...base, ...gateFields };
-
-  // Determine which fields the user has overridden locally
-  const overriddenKeys = overrides ? new Set(Object.keys(overrides)) : new Set<string>();
-
-  // Rule 2: feed disable
-  if (!feed.enabled) {
-    result.enabled = false;
-    result.disabledBy = "radar";
-  }
-
-  // Merge feed fields that the user has NOT overridden (rule 1)
+  overriddenKeys: ReadonlySet<string>,
+  monthlyTokens: MergedEntry["monthlyTokens"],
+  poolKey: MergedEntry["poolKey"]
+): void {
   if (!overriddenKeys.has("displayName")) {
     result.displayName = feed.displayName;
   }
@@ -321,9 +305,13 @@ function mergeOne(
   if (!overriddenKeys.has("eligibilityGate") && feed.eligibilityGate !== undefined) {
     result.eligibilityGate = feed.eligibilityGate ?? undefined;
   }
-  if (!overriddenKeys.has("creditTokens")) {
-    // Feed doesn't have creditTokens; keep baseline
-  }
+}
+
+function applyFeedMetadata(
+  result: MergedEntry,
+  feed: FeedModel,
+  overriddenKeys: ReadonlySet<string>
+): void {
   if (!overriddenKeys.has("contextWindow")) {
     result.contextWindow = feed.contextWindow;
   }
@@ -340,24 +328,57 @@ function mergeOne(
   if (!overriddenKeys.has("setup")) {
     result.setup = feed.setup;
   }
+}
 
-  // Apply local overrides (rule 1: they win)
-  if (overrides) {
-    if (overrides.displayName !== undefined) result.displayName = overrides.displayName;
-    if (overrides.familyId !== undefined) result.familyId = overrides.familyId;
-    if (overrides.monthlyTokens !== undefined) result.monthlyTokens = overrides.monthlyTokens;
-    if (overrides.creditTokens !== undefined) result.creditTokens = overrides.creditTokens;
-    if (overrides.freeType !== undefined) result.freeType = overrides.freeType;
-    if (overrides.poolKey !== undefined) result.poolKey = overrides.poolKey;
-    if (overrides.tos !== undefined) result.tos = overrides.tos;
-    if (overrides.trainsOnPrompts !== undefined) result.trainsOnPrompts = overrides.trainsOnPrompts;
-    if (overrides.eligibilityGate !== undefined) result.eligibilityGate = overrides.eligibilityGate;
-    if (overrides.enabled !== undefined) result.enabled = overrides.enabled;
-    if (overrides.contextWindow !== undefined) result.contextWindow = overrides.contextWindow;
-    if (overrides.capabilities !== undefined) result.capabilities = overrides.capabilities;
-    if (overrides.limits !== undefined) result.limits = overrides.limits;
-    if (overrides.setup !== undefined) result.setup = overrides.setup;
+function applyBaselineOverrides(
+  result: Partial<MergedEntry>,
+  overrides: Partial<MergedEntry>
+): void {
+  function copy<K extends keyof MergedEntry>(key: K) {
+    if (overrides[key] !== undefined) result[key] = overrides[key];
   }
+  copy("displayName");
+  copy("familyId");
+  copy("monthlyTokens");
+  copy("creditTokens");
+  copy("freeType");
+  copy("poolKey");
+  copy("tos");
+  copy("trainsOnPrompts");
+  copy("eligibilityGate");
+  copy("enabled");
+  copy("contextWindow");
+  copy("capabilities");
+  copy("limits");
+  copy("setup");
+}
+
+/**
+ * Merge a single baseline entry with a feed entry and optional local overrides.
+ * Rule 1: local overrides take precedence over feed values.
+ * Rule 2: feed `enabled: false` disables with provenance.
+ */
+function mergeOne(
+  base: MergedEntry,
+  feed: FeedModel,
+  overrides: Partial<MergedEntry> | undefined
+): MergedEntry {
+  const { monthlyTokens, poolKey, ...gateFields } = resolveFeedBudget(feed, base);
+  const result: MergedEntry = { ...base, ...gateFields };
+
+  // Determine which fields the user has overridden locally
+  const overriddenKeys = overrides ? new Set(Object.keys(overrides)) : new Set<string>();
+
+  // Rule 2: feed disable
+  if (!feed.enabled) {
+    result.enabled = false;
+    result.disabledBy = "radar";
+  }
+
+  // Merge feed fields that the user has NOT overridden (rule 1)
+  applyFeedTerms(result, feed, overriddenKeys, monthlyTokens, poolKey);
+  applyFeedMetadata(result, feed, overriddenKeys);
+  if (overrides) applyBaselineOverrides(result, overrides);
 
   // Safety exception to rule 1: a model confirmed unavailable upstream is
   // never resurrected by a stale local enabled:true override.
