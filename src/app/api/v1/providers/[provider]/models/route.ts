@@ -92,7 +92,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ prov
   const payload = (await response
     .clone()
     .json()
-    .catch(() => null)) as { object?: string; data?: Array<Record<string, any>> } | null;
+    .catch(() => null)) as { object?: string; data?: Array<Record<string, unknown>> } | null;
 
   if (!response.ok || !payload || !Array.isArray(payload.data)) {
     return response;
@@ -100,7 +100,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ prov
 
   const speechProvider = speechOnly ? getSpeechProviderForConnection(providerId) : undefined;
   const speechPrefix = speechProvider && `${speechProvider.id}/`;
-  const toUnprefixedModelId = (model: Record<string, any>) => {
+  const toUnprefixedModelId = (model: Record<string, unknown>) => {
     const root = typeof model.root === "string" && model.root.trim().length > 0 ? model.root : null;
     if (root) return root;
 
@@ -124,7 +124,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ prov
       acceptedOwners.has(model.owned_by) &&
       (!speechOnly || (model.type === "audio" && model.subtype === "speech"))
   );
-  const deduped = new Map<string, Record<string, any>>();
+  const deduped = new Map<string, Record<string, unknown>>();
 
   for (const model of filtered) {
     const unprefixedId = toUnprefixedModelId(model);

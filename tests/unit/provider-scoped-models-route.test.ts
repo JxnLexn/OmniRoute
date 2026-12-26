@@ -236,3 +236,42 @@ test("provider models route resolves another local provider by ID (lm-studio)", 
     "lm-studio must not be rejected as unknown provider"
   );
 });
+
+test("provider catalog keeps the first model after resolving roots and stripping prefixes", async (t) => {
+  t.mock.method(providerModelsRoute.unifiedModels, "load", async () =>
+    Response.json({
+      object: "list",
+      data: [
+        { id: "ignored", owned_by: "claude" },
+        {
+          id: "openai/alternate",
+          root: "shared",
+          owned_by: "openai",
+          metadata: { source: "first" },
+        },
+        { id: "openai/shared", owned_by: "openai", metadata: { source: "second" } },
+        { id: "openai/other", root: " ", owned_by: "openai" },
+        { id: 17, owned_by: "openai" },
+        { id: "openai/no-owner", owned_by: null },
+      ],
+    })
+  );
+  const response = await providerModelsRoute.GET(
+    new Request("http://localhost/api/v1/providers/openai/models"),
+    { params: Promise.resolve({ provider: "openai" }) }
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    object: "list",
+    data: [
+      {
+        id: "shared",
+        root: "shared",
+        owned_by: "openai",
+        metadata: { source: "first" },
+        parent: null,
+      },
+      { id: "other", root: " ", owned_by: "openai", parent: null },
+    ],
+  });
+});
