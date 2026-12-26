@@ -14,6 +14,7 @@ const { OMNIROUTE_RESPONSE_HEADERS } = await import("../../src/shared/constants/
 const imageRoute = await import("../../src/app/api/v1/images/generations/route.ts");
 const videoRoute = await import("../../src/app/api/v1/videos/generations/route.ts");
 const musicRoute = await import("../../src/app/api/v1/music/generations/route.ts");
+const { waitForCallLogSaves } = await import("../../src/lib/usage/callLogs.ts");
 
 const originalFetch = globalThis.fetch;
 const originalSetTimeout = globalThis.setTimeout;
@@ -33,10 +34,12 @@ test.afterEach(() => {
   restoreGlobals();
 });
 
-test.after(() => {
+test.after(async () => {
   restoreGlobals();
+  const drained = await waitForCallLogSaves(5_000);
   core.resetDbInstance();
   fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  assert.ok(drained, "pending call logs should finish before database teardown");
 });
 
 // Identity metadata survives both known and unknown billing. Unknown is not free.
@@ -176,4 +179,19 @@ test("v1 music generation success Response carries cost telemetry headers", asyn
   );
 
   assertCostTelemetryHeaders(response);
+});
+
+test("music provider failures preserve the error status without success cost headers", async () => {
+  globalThis.fetch = async () => {
+    throw new Error("Synthetic provider failure");
+  };
+  const response = await musicRoute.POST(
+    new Request("http://localhost/api/v1/music/generations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "comfyui/musicgen-medium", prompt: "test" }),
+    })
+  );
+  assert.equal(response.status, 502);
+  assert.equal(response.headers.get(OMNIROUTE_RESPONSE_HEADERS.responseCost), null);
 });
