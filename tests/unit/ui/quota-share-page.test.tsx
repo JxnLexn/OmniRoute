@@ -161,6 +161,33 @@ describe("QuotaSharePageClient", { timeout: 15000 }, () => {
     root = null;
   });
 
+  it("passes only connection-scoped plans to both pool wizards", async () => {
+    const wizard =
+      await import("@/app/(dashboard)/dashboard/costs/quota-share/components/PoolWizard");
+    const renderWizard = vi.spyOn(wizard, "default").mockReturnValue(null);
+    const dimensions = [{ unit: "tokens", window: "daily", limit: 500 }];
+    const originalFetch = globalThis.fetch;
+    try {
+      vi.stubGlobal("fetch", async (url: RequestInfo | URL) =>
+        Response.json(
+          url === "/api/quota/plans"
+            ? [
+                { connectionId: null, provider: "example", source: "auto", dimensions },
+                { connectionId: "conn-1", provider: "example", source: "manual", dimensions },
+              ]
+            : []
+        )
+      );
+      await renderComponent();
+      const lastPlans = renderWizard.mock.calls.slice(-2).map(([props]) => props.plans);
+      const expected = { "conn-1": { source: "manual", dimensions } };
+      expect(lastPlans).toEqual([expected, expected]);
+    } finally {
+      renderWizard.mockRestore();
+      vi.stubGlobal("fetch", originalFetch);
+    }
+  });
+
   it("always shows the beta banner, with no dismiss control", async () => {
     await renderComponent();
     await waitFor(() => document.body.innerHTML.includes("betaTitle"));

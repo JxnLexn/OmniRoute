@@ -14,7 +14,7 @@ import useEmailPrivacyStore from "@/store/emailPrivacyStore";
 import { useNotificationStore } from "@/store/notificationStore";
 import { useConfirmDialog } from "@/shared/hooks/useConfirmDialog";
 import { maskEmailLikeValue } from "@/shared/utils/maskEmail";
-import type { QuotaPool } from "@/lib/quota/dimensions";
+import type { ProviderPlan, QuotaPool } from "@/lib/quota/dimensions";
 
 import { usePools } from "./hooks/usePools";
 import { usePoolUsage } from "./hooks/usePoolUsage";
@@ -49,16 +49,7 @@ interface ApiKey {
   name?: string;
 }
 
-interface PlanDimension {
-  unit: string;
-  window: string;
-  limit: number;
-}
-
-interface PlanInfo {
-  dimensions: PlanDimension[];
-  source: "auto" | "manual";
-}
+type PlanInfo = Pick<ProviderPlan, "dimensions" | "source">;
 
 // ────────────────────────────────────────────────────────────────────────────
 // Stat card helper
@@ -176,7 +167,7 @@ export default function QuotaSharePageClient() {
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
       fetch("/api/quota/plans")
-        .then((r) => (r.ok ? r.json() : null))
+        .then<ProviderPlan[] | null>((r) => (r.ok ? r.json() : null))
         .catch(() => null),
     ])
       .then(([connsData, keysData, plansData]) => {
@@ -191,11 +182,7 @@ export default function QuotaSharePageClient() {
 
         if (Array.isArray(plansData)) {
           const planMap: Record<string, PlanInfo> = {};
-          for (const p of plansData as Array<{
-            connectionId: string;
-            dimensions: PlanDimension[];
-            source: "auto" | "manual";
-          }>) {
+          for (const p of plansData) {
             if (p.connectionId)
               planMap[p.connectionId] = { dimensions: p.dimensions, source: p.source };
           }
