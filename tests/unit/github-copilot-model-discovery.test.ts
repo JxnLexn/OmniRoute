@@ -533,3 +533,45 @@ test("gemini-4-neon resolves to 1M context window in specs, capabilities, and co
     specific: true,
   });
 });
+
+test("Copilot catalogs prefer data even when empty and retain distinct fallback IDs", () => {
+  const models = [
+    null,
+    [],
+    { model: "public-model", name: "enterprise-model" },
+    { model: "public-model", name: "enterprise-model" },
+  ];
+  for (const parse of [parseGitHubCopilotModels, parseGheCopilotModels]) {
+    assert.deepEqual(parse({ data: [], models }), []);
+    assert.deepEqual(
+      parse({ data: [{ id: "preferred" }], models }).map((row) => row.id),
+      ["preferred"]
+    );
+    assert.deepEqual(parse({ data: null, models: "invalid" }), []);
+  }
+  const fallback = { data: {}, models };
+  assert.deepEqual(
+    parseGitHubCopilotModels(fallback).map((row) => row.id),
+    ["public-model"]
+  );
+  assert.deepEqual(
+    parseGheCopilotModels(fallback).map((row) => row.id),
+    ["enterprise-model"]
+  );
+});
+
+test("Copilot deduplicates accepted rows without reserving a filtered ID", () => {
+  const data = [
+    { id: "fixture", name: "Hidden", model_picker_enabled: false },
+    { id: "fixture", name: "Visible" },
+    { id: "fixture", name: "Later" },
+  ];
+  assert.deepEqual(
+    parseGitHubCopilotModels({ data }).map((row) => row.name),
+    ["Visible"]
+  );
+  assert.deepEqual(
+    parseGheCopilotModels({ data }).map((row) => row.name),
+    ["Hidden"]
+  );
+});

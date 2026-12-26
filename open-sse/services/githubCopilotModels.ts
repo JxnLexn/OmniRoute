@@ -229,6 +229,31 @@ function isRoutableChatModel(item: RawRecord): boolean {
   return !(id.includes("embedding") || id === "gpt-41-copilot");
 }
 
+function parseCopilotCatalog(
+  data: unknown,
+  fallbackId: "model" | "name",
+  toModel: (item: RawRecord, id: string) => GitHubCopilotModel | null
+): GitHubCopilotModel[] {
+  const payload = asRecord(data);
+  const items: unknown[] = Array.isArray(payload.data)
+    ? payload.data
+    : Array.isArray(payload.models)
+      ? payload.models
+      : [];
+  const seen = new Set<string>();
+  const models: GitHubCopilotModel[] = [];
+  for (const value of items) {
+    const item = asRecord(value);
+    const id = toNonEmptyString(item.id) || toNonEmptyString(item[fallbackId]);
+    if (!id || seen.has(id)) continue;
+    const model = toModel(item, id);
+    if (!model) continue;
+    seen.add(id);
+    models.push(model);
+  }
+  return models;
+}
+
 /**
  * Parse a Copilot `/models` response into managed chat-model rows. Keeps every
  * entitled CHAT model in the live response (capability-driven filtering) and
@@ -237,34 +262,18 @@ function isRoutableChatModel(item: RawRecord): boolean {
  * excluded even while upstream continues returning them during the transition.
  */
 export function parseGitHubCopilotModels(data: unknown): GitHubCopilotModel[] {
-  const payload = asRecord(data);
-  const items = Array.isArray(payload.data)
-    ? (payload.data as unknown[])
-    : Array.isArray(payload.models)
-      ? (payload.models as unknown[])
-      : [];
-
-  const seen = new Set<string>();
-  const models: GitHubCopilotModel[] = [];
-
-  for (const value of items) {
-    const item = asRecord(value);
-    const id = toNonEmptyString(item.id) || toNonEmptyString(item.model);
-    if (!id || seen.has(id)) continue;
-    if (isRetiredGitHubCopilotModelId("github", id)) continue;
-    if (!isRoutableChatModel(item)) continue;
-    seen.add(id);
+  return parseCopilotCatalog(data, "model", (item, id) => {
+    if (isRetiredGitHubCopilotModelId("github", id)) return null;
+    if (!isRoutableChatModel(item)) return null;
     const name = toNonEmptyString(item.name) || toNonEmptyString(item.display_name) || id;
-    models.push({
+    return {
       id,
       name,
       owned_by: "github",
       ...getEndpointMetadata(item, id),
       ...getCapabilityMetadata(item),
-    });
-  }
-
-  return models;
+    };
+  });
 }
 
 export type FetchGitHubCopilotModelsOptions = {
@@ -416,44 +425,20 @@ export async function fetchGitHubCopilotModels(
  * every id in the live response is kept. Both response shapes are parsed so a
  * legacy connection that still points at the proxy host keeps working.
  */
-function asGheRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
 export function parseGheCopilotModels(data: unknown): GitHubCopilotModel[] {
-  const payload = asGheRecord(data);
-  // api host → { data: [{ id }] }; proxy host → { models: [{ name }] }.
-  const items = Array.isArray(payload.data)
-    ? (payload.data as unknown[])
-    : Array.isArray(payload.models)
-      ? (payload.models as unknown[])
-      : [];
-
-  const seen = new Set<string>();
-  const models: GitHubCopilotModel[] = [];
-
-  for (const value of items) {
-    const item = asGheRecord(value);
-    // api host uses `id`; proxy host uses `name` as the model id.
-    const id = toNonEmptyString(item.id) || toNonEmptyString(item.name);
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
+  return parseCopilotCatalog(data, "name", (item, id) => {
     const name =
       toNonEmptyString(item.name) ||
       toNonEmptyString(item.display_name) ||
       toNonEmptyString(item.label) ||
       id;
-    models.push({
+    return {
       id,
       name,
       owned_by: toNonEmptyString(item.vendor || item.provider) || "ghe-copilot",
       ...getCapabilityMetadata(item),
-    });
-  }
-
-  return models;
+    };
+  });
 }
 
 export type FetchGheCopilotModelsOptions = {
