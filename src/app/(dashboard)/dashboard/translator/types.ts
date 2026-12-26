@@ -66,14 +66,3 @@ export interface AdvancedAccordionProps {
   // Caller can be notified when the open state changes (for URL sync).
   onOpenChange?: (open: boolean) => void;
 }
-
-// Templates returned by getExampleTemplates(t) — mirrors the shape from exampleTemplates.tsx.
-// exampleTemplates.tsx does not export this type, so define it inline here.
-// DO NOT duplicate the data — import only getExampleTemplates/FORMAT_META/FORMAT_OPTIONS from the module.
-export interface ExampleTemplate {
-  id: string;
-  name: string;
-  icon: string;
-  description: string;
-  formats: Partial<Record<FormatId, Record<string, unknown>>>;
-}
