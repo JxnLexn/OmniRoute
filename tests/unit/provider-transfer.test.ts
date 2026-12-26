@@ -414,3 +414,23 @@ test("export route requires the explicit acknowledgment and a long passphrase", 
   assertNoSecrets(importedText, "the import response");
   assert.equal((JSON.parse(importedText) as Json).deletions, 0);
 });
+
+test("planner skips retired providers and legacy aliases across all retirement lists", () => {
+  const ids = ["microsoft-designer-web", " MSDESIGNER ", "qwen-web", "QW", "cgpt-web"];
+  const plan = transfer.planProviderTransfer(
+    {
+      providerNodes: [],
+      providerConnections: ids.map((provider) => ({
+        sourceId: provider,
+        provider,
+        authType: "apikey",
+      })),
+    },
+    { nodes: [], connections: [] }
+  );
+  assert.equal(plan.providerConnections.length, ids.length);
+  for (const item of plan.providerConnections) {
+    assert.equal(item.status, "unsupported");
+    assert.deepEqual(item.actions, ["skip"]);
+  }
+});

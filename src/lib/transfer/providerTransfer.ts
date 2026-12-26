@@ -31,9 +31,7 @@ import {
 } from "@/lib/db/providers";
 import { isWebCookieProviderId, webSessionCredentialKey } from "@/lib/db/webSessionDedup";
 import { resolveStaticProviderCatalogEntry } from "@/lib/providers/catalog";
-import { isCommonChatGptWebRetiredProviderId } from "@/shared/constants/chatgptWebRetirement";
-import { isMicrosoftDesignerWebRetiredProviderId } from "@/shared/constants/designerWebRetirement";
-import { isRuntimeRetiredProviderId } from "@/shared/constants/providerRetirement";
+import { isRetiredProviderId } from "@/shared/constants/retiredProviderIds";
 import {
   isAnthropicCompatibleProvider,
   isClaudeCodeCompatibleProvider,
@@ -246,16 +244,8 @@ function needsProviderNode(provider: string): boolean {
   );
 }
 
-function isRetiredProvider(provider: string): boolean {
-  return (
-    isRuntimeRetiredProviderId(provider) ||
-    isCommonChatGptWebRetiredProviderId(provider) ||
-    isMicrosoftDesignerWebRetiredProviderId(provider)
-  );
-}
-
 function isTransferableProvider(provider: string, availableNodeIds: Set<string>): boolean {
-  if (isRetiredProvider(provider)) return false;
+  if (isRetiredProviderId(provider)) return false;
   if (needsProviderNode(provider)) return availableNodeIds.has(provider);
   return resolveStaticProviderCatalogEntry(provider) !== null;
 }

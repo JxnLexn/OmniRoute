@@ -34,8 +34,7 @@ import { extractSessionAffinityKey, getProviderCredentials } from "@/sse/service
 // share this file's existing auth import instead of each adding an open-sse → src edge
 // (boundary ratchet, quality-baseline.json).
 export { getProviderCredentials };
-import { isMicrosoftDesignerWebRetiredProviderId } from "@/shared/constants/designerWebRetirement";
-import { isRuntimeRetiredProviderId } from "@/shared/constants/providerRetirement";
+import { isRetiredProviderId } from "@/shared/constants/retiredProviderIds";
 import { isCommonChatGptWebRetiredProviderId } from "@/shared/constants/chatgptWebRetirement";
 import { filterChatSelectableModels } from "../modelEndpointPolicy.ts";
 import { DEFAULT_INTENT_CONFIG, type IntentClassifierConfig } from "../intentClassifier.ts";
@@ -684,7 +683,7 @@ export async function expandAutoComboCandidatePool(
             (p): p is string =>
               typeof p === "string" &&
               p.length > 0 &&
-              !isRetiredAutoProviderId(p) &&
+              !isRetiredProviderId(p) &&
               !getRegistryEntry(p)?.manualRoutingOnly
           )
           .map(canonicalAutoComboProviderId)
@@ -760,14 +759,6 @@ function resolveLocalAutoConfig(combo: AutoComboLike): Record<string, unknown> {
   );
 }
 
-function isRetiredAutoProviderId(providerId: unknown): boolean {
-  return (
-    isMicrosoftDesignerWebRetiredProviderId(providerId) ||
-    isRuntimeRetiredProviderId(providerId) ||
-    isCommonChatGptWebRetiredProviderId(providerId)
-  );
-}
-
 /**
  * Resolve the active connections an API key may use, grouped by provider.
  * Returns `null` when the lookup fails: authorization scope is not a
@@ -783,7 +774,7 @@ async function loadPermittedConnectionsByProvider(
       isActive: true,
     })) as Array<Record<string, unknown>>;
     const permitted = permittedActiveConnections(allConnections, connectionScope).filter(
-      (connection) => !isRetiredAutoProviderId(connection.provider)
+      (connection) => !isRetiredProviderId(connection.provider)
     );
     return groupConnectionsByProvider(permitted);
   } catch (error) {
@@ -900,7 +891,7 @@ async function expandRestrictedAutoComboCandidatePool(
   if (!connectionsByProvider) return [];
 
   const nonRetiredTargets = eligibleTargets.filter(
-    (target) => !isRetiredAutoProviderId(target.providerId || target.provider)
+    (target) => !isRetiredProviderId(target.providerId || target.provider)
   );
   const scopedTargets = expandTargetsWithinConnectionScope(
     nonRetiredTargets,
