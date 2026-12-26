@@ -4,6 +4,7 @@ import {
   mistralVibeUserAgent,
 } from "../../../mistralVibe.ts";
 import type { RegistryEntry } from "../../shared.ts";
+import { createSharedMistralModels } from "../mistral/sharedModels.ts";
 
 /**
  * Mistral Vibe CLI — a Vibe *plan* key (console.mistral.ai → Code → Vibe CLI)
@@ -61,45 +62,6 @@ export const mistralVibeProvider: RegistryEntry = {
       supportsVision: true,
       toolCalling: true,
     },
-    {
-      id: "mistral-medium-3-5",
-      name: "Mistral Medium 3.5",
-      contextLength: 262144,
-      supportsVision: true,
-      toolCalling: true,
-      supportsReasoning: true,
-    },
-    {
-      id: "mistral-small-latest",
-      name: "Mistral Small 4",
-      contextLength: 262144,
-      supportsVision: true,
-      toolCalling: true,
-      supportsReasoning: true,
-    },
-    {
-      id: "codestral-latest",
-      name: "Codestral",
-      contextLength: 131072,
-      toolCalling: true,
-    },
-    {
-      id: "ministral-14b-latest",
-      name: "Ministral 3 14B",
-      contextLength: 262144,
-      toolCalling: true,
-    },
-    {
-      id: "ministral-8b-latest",
-      name: "Ministral 3 8B",
-      contextLength: 262144,
-      toolCalling: true,
-    },
-    {
-      id: "ministral-3b-latest",
-      name: "Ministral 3 3B",
-      contextLength: 262144,
-      toolCalling: true,
-    },
+    ...createSharedMistralModels(),
   ],
 };
