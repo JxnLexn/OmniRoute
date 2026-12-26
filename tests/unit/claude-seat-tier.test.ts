@@ -143,3 +143,21 @@ test("quota plan prefers the seat's tier over the org's base tier", () => {
   );
   assert.equal(quota?.plan, "default_claude_max_5x");
 });
+
+test("usage resolves the first meaningful response plan before seat metadata", async () => {
+  const cases = [
+    { tier: " Pro ", plan: "Max", expected: "Pro" },
+    { tier: "unknown", plan: " Max ", expected: "Max" },
+    { tier: 42, plan: "Claude Code", expected: "Team" },
+  ];
+  for (const [index, { tier, plan, expected }] of cases.entries()) {
+    globalThis.fetch = async (input) =>
+      String(input).includes("bootstrap")
+        ? json(seatedBootstrap)
+        : json({ tier, plan, subscription_type: "Team", extra_usage: { is_enabled: false } });
+    const usage = await getClaudeUsage("unit-plan-priority-" + index);
+    assert.equal(usage.plan, expected);
+    assert.deepEqual(usage.extraUsage, { is_enabled: false });
+    assert.equal(Object.hasOwn(usage, "quotasComplete"), false);
+  }
+});

@@ -366,6 +366,32 @@ function getClaudeUsageFromEndpoint(
   return request;
 }
 
+function buildClaudeUsageResult(
+  data: Record<string, unknown>,
+  { quotas, modelQuotas }: NormalizedClaudeUsageQuotas,
+  bootstrap: ClaudeBootstrap | null
+): ClaudeUsageResult {
+  const plan =
+    getClaudePlanLabel(
+      typeof data.tier === "string" ? data.tier : null,
+      typeof data.plan === "string" ? data.plan : null,
+      typeof data.subscription_type === "string" ? data.subscription_type : null,
+      // A Team seat's own tier (e.g. max_5x) before the org's base tier (raven).
+      bootstrap?.user_rate_limit_tier,
+      bootstrap?.organization_rate_limit_tier
+    ) ?? undefined;
+
+  return {
+    ...(plan ? { plan } : {}),
+    quotas,
+    modelQuotas,
+    // The adapter alone knows the wire format: see isCompleteUsageReading.
+    ...(claudeUsageWindowsComplete(data) ? { quotasComplete: true } : {}),
+    extraUsage: data.extra_usage ?? null,
+    bootstrap,
+  };
+}
+
 async function fetchClaudeUsage(
   accessToken: string,
   key: string,
@@ -415,28 +441,8 @@ async function fetchClaudeUsage(
 
     if (oauthResponse.ok) {
       const data = toRecord(await oauthResponse.json());
-      const { quotas, modelQuotas } = normalizeClaudeUsageQuotas(data);
-
-      const bootstrap = await bootstrapPromise;
-      const plan =
-        getClaudePlanLabel(
-          typeof data.tier === "string" ? data.tier : null,
-          typeof data.plan === "string" ? data.plan : null,
-          typeof data.subscription_type === "string" ? data.subscription_type : null,
-          // A Team seat's own tier (e.g. max_5x) before the org's base tier (raven).
-          bootstrap?.user_rate_limit_tier,
-          bootstrap?.organization_rate_limit_tier
-        ) ?? undefined;
-
-      const value: ClaudeUsageResult = {
-        ...(plan ? { plan } : {}),
-        quotas,
-        modelQuotas,
-        // The adapter alone knows the wire format: see isCompleteUsageReading.
-        ...(claudeUsageWindowsComplete(data) ? { quotasComplete: true } : {}),
-        extraUsage: data.extra_usage ?? null,
-        bootstrap,
-      };
+      const normalized = normalizeClaudeUsageQuotas(data);
+      const value = buildClaudeUsageResult(data, normalized, await bootstrapPromise);
       lastSuccessfulUsage.set(key, { value, fetchedAt: Date.now() });
       return value;
     }
