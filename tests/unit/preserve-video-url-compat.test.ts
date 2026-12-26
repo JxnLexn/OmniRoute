@@ -1,4 +1,4 @@
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import { deepEqual, equal, ok } from "node:assert/strict";
 
 describe("getModelPreserveVideoUrl", () => {
@@ -118,4 +118,28 @@ describe("getModelPreserveVideoUrl", () => {
     // Valid protocol keys are 'openai', 'openai-responses', 'claude'
     equal(result.openai?.preserveVideoUrl, true);
   });
+});
+
+it("prefers an explicit false protocol setting and falls back to the model for other protocols", async () => {
+  const { mergeModelCompatOverride, removeModelCompatOverride } =
+    await import("@/lib/db/models/compat");
+  const { getModelPreserveVideoUrl } = await import("@/lib/db/models/modelPreserveVideoUrl");
+  const provider = "test-video-preference";
+  const model = "video-model";
+  try {
+    mergeModelCompatOverride(provider, model, {
+      preserveVideoUrl: true,
+      compatByProtocol: { openai: { preserveVideoUrl: false } },
+    });
+    equal(getModelPreserveVideoUrl(provider, model, "openai"), false);
+    equal(getModelPreserveVideoUrl(provider, model, "claude"), true);
+    equal(getModelPreserveVideoUrl(provider, model, "unknown"), true);
+  } finally {
+    removeModelCompatOverride(provider, model);
+  }
+});
+
+after(async () => {
+  const { resetDbInstance } = await import("@/lib/db/core");
+  resetDbInstance();
 });
