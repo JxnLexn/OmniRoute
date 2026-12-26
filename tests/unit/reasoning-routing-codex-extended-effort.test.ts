@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { ReasoningRoutingRuleInput } from "../../src/lib/db/reasoningRoutingRules.ts";
 import { cleanupTempDataDir } from "../_setup/tempDataDir.ts";
 
 // Reasoning-routing rules decided which Codex models accept `max` / `ultra` with a
@@ -36,7 +37,7 @@ function resetStorage() {
 function forcedRule(
   targetEffort: "max" | "ultra",
   target: { targetKind: "model" | "combo"; targetModel?: string; targetComboId?: string }
-): rulesDb.ReasoningRoutingRuleInput {
+): ReasoningRoutingRuleInput {
   return {
     name: `force ${targetEffort}`,
     description: "",
@@ -60,7 +61,7 @@ function forcedRule(
   };
 }
 
-async function decide(rule: rulesDb.ReasoningRoutingRuleInput) {
+async function decide(rule: ReasoningRoutingRuleInput) {
   await rulesDb.createReasoningRoutingRule(rule);
   const decision = await policy.resolveReasoningRoutingRule({
     sourceModel: "reasoning-source",
@@ -174,4 +175,14 @@ test("model helpers match whole Codex model ids", () => {
   assert.equal(codexModelFamilySupportsExtendedEffort("openai/gpt-6-astra", "max"), false);
   assert.equal(codexModelFamilySupportsExtendedEffort("cx/gpt-5.6-luna", "ultra"), false);
   assert.equal(codexModelFamilySupportsExtendedEffort("", "max"), false);
+});
+
+test("extended effort falls back to the model family under an unregistered provider", async () => {
+  const decision = await decide(
+    forcedRule("ultra", {
+      targetKind: "model",
+      targetModel: "unregistered-effort-fixture/gpt-6-astra",
+    })
+  );
+  assert.equal(decision.capability, "supported");
 });
