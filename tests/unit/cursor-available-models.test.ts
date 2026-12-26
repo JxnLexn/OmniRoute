@@ -169,3 +169,38 @@ describe("ensureCursorAutoCatalogEntry + resolveRequestedModel", () => {
     });
   });
 });
+
+it("selects the first usable effort parameter and deduplicates values across naming styles", () => {
+  const models = normalizeCursorAvailableModelsPayload({
+    models: [
+      {
+        name: "sample-model",
+        parameterDefinitions: [
+          {
+            id: "effort",
+            parameterType: {
+              enumParameter: {
+                values: [{ value: "max", blockedByAdminAllowlist: true }, { value: " " }],
+              },
+            },
+          },
+          {
+            id: "reasoning",
+            parameter_type: {
+              enum_parameter: {
+                values: [{ value: " high " }, { value: "none", blocked_by_admin_allowlist: true }],
+              },
+            },
+          },
+          {
+            id: "reasoning_effort",
+            parameterType: { enumParameter: { values: [{ value: "high" }, { value: "low" }] } },
+          },
+        ],
+      },
+    ],
+  });
+  const model = models.find((entry) => entry.id === "sample-model");
+  assert.equal(model?.effortParameterId, "reasoning");
+  assert.deepEqual(model?.supportedThinkingEfforts, ["high", "low"]);
+});

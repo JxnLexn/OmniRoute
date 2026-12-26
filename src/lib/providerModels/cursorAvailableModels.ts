@@ -83,6 +83,20 @@ const CURSOR_EFFORT_PARAMETER_IDS: ReadonlySet<string> = new Set([
   "reasoning_effort",
 ]);
 
+function cursorEffortValue(item: unknown): string | undefined {
+  const option = asRecord(item);
+  if (option?.blockedByAdminAllowlist === true || option?.blocked_by_admin_allowlist === true) {
+    return undefined;
+  }
+  return typeof option?.value === "string" ? option.value.trim() : undefined;
+}
+
+function cursorEnumValues(definition: Record<string, unknown>): unknown[] {
+  const parameterType = asRecord(definition.parameterType ?? definition.parameter_type);
+  const enumerated = asRecord(parameterType?.enumParameter ?? parameterType?.enum_parameter);
+  return Array.isArray(enumerated?.values) ? enumerated.values : [];
+}
+
 // Cursor names the effort control per model (Claude Opus 5.5: `effort`, GPT: `reasoning`,
 // Claude Sonnet 5.5 and Grok 4.7: `reasoning_effort`) and rejects the wrong id.
 function cursorEffortParameter(
@@ -97,16 +111,10 @@ function cursorEffortParameter(
     if (typeof definition?.id !== "string" || !CURSOR_EFFORT_PARAMETER_IDS.has(definition.id)) {
       continue;
     }
-    const parameterType = asRecord(definition.parameterType ?? definition.parameter_type);
-    const enumerated = asRecord(parameterType?.enumParameter ?? parameterType?.enum_parameter);
-    if (!Array.isArray(enumerated?.values)) continue;
-    for (const item of enumerated.values) {
-      const option = asRecord(item);
-      if (option?.blockedByAdminAllowlist === true || option?.blocked_by_admin_allowlist === true) {
-        continue;
-      }
-      if (typeof option?.value === "string" && option.value.trim()) {
-        efforts.add(option.value.trim());
+    for (const item of cursorEnumValues(definition)) {
+      const effort = cursorEffortValue(item);
+      if (effort) {
+        efforts.add(effort);
         parameterId ??= definition.id;
       }
     }
