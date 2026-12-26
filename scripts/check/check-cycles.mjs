@@ -298,6 +298,27 @@ export function extractImportSpecifiers(fileContents, fileName = "module.ts") {
 // ---------------------------------------------------------------------------
 
 /**
+ * @param {string} current
+ * @param {import("node:fs").Dirent[]} entries
+ * @param {string[]} stack
+ * @param {string[]} files
+ */
+function collectSourceEntries(current, entries, stack, files) {
+  for (const entry of entries) {
+    const fullPath = path.join(current, entry.name);
+
+    if (entry.isDirectory()) {
+      if (!IGNORED_DIRS.has(entry.name)) stack.push(fullPath);
+      continue;
+    }
+
+    // `.d.ts` files are ambient declarations, not modules in the graph.
+    if (entry.name.endsWith(".d.ts")) continue;
+    if (SOURCE_EXTENSIONS.includes(path.extname(entry.name))) files.push(path.resolve(fullPath));
+  }
+}
+
+/**
  * Recursively list source files under `rootDir`, skipping vendored/build dirs.
  *
  * @param {string} absRoot
@@ -318,18 +339,7 @@ export function listSourceFiles(absRoot) {
       continue;
     }
 
-    for (const entry of entries) {
-      const fullPath = path.join(current, entry.name);
-
-      if (entry.isDirectory()) {
-        if (!IGNORED_DIRS.has(entry.name)) stack.push(fullPath);
-        continue;
-      }
-
-      // `.d.ts` files are ambient declarations, not modules in the graph.
-      if (entry.name.endsWith(".d.ts")) continue;
-      if (SOURCE_EXTENSIONS.includes(path.extname(entry.name))) files.push(path.resolve(fullPath));
-    }
+    collectSourceEntries(current, entries, stack, files);
   }
 
   return files;

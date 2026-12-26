@@ -476,3 +476,22 @@ test("G-02: the cycles ceiling is not above the cycles the gate actually finds",
     `found ${cycles.length} cycles but the ceiling is ${ceiling} — the gate would block the whole queue`
   );
 });
+
+test("listSourceFiles visits source-like directories but skips declarations and build output", async () => {
+  const { listSourceFiles } = (await import(pathToFileURL(SCRIPT).href)) as {
+    listSourceFiles(root: string): string[];
+  };
+  withTree((root) => {
+    writeFile(root, "src/main.ts", "");
+    writeFile(root, "src/module.ts/index.mjs", "");
+    writeFile(root, "src/module.ts/types.d.ts", "");
+    writeFile(root, "src/module.ts/build/generated.js", "");
+    writeFile(root, "src/readme.md", "");
+
+    assert.deepEqual(listSourceFiles(join(root, "src")), [
+      join(root, "src/main.ts"),
+      join(root, "src/module.ts/index.mjs"),
+    ]);
+    assert.deepEqual(listSourceFiles(join(root, "missing")), []);
+  });
+});
