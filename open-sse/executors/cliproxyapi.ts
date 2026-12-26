@@ -33,6 +33,7 @@ import {
 } from "../services/learnedReasoningEffortCaps.ts";
 import { cloakThirdPartyToolNames } from "../services/claudeCodeToolRemapper.ts";
 import { sanitizeClaudeToolSchemas } from "../translator/helpers/schemaCoercion.ts";
+import { isAnthropicShape, selectEmbeddedChatEndpoint } from "./embeddedChatEndpoint.ts";
 
 const DEFAULT_PORT = 8317;
 const DEFAULT_HOST = "127.0.0.1";
@@ -240,59 +241,8 @@ export class CliproxyapiExecutor extends BaseExecutor {
     _credentials: ProviderCredentials | null = null
   ): string {
     // Default endpoint when called without body context (kept for back-compat).
-    // execute() picks the right endpoint from the body shape; see selectEndpoint().
+    // execute() picks the right endpoint from the body shape; see selectEmbeddedChatEndpoint().
     return `${this.upstreamBaseUrl}/v1/chat/completions`;
-  }
-
-  /**
-   * Returns true when the body matches the Anthropic Messages wire shape.
-   *
-   * chatCore detects target=claude when the request comes from a Claude-source
-   * client (`/v1/messages`, Anthropic-version header, claude/* model). In that
-   * case no openai translation is applied and the executor sees the original
-   * Anthropic body: top-level `system` as an array of content blocks, and
-   * `messages[].content` as arrays. Routing those bodies to CPA's
-   * /v1/chat/completions causes CPA to emit OpenAI-style SSE chunks, which
-   * Anthropic SDK clients (Capy, claude-cli, etc.) cannot parse — the result
-   * looks like a 200 server-side with "0 chunks received" client-side.
-   *
-   * CPA exposes /v1/messages natively (claude executor with uTLS spoof,
-   * billing header, CCH signing, etc.) and emits proper Anthropic SSE:
-   * `event: message_start`, `content_block_delta`, etc.
-   */
-  private isAnthropicShape(body: unknown): boolean {
-    if (!body || typeof body !== "object") return false;
-    const b = body as Record<string, unknown>;
-    // Strong signal: top-level `system` field is unique to the Anthropic
-    // Messages API. OpenAI Chat Completions encodes system as a role:"system"
-    // entry inside messages[], not at body level. Accept both string and
-    // array-of-content-blocks forms (Anthropic supports both per the docs).
-    if (b.system !== undefined) return true;
-    // Strong signal: top-level `thinking` field is Anthropic-only. OpenAI
-    // uses `reasoning` / `reasoning_effort`. Even adaptive/raw Capy shapes
-    // emit thinking, so this catches minimal Capy bodies (string content,
-    // no system block) that would otherwise miss the messages[0].content
-    // array check below.
-    if (b.thinking !== undefined) return true;
-    // Strong signal: top-level `metadata.user_id` is the CC wire-image
-    // identifier; OpenAI request bodies don't carry it.
-    if (
-      b.metadata &&
-      typeof b.metadata === "object" &&
-      (b.metadata as Record<string, unknown>).user_id !== undefined
-    )
-      return true;
-    // Strong signal: messages[0].content is an array of Anthropic content blocks
-    const msgs = b.messages;
-    if (Array.isArray(msgs) && msgs.length > 0) {
-      const first = msgs[0] as Record<string, unknown>;
-      if (Array.isArray(first?.content)) return true;
-    }
-    return false;
-  }
-
-  private selectEndpoint(body: unknown): string {
-    return this.isAnthropicShape(body) ? "/v1/messages" : "/v1/chat/completions";
   }
 
   buildHeaders(credentials: ProviderCredentials | null, stream = true): Record<string, string> {
@@ -337,7 +287,7 @@ export class CliproxyapiExecutor extends BaseExecutor {
     //
     // Mirrors the runtime "Patch I2/I4" effect previously applied via patch.mjs.
     // Strips are no-op when fields are absent (OpenAI-shape passthrough).
-    if (this.isAnthropicShape(transformed)) {
+    if (isAnthropicShape(transformed)) {
       delete transformed.output_config;
       delete transformed.context_management;
       delete transformed.client_info;
@@ -427,7 +377,7 @@ export class CliproxyapiExecutor extends BaseExecutor {
     // Resolve URL dynamically so settings table cliproxyapi_url is respected.
     // Uses 60s cache to avoid DB reads on every request.
     const baseUrl = await resolveCliproxyapiBaseUrl();
-    const endpoint = this.selectEndpoint(input.body);
+    const endpoint = selectEmbeddedChatEndpoint(input.body);
     const url = `${baseUrl}${endpoint}`;
     const shape = endpoint === "/v1/messages" ? "anthropic" : "openai";
     const headers = this.buildHeaders(input.credentials, input.stream);

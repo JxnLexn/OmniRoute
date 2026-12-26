@@ -33,6 +33,7 @@ import {
 import { stripInternalBodyFields } from "../config/cliFingerprints.ts";
 import { HTTP_STATUS, FETCH_TIMEOUT_MS } from "../config/constants.ts";
 import { getProviderPluginManifestHeader } from "../config/providerPluginManifestUrl.ts";
+import { selectEmbeddedChatEndpoint } from "./embeddedChatEndpoint.ts";
 
 const DEFAULT_PORT = 3456;
 const DEFAULT_HOST = "127.0.0.1";
@@ -134,45 +135,8 @@ export class DarioExecutor extends BaseExecutor {
     _credentials: ProviderCredentials | null = null
   ): string {
     // Default endpoint when called without body context (kept for back-compat).
-    // execute() picks the right endpoint from the body shape; see selectEndpoint().
+    // execute() picks the right endpoint from the body shape; see selectEmbeddedChatEndpoint().
     return `${this.upstreamBaseUrl}/v1/chat/completions`;
-  }
-
-  /**
-   * Returns true when the body matches the Anthropic Messages wire shape.
-   * Same detection heuristics as CliproxyapiExecutor.isAnthropicShape: an
-   * Anthropic-source client (`/v1/messages`, anthropic-version header, claude/*
-   * model) is not openai-translated by chatCore, so the executor sees the
-   * original Anthropic body. Dario exposes both `/v1/messages` (Anthropic SSE)
-   * and `/v1/chat/completions` (OpenAI SSE) on the same port with the shape
-   * auto-detected — route to the matching one so Anthropic-SDK clients get
-   * proper `event: message_start` / `content_block_delta` frames.
-   */
-  private isAnthropicShape(body: unknown): boolean {
-    if (!body || typeof body !== "object") return false;
-    const b = body as Record<string, unknown>;
-    // Top-level `system` is unique to the Anthropic Messages API.
-    if (b.system !== undefined) return true;
-    // Top-level `thinking` is Anthropic-only (OpenAI uses reasoning*).
-    if (b.thinking !== undefined) return true;
-    // metadata.user_id is the CC wire-image identifier; OpenAI bodies lack it.
-    if (
-      b.metadata &&
-      typeof b.metadata === "object" &&
-      (b.metadata as Record<string, unknown>).user_id !== undefined
-    )
-      return true;
-    // messages[0].content as an array of Anthropic content blocks.
-    const msgs = b.messages;
-    if (Array.isArray(msgs) && msgs.length > 0) {
-      const first = msgs[0] as Record<string, unknown>;
-      if (Array.isArray(first?.content)) return true;
-    }
-    return false;
-  }
-
-  private selectEndpoint(body: unknown): string {
-    return this.isAnthropicShape(body) ? "/v1/messages" : "/v1/chat/completions";
   }
 
   buildHeaders(credentials: ProviderCredentials | null, stream = true): Record<string, string> {
@@ -224,7 +188,7 @@ export class DarioExecutor extends BaseExecutor {
     // Resolve URL dynamically so settings table dario_url is respected.
     // Uses 60s cache to avoid DB reads on every request.
     const baseUrl = await resolveDarioBaseUrl();
-    const endpoint = this.selectEndpoint(input.body);
+    const endpoint = selectEmbeddedChatEndpoint(input.body);
     const url = `${baseUrl}${endpoint}`;
     const shape = endpoint === "/v1/messages" ? "anthropic" : "openai";
     const headers = this.buildHeaders(input.credentials, input.stream);
