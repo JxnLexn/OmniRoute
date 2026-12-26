@@ -167,14 +167,157 @@ function normalizeAdditionalTools(input: unknown): void {
   }
 }
 
+type CodexToolOptions = {
+  dropImageGeneration?: boolean;
+  preserveCustomTools?: boolean;
+  defaultFunctionStrict?: boolean;
+  preserveWebSearchPreviewVersion?: boolean;
+};
+
+function normalizeNamespaceTools(tool: JsonRecord, validToolNames: Set<string>) {
+  if (!Array.isArray(tool.tools)) return;
+  for (const subTool of tool.tools) {
+    if (!isPlainObject(subTool)) continue;
+    const name = typeof subTool.name === "string" ? subTool.name.trim().slice(0, 128) : "";
+    if (name) validToolNames.add(name);
+    if (isPlainObject(subTool.parameters)) {
+      subTool.parameters = coerceSchemaValueShapes(subTool.parameters, CODEX_SCHEMA_VALUE_OPTIONS);
+    }
+  }
+}
+
+function keepHostedTool(
+  tool: JsonRecord,
+  toolType: string,
+  hostedToolTypes: ReadonlySet<string>,
+  options?: CodexToolOptions
+): boolean {
+  const hasFunctionObject = tool.function && typeof tool.function === "object";
+  const hasName = typeof tool.name === "string";
+  if (!toolType || hasFunctionObject || hasName) {
+    return false;
+  }
+  if (toolType === "video_read") {
+    return tool.execution === "server" || tool.execution === "client";
+  }
+  if (hostedToolTypes.has(toolType)) {
+    // #2980: drop the CLI-injected image_generation tool for free-plan
+    // accounts, which can't run it server-side (upstream 400 otherwise).
+    if (toolType === "image_generation" && options?.dropImageGeneration === true) {
+      return false;
+    }
+    return true;
+  }
+  console.debug(`[Codex] dropping unknown hosted tool type: ${toolType}`);
+  return false;
+}
+
+function functionToolName(tool: JsonRecord): string {
+  const rawName =
+    typeof tool.name === "string"
+      ? tool.name
+      : tool.function &&
+          typeof tool.function === "object" &&
+          !Array.isArray(tool.function) &&
+          typeof (tool.function as Record<string, unknown>).name === "string"
+        ? ((tool.function as Record<string, unknown>).name as string)
+        : "";
+  return rawName.trim();
+}
+
+function functionToolParameters(tool: JsonRecord, functionObject: JsonRecord | null) {
+  const parameters =
+    tool.parameters && typeof tool.parameters === "object" && !Array.isArray(tool.parameters)
+      ? tool.parameters
+      : functionObject?.parameters &&
+          typeof functionObject.parameters === "object" &&
+          !Array.isArray(functionObject.parameters)
+        ? functionObject.parameters
+        : { type: "object", properties: {} };
+  return parameters;
+}
+
+function functionToolFlags(
+  tool: JsonRecord,
+  functionObject: JsonRecord | null,
+  options?: CodexToolOptions
+) {
+  // Keep the client-declared strict (boolean or LangChain's `null` opt-out): an omitted
+  // strict means strict-normalized on Responses, so only fall back when undeclared.
+  const declaredStrict = readToolStrict(tool);
+  const strict =
+    declaredStrict !== undefined
+      ? declaredStrict
+      : typeof options?.defaultFunctionStrict === "boolean"
+        ? options.defaultFunctionStrict
+        : undefined;
+  const deferLoading =
+    typeof tool.defer_loading === "boolean"
+      ? tool.defer_loading
+      : typeof functionObject?.defer_loading === "boolean"
+        ? functionObject.defer_loading
+        : undefined;
+  return { strict, deferLoading };
+}
+
+function normalizeFunctionTool(
+  tool: JsonRecord,
+  validToolNames: Set<string>,
+  options?: CodexToolOptions
+): boolean {
+  const name = functionToolName(tool);
+  if (!name) {
+    return false;
+  }
+
+  // Codex Responses API requires function tools in flat Responses format:
+  // { type: "function", name, description, parameters }
+  // Some clients/translators send Chat Completions shape:
+  // { type: "function", function: { name, description, parameters } }
+  // which upstream rejects with "Missing required parameter: tools[0].name".
+  // Flatten the nested `function` wrapper into top-level fields (#1914).
+  const functionObject =
+    tool.function && typeof tool.function === "object" && !Array.isArray(tool.function)
+      ? (tool.function as Record<string, unknown>)
+      : null;
+  const description =
+    typeof tool.description === "string"
+      ? tool.description
+      : typeof functionObject?.description === "string"
+        ? functionObject.description
+        : "";
+  const parameters = functionToolParameters(tool, functionObject);
+  const { strict, deferLoading } = functionToolFlags(tool, functionObject, options);
+
+  // Codex/OpenAI Responses API rejects `pattern` fields using regex lookaround
+  // (e.g. `^(?=.*@).+$`) with a 400 "regex lookaround is not supported" error.
+  // Strip those before the schema reaches upstream (9router#1556).
+  // Bare type names / tuple `items` fail the Responses validator for every
+  // account ("'object' is not of type 'object', 'boolean'"), so coerce first.
+  const sanitizedParameters = normalizeOpenAIToolSchema(
+    stripRedundantOneOfConstEnum(
+      stripUnsupportedRegexPatterns(coerceSchemaValueShapes(parameters, CODEX_SCHEMA_VALUE_OPTIONS))
+    )
+  );
+
+  // Rewrite in-place to Responses format
+  for (const key of Object.keys(tool)) {
+    delete tool[key];
+  }
+  tool.type = "function";
+  tool.name = name.slice(0, 128);
+  if (description) tool.description = description;
+  tool.parameters = sanitizedParameters;
+  restoreToolStrict(tool, strict);
+  if (deferLoading !== undefined) tool.defer_loading = deferLoading;
+
+  validToolNames.add(name);
+  return true;
+}
+
 export function normalizeCodexTools(
   body: Record<string, unknown>,
-  options?: {
-    dropImageGeneration?: boolean;
-    preserveCustomTools?: boolean;
-    defaultFunctionStrict?: boolean;
-    preserveWebSearchPreviewVersion?: boolean;
-  }
+  options?: CodexToolOptions
 ): void {
   normalizeAdditionalTools(body.input);
   if (!Array.isArray(body.tools)) return;
@@ -194,21 +337,7 @@ export function normalizeCodexTools(
     // Preserve namespace tools (MCP tool groups used by Codex/OpenAI Responses API).
     // Codex API supports them natively; register sub-tool names for tool_choice validation.
     if (toolType === "namespace") {
-      if (Array.isArray(tool.tools)) {
-        for (const st of tool.tools as unknown[]) {
-          if (st && typeof st === "object" && !Array.isArray(st)) {
-            const subTool = st as Record<string, unknown>;
-            const name = typeof subTool.name === "string" ? subTool.name.trim().slice(0, 128) : "";
-            if (name) validToolNames.add(name);
-            if (isPlainObject(subTool.parameters)) {
-              subTool.parameters = coerceSchemaValueShapes(
-                subTool.parameters,
-                CODEX_SCHEMA_VALUE_OPTIONS
-              );
-            }
-          }
-        }
-      }
+      normalizeNamespaceTools(tool, validToolNames);
       return true;
     }
 
@@ -225,106 +354,9 @@ export function normalizeCodexTools(
     }
 
     if (toolType !== "function") {
-      const hasFunctionObject = tool.function && typeof tool.function === "object";
-      const hasName = typeof tool.name === "string";
-      if (!toolType || hasFunctionObject || hasName) {
-        return false;
-      }
-      if (toolType === "video_read") {
-        return tool.execution === "server" || tool.execution === "client";
-      }
-      if (hostedToolTypes.has(toolType)) {
-        // #2980: drop the CLI-injected image_generation tool for free-plan
-        // accounts, which can't run it server-side (upstream 400 otherwise).
-        if (toolType === "image_generation" && options?.dropImageGeneration === true) {
-          return false;
-        }
-        return true;
-      }
-      console.debug(`[Codex] dropping unknown hosted tool type: ${toolType}`);
-      return false;
+      return keepHostedTool(tool, toolType, hostedToolTypes, options);
     }
-
-    const rawName =
-      typeof tool.name === "string"
-        ? tool.name
-        : tool.function &&
-            typeof tool.function === "object" &&
-            !Array.isArray(tool.function) &&
-            typeof (tool.function as Record<string, unknown>).name === "string"
-          ? ((tool.function as Record<string, unknown>).name as string)
-          : "";
-    const name = rawName.trim();
-    if (!name) {
-      return false;
-    }
-
-    // Codex Responses API requires function tools in flat Responses format:
-    // { type: "function", name, description, parameters }
-    // Some clients/translators send Chat Completions shape:
-    // { type: "function", function: { name, description, parameters } }
-    // which upstream rejects with "Missing required parameter: tools[0].name".
-    // Flatten the nested `function` wrapper into top-level fields (#1914).
-    const functionObject =
-      tool.function && typeof tool.function === "object" && !Array.isArray(tool.function)
-        ? (tool.function as Record<string, unknown>)
-        : null;
-    const description =
-      typeof tool.description === "string"
-        ? tool.description
-        : typeof functionObject?.description === "string"
-          ? functionObject.description
-          : "";
-    const parameters =
-      tool.parameters && typeof tool.parameters === "object" && !Array.isArray(tool.parameters)
-        ? tool.parameters
-        : functionObject?.parameters &&
-            typeof functionObject.parameters === "object" &&
-            !Array.isArray(functionObject.parameters)
-          ? functionObject.parameters
-          : { type: "object", properties: {} };
-    // Keep the client-declared strict (boolean or LangChain's `null` opt-out): an omitted
-    // strict means strict-normalized on Responses, so only fall back when undeclared.
-    const declaredStrict = readToolStrict(tool);
-    const strict =
-      declaredStrict !== undefined
-        ? declaredStrict
-        : typeof options?.defaultFunctionStrict === "boolean"
-          ? options.defaultFunctionStrict
-          : undefined;
-    const deferLoading =
-      typeof tool.defer_loading === "boolean"
-        ? tool.defer_loading
-        : typeof functionObject?.defer_loading === "boolean"
-          ? functionObject.defer_loading
-          : undefined;
-
-    // Codex/OpenAI Responses API rejects `pattern` fields using regex lookaround
-    // (e.g. `^(?=.*@).+$`) with a 400 "regex lookaround is not supported" error.
-    // Strip those before the schema reaches upstream (9router#1556).
-    // Bare type names / tuple `items` fail the Responses validator for every
-    // account ("'object' is not of type 'object', 'boolean'"), so coerce first.
-    const sanitizedParameters = normalizeOpenAIToolSchema(
-      stripRedundantOneOfConstEnum(
-        stripUnsupportedRegexPatterns(
-          coerceSchemaValueShapes(parameters, CODEX_SCHEMA_VALUE_OPTIONS)
-        )
-      )
-    );
-
-    // Rewrite in-place to Responses format
-    for (const key of Object.keys(tool)) {
-      delete tool[key];
-    }
-    tool.type = "function";
-    tool.name = name.slice(0, 128);
-    if (description) tool.description = description;
-    tool.parameters = sanitizedParameters;
-    restoreToolStrict(tool, strict);
-    if (deferLoading !== undefined) tool.defer_loading = deferLoading;
-
-    validToolNames.add(name);
-    return true;
+    return normalizeFunctionTool(tool, validToolNames, options);
   });
 
   if (

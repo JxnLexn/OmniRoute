@@ -27,3 +27,38 @@ test("both import paths resolve to the same function", async () => {
   const viaLeaf = (await import("../../open-sse/executors/codex/tools.ts")).normalizeCodexTools;
   assert.equal(viaHost, viaLeaf);
 });
+
+test("mixed tools preserve order, object identity and explicit flat overrides", async () => {
+  const { normalizeCodexTools } = await import("../../open-sse/executors/codex/tools.ts");
+  const namespace = { type: "namespace", tools: [null, { name: " lookup " }] };
+  const custom = { type: "custom", name: " edit " };
+  const fn: Record<string, unknown> = {
+    type: "function",
+    name: " flat ",
+    strict: null,
+    defer_loading: false,
+    function: {
+      name: "nested",
+      description: "nested description",
+      strict: true,
+      defer_loading: true,
+    },
+  };
+  const choice = { type: "function", name: "lookup" };
+  const body = {
+    tools: [namespace, { type: "function", name: " " }, fn, custom],
+    tool_choice: choice,
+  };
+  normalizeCodexTools(body, { preserveCustomTools: true, defaultFunctionStrict: true });
+  assert.equal(body.tools.length, 3);
+  assert.equal(body.tools[0], namespace);
+  assert.equal(body.tools[1], fn);
+  assert.equal(body.tools[2], custom);
+  assert.equal(body.tool_choice, choice);
+  assert.equal(custom.name, "edit");
+  assert.equal(fn.name, "flat");
+  assert.equal(fn.strict, null);
+  assert.equal(fn.defer_loading, false);
+  assert.equal(fn.description, "nested description");
+  assert.equal("function" in fn, false);
+});
