@@ -11,6 +11,7 @@
 // Extracted from BaseExecutor.execute() (base.ts), like advisorRecovery.ts, for the file-size cap.
 import { readErrorBodyText } from "../../utils/error.ts";
 import { redactUrlQuerySecrets } from "../../utils/errorSanitization.ts";
+import type { ClaudeRecoveryRequest } from "./claudeRecoveryParams.ts";
 
 type Body = Record<string, unknown>;
 
@@ -147,18 +148,9 @@ export function reapplyDroppedHistory(body: unknown, dropped: Set<string>): unkn
   return next;
 }
 
-export interface HistoryRecoveryParams {
-  response: Response;
-  url: string;
-  provider: string;
-  body: unknown;
-  fetchOptions: RequestInit;
-  fetchFn: (url: string, options: RequestInit) => Promise<Response>;
-  /** Serializes (and, for Claude Code protocol, signs) the body before retrying. */
-  serializeBody: (body: unknown) => string | Promise<string>;
+export interface HistoryRecoveryParams extends ClaudeRecoveryRequest {
   /** What was already removed in this execute() (mutated). */
   dropped: Set<string>;
-  log?: { info?: (tag: string, message: string) => void } | null;
 }
 
 const isClaudeShape = (provider: string) =>

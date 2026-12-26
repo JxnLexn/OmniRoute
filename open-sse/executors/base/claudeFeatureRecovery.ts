@@ -8,6 +8,7 @@
 // Each feature is dropped at most once per execute(); `dropped` lets a re-run keep it dropped.
 import { readErrorBodyText } from "../../utils/error.ts";
 import { redactUrlQuerySecrets } from "../../utils/errorSanitization.ts";
+import type { ClaudeRecoveryRequest } from "./claudeRecoveryParams.ts";
 
 type Body = Record<string, unknown>;
 
@@ -154,20 +155,11 @@ export function reapplyDroppedClaudeFeatures(body: unknown, dropped: Set<string>
   return next;
 }
 
-export interface ClaudeFeatureRecoveryParams {
-  response: Response;
-  url: string;
-  provider: string;
-  body: unknown;
-  fetchOptions: RequestInit;
-  fetchFn: (url: string, options: RequestInit) => Promise<Response>;
-  /** Serializes (and, for Claude Code protocol, signs) the body before retrying. */
-  serializeBody: (body: unknown) => string | Promise<string>;
+export interface ClaudeFeatureRecoveryParams extends ClaudeRecoveryRequest {
   /** Features already dropped in this execute() (mutated). */
   dropped: Set<string>;
   /** The caller (a combo) owns the retry decision: the standard-speed resend is not sent. */
   skipUpstreamRetry?: boolean;
-  log?: { info?: (tag: string, message: string) => void } | null;
 }
 
 export interface ClaudeFeatureRecoveryResult {
