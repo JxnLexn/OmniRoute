@@ -53,7 +53,7 @@ function headingText(raw) {
 }
 
 /** GitHub's heading anchor (github-slugger), before the `-1`, `-2` suffix for repeats. */
-export function githubSlug(raw) {
+function githubSlug(raw) {
   return headingText(raw)
     .toLowerCase()
     .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "")
