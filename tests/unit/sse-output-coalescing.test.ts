@@ -153,7 +153,7 @@ test("SSE_FRAME_COALESCE_MS flushes the withheld terminal at EOF without the win
   assert.equal((await withTimeout(reader.read(), 2000, "close")).done, true);
 });
 
-test("the window timer flushes a batch while the upstream is idle", async () => {
+function recordingSink() {
   const enqueued: string[] = [];
   const controller = {
     enqueue: (bytes: Uint8Array) => enqueued.push(decoder.decode(bytes)),
@@ -162,12 +162,39 @@ test("the window timer flushes a batch while the upstream is idle", async () => 
   const sink = withEnv({ SSE_FRAME_COALESCE_MS: "20" }, () =>
     createSSEOutputSink(timing, { claudeClient: false })
   );
+  return { sink, controller, enqueued };
+}
+
+test("the window timer flushes a batch while the upstream is idle", async () => {
+  const { sink, controller, enqueued } = recordingSink();
   sink.forward(controller, encoder.encode("data: 1\n\n"));
   sink.forward(controller, encoder.encode("data: 2\n\n"));
   sink.forward(controller, encoder.encode("data: 3\n\n"));
   assert.deepEqual(enqueued, ["data: 1\n\n"]);
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.deepEqual(enqueued, ["data: 1\n\n", "data: 2\n\ndata: 3\n\n"]);
+});
+
+test("a full 64 KiB batch flushes immediately and the next batch gets its own window", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { sink, controller, enqueued } = recordingSink();
+  const send = (frame: string) => sink.forward(controller, encoder.encode(frame));
+  const first = "data: 1\n\n";
+  const tail = "data: 2\n\n";
+  const prefix = "data: ".padEnd(64 * 1024 - tail.length - 2, "x") + "\n\n";
+
+  send(first);
+  send(prefix);
+  t.mock.timers.tick(10);
+  assert.deepEqual(enqueued, [first]);
+  send(tail);
+  assert.deepEqual(enqueued, [first, prefix + tail]);
+
+  send("data: 3\n\n");
+  t.mock.timers.tick(19);
+  assert.equal(enqueued.length, 2, "the previous timer must not flush the new batch");
+  t.mock.timers.tick(1);
+  assert.deepEqual(enqueued, [first, prefix + tail, "data: 3\n\n"]);
 });
 
 test("a closed stream disposes the sink instead of throwing from a timer", async () => {
