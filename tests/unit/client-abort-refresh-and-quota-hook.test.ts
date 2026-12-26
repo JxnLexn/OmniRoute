@@ -888,3 +888,29 @@ for (const stream of [false, true]) {
     );
   });
 }
+
+test("runQuotaSharePreHook skips incomplete identities without finalizing the pending slot", async () => {
+  const signal = new AbortController().signal;
+  for (const [id, connectionId] of [
+    ["", "conn"],
+    ["key", ""],
+  ]) {
+    let finalized = 0;
+    const result = await runQuotaSharePreHook({
+      apiKeyInfo: { id },
+      credentials: { connectionId },
+      provider: "test",
+      model: "test",
+      isCombo: true,
+      comboStepId: "step",
+      comboExecutionKey: "combo",
+      finalizePendingRequest: () => {
+        finalized++;
+      },
+      signal,
+    });
+    assert.equal(result, null);
+    assert.equal(finalized, 0);
+    assert.equal(getEventListeners(signal, "abort").length, 0);
+  }
+});
