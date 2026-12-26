@@ -50,6 +50,52 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Headers": "*",
 };
 
+function mapCredentials(selected: Record<string, unknown>) {
+  return {
+    apiKey: typeof selected.apiKey === "string" ? selected.apiKey : undefined,
+    baseUrl: typeof selected.baseUrl === "string" ? selected.baseUrl : undefined,
+    providerSpecificData:
+      selected.providerSpecificData && typeof selected.providerSpecificData === "object"
+        ? (selected.providerSpecificData as Record<string, unknown>)
+        : undefined,
+  };
+}
+
+type MapOutcome =
+  | { kind: "retry"; connectionId: string }
+  | { kind: "error"; response: Response }
+  | { kind: "success"; payload: unknown };
+
+function classifyMapResult(
+  result: Awaited<ReturnType<typeof handleFirecrawlMap>>,
+  selected: Record<string, unknown>
+): MapOutcome {
+  if ((result.status === 402 || result.status === 429) && typeof selected.id === "string") {
+    return { kind: "retry", connectionId: selected.id };
+  }
+  if (result.status < 200 || result.status >= 300) {
+    const upstream = result.data as { error?: unknown };
+    const message = typeof upstream?.error === "string" ? upstream.error : "Firecrawl Map failed";
+    return { kind: "error", response: errorResponse(result.status, message) };
+  }
+  const payload = result.data as { success?: unknown; links?: unknown } | null;
+  if (payload?.success !== true || !Array.isArray(payload.links)) {
+    return {
+      kind: "error",
+      response: errorResponse(502, "Firecrawl Map returned an invalid response"),
+    };
+  }
+  return { kind: "success", payload };
+}
+
+function noConnectionResponse(exhausted: boolean) {
+  if (!exhausted) return errorResponse(400, "No Firecrawl provider connection configured");
+  return errorResponse(
+    429,
+    "All configured Firecrawl connections have exhausted credits or are rate limited"
+  );
+}
+
 export async function OPTIONS() {
   return new Response(null, { headers: CORS_HEADERS });
 }
@@ -93,48 +139,27 @@ export async function POST(request: Request) {
     if (isAllRateLimitedCredentials(credentials)) {
       return rateLimitedProviderResponse("firecrawl", credentials);
     }
-    if (!credentials) {
-      return errorResponse(
-        excludedConnectionIds.length ? 429 : 400,
-        excludedConnectionIds.length
-          ? "All configured Firecrawl connections have exhausted credits or are rate limited"
-          : "No Firecrawl provider connection configured"
-      );
-    }
+    if (!credentials) return noConnectionResponse(excludedConnectionIds.length > 0);
 
     const selected = credentials as Record<string, unknown>;
-    const result = await handleFirecrawlMap(validation.data, {
-      apiKey: typeof selected.apiKey === "string" ? selected.apiKey : undefined,
-      baseUrl: typeof selected.baseUrl === "string" ? selected.baseUrl : undefined,
-      providerSpecificData:
-        selected.providerSpecificData && typeof selected.providerSpecificData === "object"
-          ? (selected.providerSpecificData as Record<string, unknown>)
-          : undefined,
-    });
-    if ((result.status === 402 || result.status === 429) && typeof selected.id === "string") {
-      excludedConnectionIds.push(selected.id);
-      continue;
+    const result = await handleFirecrawlMap(validation.data, mapCredentials(selected));
+    const outcome = classifyMapResult(result, selected);
+    switch (outcome.kind) {
+      case "retry":
+        excludedConnectionIds.push(outcome.connectionId);
+        continue;
+      case "error":
+        return outcome.response;
+      case "success":
+        await recordUnpricedSpecialtyRequest({
+          endpoint: "/v1/web/map",
+          provider: "firecrawl",
+          model: "map",
+          ...toCallLogApiKeyContext(policy.apiKeyInfo, credentials),
+          startTime,
+        });
+        return Response.json(outcome.payload, { headers: CORS_HEADERS });
     }
-    if (result.status < 200 || result.status >= 300) {
-      const upstream = result.data as { error?: unknown };
-      const message = typeof upstream?.error === "string" ? upstream.error : "Firecrawl Map failed";
-      return errorResponse(result.status, message);
-    }
-    const payload = result.data as { success?: unknown; links?: unknown } | null;
-    if (payload?.success !== true || !Array.isArray(payload.links)) {
-      return errorResponse(502, "Firecrawl Map returned an invalid response");
-    }
-    await recordUnpricedSpecialtyRequest({
-      endpoint: "/v1/web/map",
-      provider: "firecrawl",
-      model: "map",
-      ...toCallLogApiKeyContext(policy.apiKeyInfo, credentials),
-      startTime,
-    });
-    return Response.json(payload, { headers: CORS_HEADERS });
   }
-  return errorResponse(
-    429,
-    "All configured Firecrawl connections have exhausted credits or are rate limited"
-  );
+  return noConnectionResponse(true);
 }

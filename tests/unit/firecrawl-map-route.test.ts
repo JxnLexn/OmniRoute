@@ -98,3 +98,36 @@ test("Map tries another Firecrawl connection after credits run out", async () =>
     globalThis.fetch = originalFetch;
   }
 });
+
+test("Map rejects a malformed success after retrying a rate-limited connection", async () => {
+  for (const suffix of ["a", "b"]) {
+    await providersDb.createProviderConnection({
+      provider: "firecrawl",
+      authType: "apikey",
+      name: "firecrawl-map-invalid-" + suffix,
+      apiKey: "fc-map-invalid-" + suffix,
+      isActive: true,
+      testStatus: "active",
+      providerSpecificData: {},
+    });
+  }
+  const originalFetch = globalThis.fetch;
+  let attempts = 0;
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/v2/team/credit-usage")) {
+      return Response.json({ success: true, data: { remainingCredits: 100, planCredits: 1000 } });
+    }
+    assert.equal(String(url), "https://api.firecrawl.dev/v2/map");
+    attempts++;
+    if (attempts === 1) return Response.json({ error: "Rate limited" }, { status: 429 });
+    return Response.json({ success: true, links: "invalid" });
+  };
+  try {
+    const response = await mapRoute.POST(request({ url: "https://example.com" }));
+    assert.equal(attempts, 2);
+    assert.equal(response.status, 502);
+    assert.match(await response.text(), /Firecrawl Map returned an invalid response/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
