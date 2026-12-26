@@ -9,6 +9,7 @@ import {
 } from "@omniroute/open-sse/config/audioRegistry.ts";
 import { parseOcrModel } from "@omniroute/open-sse/config/ocrRegistry.ts";
 import { mistralProvider } from "@omniroute/open-sse/config/providers/registry/mistral/index.ts";
+import { mistralVibeProvider } from "@omniroute/open-sse/config/providers/registry/mistral-vibe/index.ts";
 
 // Mistral's /v1/models cards (BaseModelCard per the Mistral OpenAPI spec) carry
 // `max_context_length` (total prompt+output window) and a `capabilities` object of
@@ -271,6 +272,23 @@ test("mistral speech stays out of the generic path until it has a format handler
   assert.equal(AUDIO_SPEECH_PROVIDERS.mistral, undefined);
   assert.equal(parseSpeechModel("mistral/voxtral-mini-tts-3-0").provider, null);
   assert.equal(parseSpeechModel("voxtral-mini-tts-latest").provider, null);
+});
+
+test("Vibe keeps its own defaults and independent copies of shared Mistral models", () => {
+  const studio = mistralProvider.models;
+  const vibe = mistralVibeProvider.models;
+  assert.deepEqual(
+    studio.slice(0, 2).map((model) => model.id),
+    ["mistral-large-latest", "mistral-large-4"]
+  );
+  assert.deepEqual(
+    vibe.slice(0, 3).map((model) => model.id),
+    ["mistral-vibe-cli-latest", "mistral-large-4", "mistral-large-latest"]
+  );
+  assert.deepEqual(vibe.slice(3), studio.slice(2, -2));
+  for (const [index, model] of vibe.slice(3).entries()) {
+    assert.notEqual(model, studio[index + 2]);
+  }
 });
 
 test("static mistral rows carry the ids and windows of Mistral's model cards", () => {
