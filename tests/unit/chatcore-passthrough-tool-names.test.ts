@@ -1,12 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { resetDbInstance } from "../../src/lib/db/core.ts";
 import {
   buildClaudePassthroughToolNameMap,
   restoreClaudePassthroughToolNames,
   mergeResponseToolNameMap,
 } from "../../open-sse/handlers/chatCore/passthroughToolNames.ts";
 import { CLAUDE_OAUTH_TOOL_PREFIX } from "../../open-sse/translator/request/openai-to-claude.ts";
+
+test.after(() => resetDbInstance());
 
 test("buildClaudePassthroughToolNameMap maps prefixed -> original names", () => {
   const map = buildClaudePassthroughToolNameMap({
@@ -39,4 +42,14 @@ test("mergeResponseToolNameMap unions base with executor _toolNameMap", () => {
   assert.equal(merged.get("b"), "2");
   assert.equal(mergeResponseToolNameMap(base, {}), base);
   assert.equal(mergeResponseToolNameMap(null, {}), null);
+});
+
+test("executor tool names override shared mappings only for the current response", () => {
+  const base = new Map([["lookup", "client_lookup"]]);
+  const merged = mergeResponseToolNameMap(base, {
+    _toolNameMap: new Map([["lookup", "executor_lookup"]]),
+  });
+
+  assert.equal(merged?.get("lookup"), "executor_lookup");
+  assert.equal(mergeResponseToolNameMap(base, {})?.get("lookup"), "client_lookup");
 });
