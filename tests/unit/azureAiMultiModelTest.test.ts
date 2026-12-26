@@ -187,3 +187,23 @@ test("validateAzureAiProvider evaluates multi-deployment connections with granul
     globalThis.fetch = originalFetch;
   }
 });
+
+test("Azure probes unique trimmed deployment IDs in source order", async (t) => {
+  const probed: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+    if (init?.body) probed.push(JSON.parse(String(init.body)).model);
+    return Response.json({ data: [] });
+  });
+  const result = await validateAzureAiProvider({
+    apiKey: "test-api-key",
+    providerSpecificData: {
+      baseUrl: "https://example.com/openai/v1",
+      deployments: [" first ", { id: "second " }, "", null, { id: 12 }],
+      models: [{ id: " first" }, " third", { id: "fourth " }, { id: " " }],
+      validationModelIds: [" fifth ", "second", { id: "ignored" }, false],
+      validationModelId: " sixth, , third, seventh ,sixth",
+    },
+  });
+  assert.equal(result.valid, true);
+  assert.deepEqual(probed, ["first", "second", "third", "fourth", "fifth", "sixth", "seventh"]);
+});

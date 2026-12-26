@@ -290,54 +290,33 @@ export async function validateAzureOpenAIProvider({ apiKey, providerSpecificData
   return { valid: false, error: `Validation failed: ${response.status}` };
 }
 
+function addDeploymentIds(target: Set<string>, entries: unknown): void {
+  if (!Array.isArray(entries)) return;
+  for (const entry of entries) {
+    const id = entry && typeof entry === "object" ? (entry as { id?: unknown }).id : entry;
+    if (typeof id === "string" && id.trim()) target.add(id.trim());
+  }
+}
+
 function extractTargetDeployments(psd: Record<string, unknown>): string[] {
-  const deployments: string[] = [];
+  const deployments = new Set<string>();
+  addDeploymentIds(deployments, psd.deployments);
+  addDeploymentIds(deployments, psd.models);
 
-  if (Array.isArray(psd.deployments)) {
-    for (const d of psd.deployments) {
-      if (typeof d === "string" && d.trim()) deployments.push(d.trim());
-      else if (
-        d &&
-        typeof d === "object" &&
-        typeof (d as any).id === "string" &&
-        (d as any).id.trim()
-      ) {
-        deployments.push((d as any).id.trim());
-      }
-    }
-  }
-
-  if (Array.isArray(psd.models)) {
-    for (const m of psd.models) {
-      if (typeof m === "string" && m.trim()) deployments.push(m.trim());
-      else if (
-        m &&
-        typeof m === "object" &&
-        typeof (m as any).id === "string" &&
-        (m as any).id.trim()
-      ) {
-        deployments.push((m as any).id.trim());
-      }
-    }
-  }
-
+  // Explicit validation IDs accept strings only.
   if (Array.isArray(psd.validationModelIds)) {
     for (const id of psd.validationModelIds) {
-      if (typeof id === "string" && id.trim()) deployments.push(id.trim());
+      if (typeof id === "string" && id.trim()) deployments.add(id.trim());
     }
   }
 
-  if (typeof psd.validationModelId === "string" && psd.validationModelId.trim()) {
-    const split = psd.validationModelId
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    for (const s of split) {
-      if (!deployments.includes(s)) deployments.push(s);
+  if (typeof psd.validationModelId === "string") {
+    for (const id of psd.validationModelId.split(",")) {
+      if (id.trim()) deployments.add(id.trim());
     }
   }
 
-  return Array.from(new Set(deployments));
+  return Array.from(deployments);
 }
 
 export async function validateAzureAiProvider({ apiKey, providerSpecificData = {} }: any) {
