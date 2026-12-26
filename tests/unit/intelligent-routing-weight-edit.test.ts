@@ -100,3 +100,10 @@ test("auto reset affinity weights weekly 65 percent and session 35 percent", asy
   );
   assert.equal(fn({ limitReached: true }, undefined, now), 0);
 });
+
+test("auto reset affinity falls back to a generic reset time or a neutral score", () => {
+  const now = Date.parse("2026-01-01T00:00:00Z");
+  const resetAt = "2026-01-02T18:00:00Z"; // One quarter of the weekly horizon.
+  assert.equal(calculateAutoResetWindowAffinity({ resetAt }, undefined, now), 0.75);
+  assert.equal(calculateAutoResetWindowAffinity({}, undefined, now), 0.5);
+});
