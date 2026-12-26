@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { validateBody, isValidationFailure } from "@/shared/validation/helpers";
 import { GLOBAL_SKILL_OWNER_ID, skillRegistry } from "@/lib/skills/registry";
 import { getSkillsProviderSetting } from "@/lib/skills/providerSettings";
 
 import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
 import { sanitizeErrorMessage } from "@omniroute/open-sse/utils/error";
+import { readSkillInstallBody } from "../../skillInstallBody";
 
 const marketplaceInstallSchema = z.object({
   name: z.string().min(1).max(64),
@@ -32,16 +32,8 @@ export async function POST(request: Request) {
       );
     }
 
-    let rawBody: unknown;
-    try {
-      rawBody = await request.json();
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-    }
-    const validation = validateBody(marketplaceInstallSchema, rawBody);
-    if (isValidationFailure(validation)) {
-      return NextResponse.json(validation.error, { status: 400 });
-    }
+    const validation = await readSkillInstallBody(request, marketplaceInstallSchema);
+    if ("response" in validation) return validation.response;
     const { name, description, skillMdContent, version } = validation.data;
 
     const skill = await skillRegistry.register({

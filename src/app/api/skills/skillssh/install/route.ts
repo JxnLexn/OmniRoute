@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { validateBody, isValidationFailure } from "@/shared/validation/helpers";
 import { GLOBAL_SKILL_OWNER_ID, skillRegistry } from "@/lib/skills/registry";
 import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
 import {
@@ -11,6 +10,7 @@ import {
 } from "@/lib/skills/skillssh";
 import { getSkillsProviderSetting } from "@/lib/skills/providerSettings";
 import { sanitizeErrorMessage } from "@omniroute/open-sse/utils/error";
+import { readSkillInstallBody } from "../../skillInstallBody";
 
 const skillsshInstallSchema = z.object({
   name: z.string().min(1).max(64),
@@ -37,16 +37,8 @@ export async function POST(request: Request) {
       );
     }
 
-    let rawBody: unknown;
-    try {
-      rawBody = await request.json();
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-    }
-    const validation = validateBody(skillsshInstallSchema, rawBody);
-    if (isValidationFailure(validation)) {
-      return NextResponse.json(validation.error, { status: 400 });
-    }
+    const validation = await readSkillInstallBody(request, skillsshInstallSchema);
+    if ("response" in validation) return validation.response;
     const { name, description, source, skillId, version } = validation.data;
 
     const skillMdContent = await fetchSkillMd(source, skillId);

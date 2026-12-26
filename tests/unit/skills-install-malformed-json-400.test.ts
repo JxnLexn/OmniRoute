@@ -42,6 +42,16 @@ function resetStorage() {
   core.getDbInstance();
 }
 
+async function assertInvalidFields(response: Response, fields: string[]) {
+  const body = await response.json();
+  assert.deepEqual(Object.keys(body).sort(), ["details", "message"]);
+  assert.equal(body.message, "Invalid request");
+  assert.deepEqual(
+    body.details.map((issue: { field: string }) => issue.field),
+    fields
+  );
+}
+
 function postRequest(url: string, body: string): Request {
   return new Request(url, {
     method: "POST",
@@ -78,6 +88,7 @@ test("POST /api/skills/marketplace/install — a well-formed but invalid body st
     postRequest("http://localhost/api/skills/marketplace/install", JSON.stringify({}))
   );
   assert.equal(res.status, 400);
+  await assertInvalidFields(res, ["name", "description", "skillMdContent"]);
 });
 
 test("POST /api/skills/skillssh/install — a body that is not JSON answers 400", async () => {
@@ -96,4 +107,5 @@ test("POST /api/skills/skillssh/install — a well-formed but invalid body still
     postRequest("http://localhost/api/skills/skillssh/install", JSON.stringify({}))
   );
   assert.equal(res.status, 400);
+  await assertInvalidFields(res, ["name", "description", "source", "skillId"]);
 });
