@@ -10,6 +10,8 @@
 // retried (each one is a new, billed prediction); result reads are retried on 408, 429, 5xx and
 // network errors with backoff, honoring Retry-After.
 
+import { asRecord } from "../../utils/asRecord.ts";
+
 export const WAVESPEED_BASE_URL = "https://api.wavespeed.ai";
 export const WAVESPEED_SUBMIT_PATH = "/api/v3/{model}";
 export const WAVESPEED_RESULT_PATH = "/api/v3/predictions/{taskId}/result";
@@ -70,12 +72,6 @@ export function pickWavespeedModelInput(
     input[key] = value;
   }
   return input;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 export type WavespeedFailure = {

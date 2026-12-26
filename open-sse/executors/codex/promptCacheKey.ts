@@ -9,6 +9,7 @@ import {
 import { CODEX_CHAT_DEFAULT_INSTRUCTIONS } from "../../config/codexInstructions.ts";
 import { isSynthesizedSessionPromptCacheKey } from "../../handlers/chatCore/sessionPromptCacheKey.ts";
 import { opaqueTokenFingerprint } from "../../utils/opaqueTokenFingerprint.ts";
+import { asRecord } from "../../utils/asRecord.ts";
 
 /**
  * Internal per-request carrier populated from pre-translation request metadata
@@ -26,12 +27,6 @@ const MAX_CLAUDE_USER_ID_CHARS = 4096;
 export interface CodexCacheKeyCredentials {
   connectionId?: string | null;
   providerSpecificData?: Record<string, unknown> | null;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function nonEmptyString(value: unknown): string | null {

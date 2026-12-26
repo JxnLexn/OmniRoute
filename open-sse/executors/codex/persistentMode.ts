@@ -8,6 +8,7 @@
  * Responses connections.
  */
 import { buildErrorBody } from "../../utils/error.ts";
+import { asRecord } from "../../utils/asRecord.ts";
 
 export const PERSISTENT_DEADLINE_SUPPORTED = "24h" as const;
 export const CODEX_APP_SERVER_MIN_PERSISTENT_VERSION = "0.178.0" as const;
@@ -73,12 +74,6 @@ export interface CodexAppServerPersistentCapability {
   discoveredAtMs: number;
   url: string;
   reason?: string;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function readPersistentBlock(

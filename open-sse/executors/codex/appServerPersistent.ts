@@ -21,6 +21,7 @@ import {
   type PersistentModeFailureCode,
   type PersistentModeIntent,
 } from "./persistentMode.ts";
+import { asRecord } from "../../utils/asRecord.ts";
 
 export interface AppServerPersistentExecutionContext {
   ownerKeyId?: string | null;
@@ -47,12 +48,6 @@ const capabilityCache = new Map<string, CodexAppServerPersistentCapability>();
 
 function nonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function extractSupportedEfforts(rawEfforts: unknown): string[] {
