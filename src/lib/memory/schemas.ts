@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MemoryType } from "./types";
+import { createMemoryUpdateSchema } from "./updateSchema";
 
 /**
  * MemoryConfig schema - validates memory system configuration settings
@@ -29,11 +30,4 @@ export const MemoryCreateInputSchema = z
 /**
  * MemoryUpdateInput schema - validates input for partially updating existing memories
  */
-export const MemoryUpdateInputSchema = z
-  .object({
-    type: z.nativeEnum(MemoryType).optional(),
-    key: z.string().min(1).optional(),
-    content: z.string().min(1).optional(),
-    metadata: z.record(z.string(), z.unknown()).optional(),
-  })
-  .strict();
+export const MemoryUpdateInputSchema = createMemoryUpdateSchema();

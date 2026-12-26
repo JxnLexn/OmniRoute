@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MemoryType } from "@/lib/memory/types";
+import { createMemoryUpdateSchema } from "@/lib/memory/updateSchema";
 
 const optionalCustomEmbeddingValue = z.preprocess(
   (value) => (typeof value === "string" && value.trim() === "" ? null : value),
@@ -56,14 +56,7 @@ export const MemorySettingsExtendedSchema = z
   .strict();
 
 /** PUT /api/memory/[id] body (D6 plan §5.3). */
-export const MemoryUpdatePutSchema = z
-  .object({
-    type: z.nativeEnum(MemoryType).optional(),
-    key: z.string().min(1).optional(),
-    content: z.string().min(1).optional(),
-    metadata: z.record(z.string(), z.unknown()).optional(),
-  })
-  .strict();
+export const MemoryUpdatePutSchema = createMemoryUpdateSchema();
 
 /** POST /api/memory/retrieve-preview body (D6 plan §4.2). */
 export const RetrievePreviewSchema = z
