@@ -3,9 +3,9 @@ import { useTranslations } from "next-intl";
 import Button from "@/shared/components/Button";
 import Card from "@/shared/components/Card";
 import Input from "@/shared/components/Input";
-import Modal from "@/shared/components/Modal";
 import Notice from "@/shared/components/Notice";
 import Select from "@/shared/components/Select";
+import BudgetRemovalModal, { type RemovalActions } from "./BudgetRemovalModal";
 import { FILTERS, type PeopleFilter } from "./helpers";
 
 const FILTER_KEY: Record<PeopleFilter, string> = {
@@ -115,37 +115,15 @@ export function Pager({
   );
 }
 
-export function RemoveModal({
-  count,
-  pending,
-  error,
-  onClose,
-  onConfirm,
-}: {
-  count: number;
-  pending: boolean;
-  error: string;
-  onClose: () => void;
-  onConfirm: () => void;
-}) {
+export function RemoveModal({ count, ...actions }: RemovalActions & { count: number }) {
   const t = useTranslations("budgetRules");
   return (
-    <Modal isOpen title={t("removeTitle")} onClose={() => !pending && onClose()}>
-      <p className="mb-4 text-sm">{t("removeBody", { count })}</p>
-      {error && (
-        <p role="alert" className="mb-2 text-sm text-error">
-          {t(`error${error}`)}
-        </p>
-      )}
-      <div className="flex justify-end gap-2">
-        <Button variant="ghost" disabled={pending} onClick={onClose}>
-          {t("cancel")}
-        </Button>
-        <Button variant="danger" loading={pending} onClick={onConfirm}>
-          {t("removeBudget")}
-        </Button>
-      </div>
-    </Modal>
+    <BudgetRemovalModal
+      {...actions}
+      title={t("removeTitle")}
+      message={t("removeBody", { count })}
+      confirmText={t("removeBudget")}
+    />
   );
 }
 

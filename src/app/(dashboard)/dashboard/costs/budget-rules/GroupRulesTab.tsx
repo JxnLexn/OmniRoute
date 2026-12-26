@@ -12,8 +12,8 @@ import {
 import Button from "@/shared/components/Button";
 import Badge from "@/shared/components/Badge";
 import EmptyState from "@/shared/components/EmptyState";
-import Modal from "@/shared/components/Modal";
 import Notice from "@/shared/components/Notice";
+import BudgetRemovalModal from "./BudgetRemovalModal";
 import RuleForm, { type RulePayload } from "./RuleForm";
 import { budgetApi, useGroupRules, useWrite } from "./useBudgetRules";
 import { money, type GroupRule } from "./helpers";
@@ -72,40 +72,6 @@ function RulesTable({
         ))}
       </TableBody>
     </Table>
-  );
-}
-
-function DeleteRuleModal({
-  rule,
-  pending,
-  error,
-  onClose,
-  onConfirm,
-}: {
-  rule: GroupRule;
-  pending: boolean;
-  error: string;
-  onClose: () => void;
-  onConfirm: () => void;
-}) {
-  const t = useTranslations("budgetRules");
-  return (
-    <Modal isOpen title={t("deleteTitle")} onClose={() => !pending && onClose()}>
-      <p className="mb-4 text-sm">{t("deleteBody", { group: rule.groupName })}</p>
-      {error && (
-        <p role="alert" className="mb-2 text-sm text-error">
-          {t(`error${error}`)}
-        </p>
-      )}
-      <div className="flex justify-end gap-2">
-        <Button variant="ghost" disabled={pending} onClick={() => onClose()}>
-          {t("cancel")}
-        </Button>
-        <Button variant="danger" loading={pending} onClick={() => onConfirm()}>
-          {t("deleteConfirm")}
-        </Button>
-      </div>
-    </Modal>
   );
 }
 
@@ -189,8 +155,10 @@ export default function GroupRulesTab() {
         />
       )}
       {removing && (
-        <DeleteRuleModal
-          rule={removing}
+        <BudgetRemovalModal
+          title={t("deleteTitle")}
+          message={t("deleteBody", { group: removing.groupName })}
+          confirmText={t("deleteConfirm")}
           pending={write.pending}
           error={write.error}
           onClose={() => setRemoving(null)}
