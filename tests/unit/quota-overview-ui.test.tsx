@@ -404,3 +404,26 @@ it("Escape cancels a keyboard drag without persisting", async () => {
   ).toEqual(before);
   expect(localStorage.getItem("omniroute:limits:providerOrder")).toBeNull();
 });
+
+it("keeps the expanded account and its details link local to each overview", () => {
+  const first = mount("en").container;
+  const second = mount("en").container;
+  const capsule = (root: HTMLElement) =>
+    root.querySelector<HTMLButtonElement>('[data-account="a0"]')!;
+  const left = capsule(first);
+  const right = capsule(second);
+  fireEvent.click(left);
+  expect(left).toHaveAttribute("aria-expanded", "true");
+  expect(right).toHaveAttribute("aria-expanded", "false");
+  expect(right).not.toHaveAttribute("aria-controls");
+  fireEvent.click(right);
+  const leftDetails = document.getElementById(left.getAttribute("aria-controls")!);
+  const rightDetails = document.getElementById(right.getAttribute("aria-controls")!);
+  expect(first).toContainElement(leftDetails);
+  expect(second).toContainElement(rightDetails);
+  expect(leftDetails).toHaveTextContent("a0 detail action");
+  fireEvent.click(left);
+  expect(left).not.toHaveAttribute("aria-controls");
+  expect(leftDetails).not.toBeInTheDocument();
+  expect(rightDetails).toBeInTheDocument();
+});

@@ -47,6 +47,17 @@ type OverviewProviderGroup = {
   totals: ProviderQuotaTotal[];
 };
 
+type CapsuleControls = {
+  selected: string | null;
+  card: SharedHoverCardState;
+  id: string;
+  label: (connection: HealthConnection) => string;
+  poolLabel: (id: string) => string;
+  primary: (account: HealthAccount) => string;
+  all: (key: string) => string;
+  setSelected: (id: string | null) => void;
+};
+
 function OverviewCapsules({
   list,
   selected,
@@ -57,17 +68,7 @@ function OverviewCapsules({
   primary,
   all,
   setSelected,
-}: {
-  list: DisplayAccount[];
-  selected: string | null;
-  card: SharedHoverCardState;
-  id: string;
-  label: (connection: HealthConnection) => string;
-  poolLabel: (id: string) => string;
-  primary: (account: HealthAccount) => string;
-  all: (key: string) => string;
-  setSelected: (id: string | null) => void;
-}) {
+}: CapsuleControls & { list: DisplayAccount[] }) {
   return (
     <div className="flex min-w-0 flex-wrap gap-x-[4px] gap-y-[6px]">
       {[...list].sort(compareDisplayAccounts).map((account) => {
@@ -163,6 +164,12 @@ function OverviewGroupContent({
       })
     : capsules(accounts.map((account) => displayAccount(account, now)));
 }
+type ProviderGroupControls = CapsuleControls & {
+  now: number;
+  providerLabels: Record<string, string>;
+  t: (key: string, values?: Record<string, unknown>) => string;
+};
+
 function OverviewGroup({
   group,
   now,
@@ -176,20 +183,7 @@ function OverviewGroup({
   primary,
   all,
   setSelected,
-}: {
-  group: OverviewProviderGroup;
-  now: number;
-  selected: string | null;
-  card: SharedHoverCardState;
-  id: string;
-  providerLabels: Record<string, string>;
-  t: (key: string, values?: Record<string, unknown>) => string;
-  poolLabel: (id: string) => string;
-  label: (connection: HealthConnection) => string;
-  primary: (account: HealthAccount) => string;
-  all: (key: string) => string;
-  setSelected: (id: string | null) => void;
-}) {
+}: ProviderGroupControls & { group: OverviewProviderGroup }) {
   const list = group.accounts.map((account) => displayAccount(account, now));
   const ids = [...new Set(group.accounts.flatMap(poolIds))].sort();
   const worst =
@@ -236,6 +230,18 @@ function OverviewGroup({
   );
 }
 
+type OverviewHeaderProps = {
+  id: string;
+  legendHidden: boolean;
+  toggleLegend: () => void;
+  custom: boolean;
+  reset: () => void;
+  summaryFailed: boolean;
+  t: (key: string, values?: Record<string, unknown>) => string;
+  relative: (value?: string | null) => string;
+  oldest: (key: "runtimeObservedAt" | "quotaObservedAt") => string | undefined;
+};
+
 function OverviewHeader({
   id,
   legendHidden,
@@ -246,17 +252,7 @@ function OverviewHeader({
   t,
   relative,
   oldest,
-}: {
-  id: string;
-  legendHidden: boolean;
-  toggleLegend: () => void;
-  custom: boolean;
-  reset: () => void;
-  summaryFailed: boolean;
-  t: (key: string, values?: Record<string, unknown>) => string;
-  relative: (value?: string | null) => string;
-  oldest: (key: "runtimeObservedAt" | "quotaObservedAt") => string | undefined;
-}) {
+}: OverviewHeaderProps) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-[10px] border-b border-border px-[18px] py-[14px]">
@@ -296,6 +292,12 @@ function OverviewHeader({
     </>
   );
 }
+type OverviewGroupsProps = ProviderGroupControls & {
+  groups: OverviewProviderGroup[];
+  order: string[];
+  reorder: (visible: string[]) => void;
+};
+
 function OverviewGroups({
   groups,
   order,
@@ -311,22 +313,7 @@ function OverviewGroups({
   primary,
   all,
   setSelected,
-}: {
-  groups: OverviewProviderGroup[];
-  order: string[];
-  providerLabels: Record<string, string>;
-  reorder: (visible: string[]) => void;
-  now: number;
-  selected: string | null;
-  card: SharedHoverCardState;
-  id: string;
-  t: (key: string, values?: Record<string, unknown>) => string;
-  poolLabel: (id: string) => string;
-  label: (connection: HealthConnection) => string;
-  primary: (account: HealthAccount) => string;
-  all: (key: string) => string;
-  setSelected: (id: string | null) => void;
-}) {
+}: OverviewGroupsProps) {
   return (
     <ProviderSortContext ids={order} labels={providerLabels} onReorder={reorder}>
       {groups.map((group) => (
@@ -462,33 +449,13 @@ function useOverviewProjection(
   };
 }
 
-type OverviewContentProps = {
-  display: DisplayAccount[];
-  id: string;
-  legendHidden: boolean;
-  toggleLegend: () => void;
-  custom: boolean;
-  reset: () => void;
-  summaryFailed: boolean;
-  t: (key: string, values?: Record<string, unknown>) => string;
-  relative: (value?: string | null) => string;
-  oldest: (key: "runtimeObservedAt" | "quotaObservedAt") => string | undefined;
-  groups: OverviewProviderGroup[];
-  order: string[];
-  providerLabels: Record<string, string>;
-  reorder: (visible: string[]) => void;
-  now: number;
-  selected: string | null;
-  card: SharedHoverCardState;
-  poolLabel: (id: string) => string;
-  label: (connection: HealthConnection) => string;
-  primary: (account: HealthAccount) => string;
-  all: (key: string) => string;
-  setSelected: (id: string | null) => void;
-  rows: HealthAccount[];
-  selectedAccount: HealthAccount | undefined;
-  renderCard: (connection: HealthConnection) => ReactNode;
-};
+type OverviewContentProps = OverviewHeaderProps &
+  OverviewGroupsProps & {
+    display: DisplayAccount[];
+    rows: HealthAccount[];
+    selectedAccount: HealthAccount | undefined;
+    renderCard: (connection: HealthConnection) => ReactNode;
+  };
 function OverviewContent({
   display,
   id,
