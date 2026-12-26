@@ -76,7 +76,7 @@ export function findNumberOccurrences(text, literal) {
 // Mirrors may spell a number in their own digits (Persian ۲۳۶, Arabic-Indic ٢٣٦); the plan keeps
 // them, so a change the plan applied to a mirror is matched to the source change by value.
 const LOCAL_DIGITS = /[\u0660-\u0669\u06F0-\u06F9]/g;
-export const asciiDigits = (text) =>
+const asciiDigits = (text) =>
   String(text).replace(LOCAL_DIGITS, (d) => {
     const code = d.charCodeAt(0);
     return String(code >= 0x06f0 ? code - 0x06f0 : code - 0x0660);
