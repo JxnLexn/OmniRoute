@@ -164,10 +164,25 @@ test("listNotionDisabledModels surfaces plan-locked Fable 5.2 without listing it
   assert.match(warning, /business or enterprise/i);
 });
 
-test("parseNotionAvailableModels returns empty for invalid payloads", () => {
-  assert.deepEqual(notionModels.parseNotionAvailableModels(null), []);
-  assert.deepEqual(notionModels.parseNotionAvailableModels({}), []);
-  assert.deepEqual(notionModels.parseNotionAvailableModels({ models: "nope" }), []);
+test("both Notion catalogs reject malformed lists without adding a default model", () => {
+  for (const data of [null, {}, [], { models: "nope" }, { models: [null, [], false, {}] }]) {
+    assert.deepEqual(notionModels.parseNotionAvailableModels(data), []);
+    assert.deepEqual(notionModels.listNotionDisabledModels(data), []);
+  }
+});
+
+test("Notion catalog and disabled warnings deduplicate independently", () => {
+  const row = { model: "pear", modelMessage: "Pear", workflow: {} };
+  const hidden = { ...row, isDisabled: true, disabledReason: "  " };
+  const data = { models: [null, hidden, row, { ...hidden, disabledReason: "later" }, row] };
+
+  assert.deepEqual(
+    notionModels.parseNotionAvailableModels(data).map((model) => model.id),
+    ["notion-ai", "pear"]
+  );
+  assert.deepEqual(notionModels.listNotionDisabledModels(data), [
+    { id: "pear", name: "Pear", notionCodename: "pear", reason: "disabled" },
+  ]);
 });
 
 test("cookie helpers extract space_id and user id", () => {

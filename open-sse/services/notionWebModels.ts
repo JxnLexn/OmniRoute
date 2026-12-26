@@ -155,19 +155,21 @@ export type NotionDisabledModelSummary = {
   reason: string;
 };
 
+function notionModelList(data: unknown): unknown[] {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return [];
+  const list = (data as { models?: unknown }).models;
+  return Array.isArray(list) ? list : [];
+}
+
 /**
  * Collect models Notion returned with `isDisabled: true` (not listed in the
  * OpenAI catalog). Used for warnings — e.g. Fable 5 with
  * `disabledReason: business_or_enterprise_plan_required`.
  */
 export function listNotionDisabledModels(data: unknown): NotionDisabledModelSummary[] {
-  if (!data || typeof data !== "object" || Array.isArray(data)) return [];
-  const list = (data as { models?: unknown }).models;
-  if (!Array.isArray(list)) return [];
-
   const out: NotionDisabledModelSummary[] = [];
   const seen = new Set<string>();
-  for (const entry of list) {
+  for (const entry of notionModelList(data)) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
     const row = entry as Record<string, unknown>;
     if (row.isDisabled !== true) continue;
@@ -175,15 +177,11 @@ export function listNotionDisabledModels(data: unknown): NotionDisabledModelSumm
     if (!codename || seen.has(codename)) continue;
     seen.add(codename);
     const name = trimmedOrFallback(row.modelMessage, codename);
-    const reason =
-      typeof row.disabledReason === "string" && row.disabledReason.trim()
-        ? row.disabledReason.trim()
-        : "disabled";
     out.push({
       id: catalogIdForNotionModel(codename, name),
       name,
       notionCodename: codename,
-      reason,
+      reason: trimmedOrFallback(row.disabledReason, "disabled"),
     });
   }
   return out;
@@ -291,9 +289,8 @@ function withDefaultNotionModel(
  * notionCodename = internal food codename for runInferenceTranscript.
  */
 export function parseNotionAvailableModels(data: unknown): NotionDiscoveredModel[] {
-  if (!data || typeof data !== "object" || Array.isArray(data)) return [];
-  const list = (data as { models?: unknown }).models;
-  if (!Array.isArray(list)) return [];
+  const list = notionModelList(data);
+  if (!list.length) return [];
 
   const seen = new Set<string>();
   const out: NotionDiscoveredModel[] = [];
