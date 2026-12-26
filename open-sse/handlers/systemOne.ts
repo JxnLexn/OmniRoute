@@ -17,8 +17,7 @@
 import { applyOpenRouterRouting } from "../services/openRouterRouting.ts";
 import { CORS_HEADERS } from "../utils/cors.ts";
 import { errorResponse, sanitizeErrorMessage } from "../utils/error.ts";
-import { attachOmniRouteMetaHeaders } from "@/domain/omnirouteResponseMeta";
-import { generateRequestId } from "@/shared/utils/requestId";
+import { decisionSuccessResponse } from "./decisionSuccessResponse.ts";
 import { saveCallLog } from "@/lib/usageDb";
 import type { SystemOneTarget } from "../config/systemOneRegistry.ts";
 import {
@@ -97,21 +96,6 @@ function parseUpstreamBody(text: string): SystemOneUpstreamResponse | null {
 function upstreamErrorMessage(parsed: SystemOneUpstreamResponse | null): string | undefined {
   const { message, error } = parsed ?? {};
   return message || (typeof error === "string" ? error : error?.message);
-}
-
-function buildSuccessResponse(
-  parsed: SystemOneUpstreamResponse | null,
-  meta: { provider: string; model: string; cost: unknown; startTime: number }
-): Response {
-  const headers = new Headers({ ...CORS_HEADERS, "Content-Type": "application/json" });
-  attachOmniRouteMetaHeaders(headers, {
-    provider: meta.provider,
-    model: meta.model,
-    costUsd: typeof meta.cost === "number" ? meta.cost : 0,
-    latencyMs: Date.now() - meta.startTime,
-    requestId: generateRequestId(),
-  });
-  return new Response(JSON.stringify(parsed), { status: 200, headers });
 }
 
 /** Shortest run of a secret's characters that is treated as that secret. */
@@ -646,10 +630,12 @@ export async function handleSystemOneProxy(options: SystemOneProxyOptions): Prom
     }
 
     await recordDecisionUsage(options, answeredModel, usage, startTime);
-    return buildSuccessResponse(parsed, {
+    const cost = usage?.cost;
+    const headers = new Headers({ ...CORS_HEADERS, "Content-Type": "application/json" });
+    return decisionSuccessResponse(parsed, headers, {
       provider,
       model: answeredModel,
-      cost: usage?.cost,
+      costUsd: typeof cost === "number" ? cost : 0,
       startTime,
     });
   } catch (err) {

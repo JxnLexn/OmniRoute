@@ -21,8 +21,7 @@ import {
 } from "../services/decision/native/openRouterEuDecisions.ts";
 import { CORS_HEADERS } from "../utils/cors.ts";
 import { errorResponse } from "../utils/error.ts";
-import { attachOmniRouteMetaHeaders } from "@/domain/omnirouteResponseMeta";
-import { generateRequestId } from "@/shared/utils/requestId";
+import { decisionSuccessResponse } from "./decisionSuccessResponse.ts";
 import { saveCallLog } from "@/lib/usageDb";
 import { MAX_DECISION_TIMEOUT_MS } from "../services/decision/config.ts";
 import {
@@ -240,12 +239,10 @@ export async function handleOpenAiDecisionsProxy(
     "Content-Type": "application/json",
     "Cache-Control": "no-store",
   });
-  attachOmniRouteMetaHeaders(headers, {
+  return decisionSuccessResponse(data, headers, {
     provider: decisionProvider(options),
     model: options.model.qualified,
     costUsd: cost ?? 0,
-    latencyMs: Date.now() - startTime,
-    requestId: generateRequestId(),
+    startTime,
   });
-  return new Response(JSON.stringify(data), { status: 200, headers });
 }
