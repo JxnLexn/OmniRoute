@@ -36,6 +36,37 @@ async function loadAliases(): Promise<Record<string, unknown>> {
   return cachedAliases;
 }
 
+function resolveStringTarget(target: string, model: string): string {
+  const slashIndex = target.indexOf("/");
+  if (slashIndex <= 0) return target;
+  const targetProvider = target.slice(0, slashIndex);
+  const targetModel = target.slice(slashIndex + 1);
+  return isTargetModelHidden(targetProvider, targetModel) ? model : target;
+}
+
+function resolveAliasTarget(target: unknown, model: string): string {
+  if (target === undefined) return model;
+
+  if (typeof target === "string") return resolveStringTarget(target, model);
+
+  if (Array.isArray(target) && target.length > 0) {
+    const first = target[0];
+    return typeof first === "string" ? resolveStringTarget(first, model) : model;
+  }
+
+  if (typeof target === "object" && target !== null) {
+    const t = target as { provider?: string; model?: string };
+    if (t.provider && t.model) {
+      if (isTargetModelHidden(t.provider, t.model)) {
+        return model;
+      }
+      return `${t.provider}/${t.model}`;
+    }
+  }
+
+  return model;
+}
+
 /**
  * Resolve a model alias to its target provider model ID, falling back to the
  * static DEFAULT_MODEL_ALIAS_SEED when the alias is not in the database.
@@ -59,47 +90,7 @@ export async function resolveModelAliasWithSeedFallback(
   const aliases = await loadAliases();
   const target = aliases[model] ?? (DEFAULT_MODEL_ALIAS_SEED as Record<string, unknown>)[model];
 
-  if (target === undefined) return model;
-
-  if (typeof target === "string") {
-    const slashIndex = target.indexOf("/");
-    if (slashIndex > 0) {
-      const targetProvider = target.slice(0, slashIndex);
-      const targetModel = target.slice(slashIndex + 1);
-      if (isTargetModelHidden(targetProvider, targetModel)) {
-        return model;
-      }
-    }
-    return target;
-  }
-
-  if (Array.isArray(target) && target.length > 0) {
-    const first = target[0];
-    if (typeof first === "string") {
-      const slashIndex = first.indexOf("/");
-      if (slashIndex > 0) {
-        const targetProvider = first.slice(0, slashIndex);
-        const targetModel = first.slice(slashIndex + 1);
-        if (isTargetModelHidden(targetProvider, targetModel)) {
-          return model;
-        }
-      }
-      return first;
-    }
-    return model;
-  }
-
-  if (typeof target === "object" && target !== null) {
-    const t = target as { provider?: string; model?: string };
-    if (t.provider && t.model) {
-      if (isTargetModelHidden(t.provider, t.model)) {
-        return model;
-      }
-      return `${t.provider}/${t.model}`;
-    }
-  }
-
-  return model;
+  return resolveAliasTarget(target, model);
 }
 
 /**

@@ -129,3 +129,26 @@ test("resolveModelAliasWithSeedFallback: skips alias when the target model is hi
     assert.equal(afterHidden, "glm-5");
   });
 });
+
+test("string aliases and first list entries share visibility checks without skipping ahead", async () => {
+  await withEmptyAliasDb(async () => {
+    const { invalidateAliasCache } = await import("../../src/lib/modelAliasResolver");
+    const { setModelAlias } = await import("../../src/lib/db/models/aliases.ts");
+    const { mergeModelCompatOverride } = await import("../../src/lib/db/models.ts");
+    const target = "openai/gpt-4o-mini";
+    await setModelAlias("direct-fixture", target);
+    await setModelAlias("list-fixture", [target, "openai/gpt-4o"]);
+    await setModelAlias("invalid-fixture", [null, target]);
+    invalidateAliasCache();
+    try {
+      assert.equal(await resolveModelAliasWithSeedFallback("direct-fixture"), target);
+      assert.equal(await resolveModelAliasWithSeedFallback("list-fixture"), target);
+      assert.equal(await resolveModelAliasWithSeedFallback("invalid-fixture"), "invalid-fixture");
+      mergeModelCompatOverride("openai", "gpt-4o-mini", { isHidden: true });
+      assert.equal(await resolveModelAliasWithSeedFallback("direct-fixture"), "direct-fixture");
+      assert.equal(await resolveModelAliasWithSeedFallback("list-fixture"), "list-fixture");
+    } finally {
+      invalidateAliasCache();
+    }
+  });
+});
