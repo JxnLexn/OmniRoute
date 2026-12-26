@@ -91,6 +91,18 @@ function conductorMeta(tm: A2ATaskManager, a2aId: string): Record<string, unknow
   return meta;
 }
 
+function updateConductorMetadata(meta: Record<string, unknown>, ev: ConductorEvent): void {
+  if (ev.type === "task.scheduled" && typeof ev.payload.runner_id === "string")
+    meta.runner = ev.payload.runner_id;
+  if (ev.type === "task.input_required") meta.input_required = true;
+  if (ev.type !== "task.completed" && ev.type !== "task.failed") return;
+
+  const manifest = (ev.payload.manifest ?? {}) as Record<string, unknown>;
+  if (typeof manifest.summary === "string") meta.summary = manifest.summary;
+  if (typeof manifest.branch === "string") meta.branch = manifest.branch;
+  if (typeof manifest.error === "string") meta.error = manifest.error;
+}
+
 /** Applies one hub event to the mirror. Never throws for event-shaped input. */
 export function applyConductorEvent(
   tm: A2ATaskManager,
@@ -104,17 +116,7 @@ export function applyConductorEvent(
 
   const a2aId = ensureMirrored(tm, index, conductorId, ev.payload);
   const meta = conductorMeta(tm, a2aId);
-  if (meta) {
-    if (ev.type === "task.scheduled" && typeof ev.payload.runner_id === "string")
-      meta.runner = ev.payload.runner_id;
-    if (ev.type === "task.input_required") meta.input_required = true;
-    if (ev.type === "task.completed" || ev.type === "task.failed") {
-      const manifest = (ev.payload.manifest ?? {}) as Record<string, unknown>;
-      if (typeof manifest.summary === "string") meta.summary = manifest.summary;
-      if (typeof manifest.branch === "string") meta.branch = manifest.branch;
-      if (typeof manifest.error === "string") meta.error = manifest.error;
-    }
-  }
+  if (meta) updateConductorMetadata(meta, ev);
   if (target !== "submitted") climb(tm, a2aId, target);
 }
 
