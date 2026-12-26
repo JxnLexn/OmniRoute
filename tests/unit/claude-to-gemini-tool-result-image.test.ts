@@ -101,3 +101,21 @@ test("signature-less history keeps the image out of the context text", () => {
     "an unsigned tool result has no native functionResponse to order around"
   );
 });
+
+test("multiple text parts stay in order inside the response after an image", () => {
+  const parts = convert("tool-image-several-texts", [
+    imageResult("output"),
+    { type: "text", text: "first" },
+    { type: "text", text: "second" },
+  ]);
+  assert.deepEqual(parts.slice(-2), [
+    PNG,
+    {
+      functionResponse: {
+        id: "tu_img",
+        name: "read_file",
+        response: { result: "output\nfirst\nsecond" },
+      },
+    },
+  ]);
+});

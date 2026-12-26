@@ -118,6 +118,28 @@ function appendTextToFunctionResponse(
   return true;
 }
 
+function foldResponseText(
+  parts: GeminiContent["parts"],
+  responseIndex: number,
+  start: number,
+  end: number
+) {
+  const textIndexes: number[] = [];
+  const textParts: string[] = [];
+  for (let index = start; index < end; index++) {
+    const part = parts[index];
+    if (isPlainTextPart(part)) {
+      textIndexes.push(index);
+      textParts.push(part.text as string);
+    } else if (index < responseIndex) {
+      // A mixed prefix must stay intact. Trailing media can remain in place.
+      return;
+    }
+  }
+  if (!textParts.length || !appendTextToFunctionResponse(parts[responseIndex], textParts)) return;
+  for (const index of textIndexes.reverse()) parts.splice(index, 1);
+}
+
 function mergeTrailingTextIntoFunctionResponses(contents: GeminiContent[]) {
   for (const content of contents) {
     if (content.role !== "user") continue;
@@ -130,18 +152,7 @@ function mergeTrailingTextIntoFunctionResponses(contents: GeminiContent[]) {
     for (let responseNumber = responseIndexes.length - 1; responseNumber >= 0; responseNumber--) {
       const responseIndex = responseIndexes[responseNumber];
       const nextResponseIndex = responseIndexes[responseNumber + 1] ?? content.parts.length;
-      const textIndexes: number[] = [];
-      const textParts: string[] = [];
-      for (let index = responseIndex + 1; index < nextResponseIndex; index++) {
-        const part = content.parts[index];
-        if (isPlainTextPart(part)) {
-          textIndexes.push(index);
-          textParts.push(part.text as string);
-        }
-      }
-      if (textParts.length === 0) continue;
-      if (!appendTextToFunctionResponse(content.parts[responseIndex], textParts)) continue;
-      for (const index of textIndexes.reverse()) content.parts.splice(index, 1);
+      foldResponseText(content.parts, responseIndex, responseIndex + 1, nextResponseIndex);
     }
 
     // Origin now lifts a following system turn into leading text on the same
@@ -149,22 +160,7 @@ function mergeTrailingTextIntoFunctionResponses(contents: GeminiContent[]) {
     // so Vertex still sees a single functionResponse part.
     const firstResponseIndex = content.parts.findIndex((part) => part.functionResponse);
     if (firstResponseIndex <= 0) continue;
-    const leadingIndexes: number[] = [];
-    const leadingTexts: string[] = [];
-    let leadingOnlyText = true;
-    for (let index = 0; index < firstResponseIndex; index++) {
-      const part = content.parts[index];
-      if (isPlainTextPart(part)) {
-        leadingIndexes.push(index);
-        leadingTexts.push(part.text as string);
-      } else {
-        leadingOnlyText = false;
-        break;
-      }
-    }
-    if (!leadingOnlyText || leadingTexts.length === 0) continue;
-    if (!appendTextToFunctionResponse(content.parts[firstResponseIndex], leadingTexts)) continue;
-    for (const index of leadingIndexes.reverse()) content.parts.splice(index, 1);
+    foldResponseText(content.parts, firstResponseIndex, 0, firstResponseIndex);
   }
 }
 
