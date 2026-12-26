@@ -116,6 +116,46 @@ interface NormalizedClaudeWindow {
   quota: UsageQuota;
 }
 
+function currentLimitIdentity(
+  limit: Record<string, unknown>,
+  kind: ClaudeQuotaKind,
+  index: number,
+  surfaceOccurrences: Map<string, number>
+) {
+  const { modelId, modelDisplayName } = currentLimitModel(limit);
+  const scopeLabel = modelDisplayName ?? modelId;
+  const scopeToken = scopeLabel ? normalizedTokenKey(scopeLabel) : "";
+  const surfaceDisplayName =
+    kind === "weekly_scoped" && !scopeToken ? currentLimitSurfaceDisplayName(limit) : null;
+  const surfaceKey = surfaceDisplayName
+    ? nextSurfaceKey(surfaceDisplayName, surfaceOccurrences)
+    : null;
+  // Keep unresolved upstream scopes distinct without changing known model labels.
+  const displayKey =
+    kind === "weekly_scoped" && !scopeToken
+      ? (surfaceKey ?? `${quotaKey(kind, null)} #${index + 1}`)
+      : quotaKey(kind, scopeLabel);
+  const scopeKey = kind === "weekly_scoped" && scopeToken ? `model:${scopeToken}` : null;
+  return { modelId, modelDisplayName, scopeKey, surfaceDisplayName, surfaceKey, displayKey };
+}
+
+function nextSurfaceKey(name: string, occurrences: Map<string, number>): string {
+  const occurrence = (occurrences.get(name) ?? 0) + 1;
+  occurrences.set(name, occurrence);
+  return `weekly scoped (7d) [surface:${JSON.stringify(name)}]${occurrence === 1 ? "" : ` #${occurrence}`}`;
+}
+
+function currentSemanticKey(
+  kind: ClaudeQuotaKind,
+  scopeKey: string | null | undefined,
+  surfaceKey: string | null,
+  index: number
+): string {
+  if (kind !== "weekly_scoped") return kind;
+  if (scopeKey != null) return scopeKey;
+  return surfaceKey ? `weekly_scoped:surface:${surfaceKey}` : `weekly_scoped:unknown:${index}`;
+}
+
 function normalizeCurrentLimits(limits: unknown[]): NormalizedClaudeWindow[] {
   const windows: NormalizedClaudeWindow[] = [];
   const surfaceOccurrences = new Map<string, number>();
@@ -125,32 +165,13 @@ function normalizeCurrentLimits(limits: unknown[]): NormalizedClaudeWindow[] {
     if (kind !== "session" && kind !== "weekly_all" && kind !== "weekly_scoped") continue;
     const percent = currentLimitPercent(limit);
 
-    const { modelId, modelDisplayName } = currentLimitModel(limit);
-    const scopeLabel = modelDisplayName ?? modelId;
-    const scopeToken = scopeLabel ? normalizedTokenKey(scopeLabel) : "";
-    const surfaceDisplayName =
-      kind === "weekly_scoped" && !scopeToken ? currentLimitSurfaceDisplayName(limit) : null;
-    const surfaceOccurrence = surfaceDisplayName
-      ? (surfaceOccurrences.get(surfaceDisplayName) ?? 0) + 1
-      : null;
-    if (surfaceDisplayName && surfaceOccurrence) {
-      surfaceOccurrences.set(surfaceDisplayName, surfaceOccurrence);
-    }
-    const surfaceKey = surfaceDisplayName
-      ? `weekly scoped (7d) [surface:${JSON.stringify(surfaceDisplayName)}]${
-          surfaceOccurrence === 1 ? "" : ` #${surfaceOccurrence}`
-        }`
-      : null;
-    // Keep unresolved upstream scopes distinct without changing known model labels.
-    const displayKey =
-      kind === "weekly_scoped" && !scopeToken
-        ? (surfaceKey ?? `${quotaKey(kind, null)} #${index + 1}`)
-        : quotaKey(kind, scopeLabel);
+    const { modelId, modelDisplayName, scopeKey, surfaceDisplayName, surfaceKey, displayKey } =
+      currentLimitIdentity(limit, kind, index, surfaceOccurrences);
     const metadata: ClaudeQuotaMetadata = {
       kind,
       active: currentLimitActive(limit),
       severity: nonEmptyString(limit.severity),
-      scopeKey: kind === "weekly_scoped" && scopeToken ? `model:${scopeToken}` : null,
+      scopeKey,
       modelId,
       modelDisplayName,
     };
@@ -159,15 +180,7 @@ function normalizeCurrentLimits(limits: unknown[]): NormalizedClaudeWindow[] {
     const quota = quotaObject(percent, currentLimitReset(limit), metadata);
     if (surfaceDisplayName) quota.displayName = `weekly scoped ${surfaceDisplayName} (7d)`;
     windows.push({
-      semanticKey:
-        kind === "session"
-          ? "session"
-          : kind === "weekly_all"
-            ? "weekly_all"
-            : (metadata.scopeKey ??
-              (surfaceKey
-                ? `weekly_scoped:surface:${surfaceKey}`
-                : `weekly_scoped:unknown:${index}`)),
+      semanticKey: currentSemanticKey(kind, metadata.scopeKey, surfaceKey, index),
       displayKey,
       quota,
     });
@@ -248,6 +261,24 @@ export function claudeUsageWindowsComplete(payload: Record<string, unknown>): bo
     });
 }
 
+function removeSupersededModelWindows(
+  windows: Map<string, NormalizedClaudeWindow>,
+  window: NormalizedClaudeWindow
+) {
+  const metadata = window.quota.claudeQuota;
+  if (metadata?.kind === "weekly_scoped" && metadata.modelId) {
+    for (const [semanticKey, previous] of windows) {
+      const previousMetadata = previous.quota.claudeQuota;
+      if (
+        previousMetadata?.kind === "weekly_scoped" &&
+        claudeQuotaMatchesModel(previousMetadata, metadata.modelId)
+      ) {
+        windows.delete(semanticKey);
+      }
+    }
+  }
+}
+
 export function normalizeClaudeUsageQuotas(
   payload: Record<string, unknown>
 ): NormalizedClaudeUsageQuotas {
@@ -257,18 +288,7 @@ export function normalizeClaudeUsageQuotas(
   }
   if (Array.isArray(payload.limits)) {
     for (const window of normalizeCurrentLimits(payload.limits)) {
-      const metadata = window.quota.claudeQuota;
-      if (metadata?.kind === "weekly_scoped" && metadata.modelId) {
-        for (const [semanticKey, previous] of windows) {
-          const previousMetadata = previous.quota.claudeQuota;
-          if (
-            previousMetadata?.kind === "weekly_scoped" &&
-            claudeQuotaMatchesModel(previousMetadata, metadata.modelId)
-          ) {
-            windows.delete(semanticKey);
-          }
-        }
-      }
+      removeSupersededModelWindows(windows, window);
       windows.set(window.semanticKey, window);
     }
   }

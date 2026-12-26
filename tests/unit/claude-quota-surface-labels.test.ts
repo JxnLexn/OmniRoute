@@ -110,3 +110,28 @@ test("invalid surface shapes retain anonymous numbered windows", () => {
     ]);
   }
 });
+
+test("model windows replace earlier matches without consuming duplicate surface numbers", () => {
+  const base = scopedLimit("shared", 20, inactiveReset, false);
+  const model = {
+    ...base,
+    scope: { ...base.scope, model: { id: "claude-sonnet-4", displayName: "Sonnet" } },
+  };
+  const { modelQuotas } = normalizeClaudeUsageQuotas({
+    limits: [
+      base,
+      model,
+      { kind: "ignored" },
+      { kind: "weekly_scoped" },
+      base,
+      { ...model, percent: 75 },
+    ],
+  });
+  assert.deepEqual(Object.keys(modelQuotas), [
+    'weekly scoped (7d) [surface:"shared"]',
+    "weekly scoped (7d) #4",
+    'weekly scoped (7d) [surface:"shared"] #2',
+    "weekly sonnet (7d)",
+  ]);
+  assert.equal(modelQuotas["weekly sonnet (7d)"].remainingPercentage, 25);
+});
