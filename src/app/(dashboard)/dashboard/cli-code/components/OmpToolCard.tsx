@@ -167,7 +167,22 @@ function useOmpRoleEdits(
   return { selections, setRole, clearRole, apply, isSaving, verifiedRoles, confirmDialog };
 }
 
-function OmpCardHeader({ t, tool, isExpanded, onToggle, configured }: any) {
+type RoleEdits = ReturnType<typeof useOmpRoleEdits>;
+type ModelGroups = ReturnType<typeof groupOmpModels>;
+
+function OmpCardHeader({
+  t,
+  tool,
+  isExpanded,
+  onToggle,
+  configured,
+}: {
+  t: Translate;
+  tool?: { name?: string };
+  isExpanded: boolean;
+  onToggle?: () => void;
+  configured: number | null;
+}) {
   return (
     <div
       className={cn("flex items-center justify-between hover:cursor-pointer", CARD_TOGGLE_CLASS)}
@@ -200,7 +215,23 @@ function OmpCardHeader({ t, tool, isExpanded, onToggle, configured }: any) {
   );
 }
 
-function OmpRoleSelect({ t, roleId, value, knownIds, modelGroups, disabled, onChange }: any) {
+function OmpRoleSelect({
+  t,
+  roleId,
+  value,
+  knownIds,
+  modelGroups,
+  disabled,
+  onChange,
+}: {
+  t: Translate;
+  roleId: OmpRoleId;
+  value: string;
+  knownIds: ReadonlySet<string>;
+  modelGroups: ModelGroups;
+  disabled: boolean;
+  onChange: RoleEdits["setRole"];
+}) {
   return (
     <Select
       aria-label={roleId}
@@ -213,7 +244,7 @@ function OmpRoleSelect({ t, roleId, value, knownIds, modelGroups, disabled, onCh
     >
       <option value="">{t("ompUnset")}</option>
       {value && !knownIds.has(value) && <option value={value}>{value}</option>}
-      {modelGroups.map(([group, ids]: [string, string[]]) => (
+      {modelGroups.map(([group, ids]) => (
         <optgroup key={group} label={group}>
           {ids.map((id) => (
             <option key={id} value={id}>
@@ -226,8 +257,22 @@ function OmpRoleSelect({ t, roleId, value, knownIds, modelGroups, disabled, onCh
   );
 }
 
-function OmpRoleRow({ t, roleId, onDisk, pending, verified, children }: any) {
-  const keys = ROLE_LABEL_KEYS[roleId as OmpRoleId];
+function OmpRoleRow({
+  t,
+  roleId,
+  onDisk,
+  pending,
+  verified,
+  children,
+}: {
+  t: Translate;
+  roleId: OmpRoleId;
+  onDisk: string;
+  pending: boolean;
+  verified: boolean;
+  children: React.ReactNode;
+}) {
+  const keys = ROLE_LABEL_KEYS[roleId];
   return (
     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2">
       <div className="min-w-0">
@@ -270,7 +315,17 @@ function OmpCardMessage({ message }: { message: CardMessage }) {
   );
 }
 
-function OmpCardActions({ t, edits, busy, pendingCount }: any) {
+function OmpCardActions({
+  t,
+  edits,
+  busy,
+  pendingCount,
+}: {
+  t: Translate;
+  edits: RoleEdits;
+  busy: boolean;
+  pendingCount: number;
+}) {
   const [showPreview, setShowPreview] = useState(false);
   return (
     <>
@@ -311,10 +366,22 @@ function OmpCardActions({ t, edits, busy, pendingCount }: any) {
   );
 }
 
-function OmpCardBody({ t, settings, edits, modelGroups, message }: any) {
+function OmpCardBody({
+  t,
+  settings,
+  edits,
+  modelGroups,
+  message,
+}: {
+  t: Translate;
+  settings: ReturnType<typeof useOmpSettings>;
+  edits: RoleEdits;
+  modelGroups: ModelGroups;
+  message: CardMessage;
+}) {
   const { state, isLoading, load } = settings;
   const busy = isLoading || edits.isSaving;
-  const knownIds = new Set(modelGroups.flatMap(([, ids]: [string, string[]]) => ids));
+  const knownIds = new Set(modelGroups.flatMap(([, ids]) => ids));
   return (
     <div className="mt-4 pt-4 border-t border-border flex flex-col gap-4">
       <div className="flex justify-end">

@@ -159,6 +159,21 @@ describe("OmpToolCard", () => {
     expect(roleSelect("designer")).toBeNull();
   });
 
+  it("restores the saved role and disables apply after clearing the only edit", async () => {
+    await renderCard();
+    await choose("default", "cx/gpt-5.6");
+    expect(container.textContent).toContain("ompPending");
+    await clickButton("clear");
+
+    expect(roleSelect("default").value).toBe("cc/claude-sonnet-5");
+    expect(container.textContent).not.toContain("ompPending");
+    const apply = Array.from(container.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes("ompApply")
+    );
+    expect(apply?.disabled).toBe(true);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
+
   it("applies pending roles through omp-settings, keeping the provider baseUrl on disk", async () => {
     await renderCard();
     await choose("plan", "cx/gpt-5.6");
