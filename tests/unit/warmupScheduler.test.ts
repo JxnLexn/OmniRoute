@@ -148,51 +148,59 @@ test("integration: opt-in gating — connection not in claudeWarmup.connections 
   delete process.env.OMNIROUTE_WARMUP_CRON;
 });
 
-test("integration: opted-in claude_pro connection → fetch fires with Bearer token + beta suffix", async () => {
-  const { startWarmupScheduler, stopWarmupScheduler } =
-    await import("../../src/lib/warmupScheduler.ts");
-  const settingsDb = await import("../../src/lib/db/settings.ts");
+for (const sevenPacific of ["2026-01-15T15:00:00Z", "2026-07-15T14:00:00Z"]) {
+  test(`default 7 AM Pacific warmup sends the opted-in request at ${sevenPacific}`, async (t) => {
+    const { startWarmupScheduler, stopWarmupScheduler } =
+      await import("../../src/lib/warmupScheduler.ts");
+    const settingsDb = await import("../../src/lib/db/settings.ts");
 
-  const conn = await providersDb.createProviderConnection({
-    provider: "claude",
-    authType: "oauth",
-    name: "Pro User",
-    email: "pro@example.com",
-    accessToken: "tok-abc",
-    refreshToken: "rt-abc",
-    isActive: true,
-    providerSpecificData: { organizationType: "claude_pro" },
+    const conn = await providersDb.createProviderConnection({
+      provider: "claude",
+      authType: "oauth",
+      name: "Pro User",
+      email: "pro@example.com",
+      accessToken: "tok-abc",
+      refreshToken: "rt-abc",
+      isActive: true,
+      providerSpecificData: { organizationType: "claude_pro" },
+    });
+
+    // Opt in via settings.
+    await settingsDb.updateSettings({ claudeWarmup: { connections: { [conn.id]: true } } });
+
+    const mock = installMockFetch(() => ({
+      status: 200,
+      body: { usage: { input_tokens: 3, output_tokens: 1 } },
+    }));
+
+    process.env.OMNIROUTE_WARMUP_ENABLED = "1";
+    t.after(() => {
+      stopWarmupScheduler();
+      mock.restore();
+      delete process.env.OMNIROUTE_WARMUP_ENABLED;
+    });
+    const start = Date.parse(sevenPacific);
+    t.mock.timers.enable({ apis: ["Date"], now: start - 60_000 });
+    startWarmupScheduler();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    stopWarmupScheduler();
+    assert.equal(mock.calls.length, 0, "6:59 AM Pacific is outside the default schedule");
+
+    t.mock.timers.setTime(start);
+    startWarmupScheduler();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(mock.calls.length >= 1, "at least one fetch should fire");
+    const call = mock.calls[0];
+    assert.ok(call.url.includes("api.anthropic.com/v1/messages"), `url was ${call.url}`);
+    assert.ok(call.url.includes("beta=true"), "url should carry ?beta=true");
+    assert.equal((call.init?.headers as Record<string, string>)?.Authorization, "Bearer tok-abc");
+    assert.equal((call.init?.headers as Record<string, string>)?.model, undefined); // model is in body, not headers
+
+    const body = JSON.parse(call.init?.body as string);
+    assert.equal(body.max_tokens, 1, "warmup must use max_tokens=1 to minimize quota burn");
+    assert.equal(body.model, "claude-haiku-5-5");
   });
-
-  // Opt in via settings.
-  await settingsDb.updateSettings({ claudeWarmup: { connections: { [conn.id]: true } } });
-
-  const mock = installMockFetch(() => ({
-    status: 200,
-    body: { usage: { input_tokens: 3, output_tokens: 1 } },
-  }));
-
-  process.env.OMNIROUTE_WARMUP_ENABLED = "1";
-  process.env.OMNIROUTE_WARMUP_CRON = "*/1 * * * *";
-  startWarmupScheduler();
-  await new Promise((r) => setTimeout(r, 50));
-  stopWarmupScheduler();
-  mock.restore();
-
-  assert.ok(mock.calls.length >= 1, "at least one fetch should fire");
-  const call = mock.calls[0];
-  assert.ok(call.url.includes("api.anthropic.com/v1/messages"), `url was ${call.url}`);
-  assert.ok(call.url.includes("beta=true"), "url should carry ?beta=true");
-  assert.equal((call.init?.headers as Record<string, string>)?.Authorization, "Bearer tok-abc");
-  assert.equal((call.init?.headers as Record<string, string>)?.model, undefined); // model is in body, not headers
-
-  const body = JSON.parse(call.init?.body as string);
-  assert.equal(body.max_tokens, 1, "warmup must use max_tokens=1 to minimize quota burn");
-  assert.equal(body.model, "claude-haiku-5-5");
-
-  delete process.env.OMNIROUTE_WARMUP_ENABLED;
-  delete process.env.OMNIROUTE_WARMUP_CRON;
-});
+}
 
 test("warmup pings an opted-in lease-capable connection while its lease is FREE", async () => {
   // #11775: an idle (FREE) lease-capable connection is ordinary capacity, so the warmup

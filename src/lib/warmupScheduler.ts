@@ -5,6 +5,7 @@ import { extractResolvedProxyConfig } from "@/lib/tokenHealthCheck";
 import { refreshAndUpdateCredentials } from "@/lib/usage/providerLimits";
 import { runWithProxyContext } from "@omniroute/open-sse/utils/proxyFetch";
 import { logger } from "@omniroute/open-sse/utils/logger";
+import { convertToTimeZone } from "@/lib/jobRegistry/timeUtils";
 import { matchesCron } from "@/lib/jobs/cronMatch";
 import { getCircuitBreakerStore } from "./warmupScheduler/circuitBreakerFactory";
 import { TERMINAL_CONNECTION_STATUSES } from "@/lib/quota/connectionRecovery";
@@ -66,29 +67,6 @@ function getConcurrency(): number {
   return Math.min(10, Math.max(1, Number.isFinite(parsed) ? parsed : 3));
 }
 
-function toPacificTime(date: Date): Date {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Los_Angeles",
-    hour12: false,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-    hour: "numeric",
-    minute: "numeric",
-    second: "numeric",
-  }).formatToParts(date);
-  const get = (t: string) => parseInt(parts.find((p) => p.type === t)?.value || "0", 10);
-  return new Date(
-    get("year"),
-    get("month") - 1,
-    get("day"),
-    get("hour"),
-    get("minute"),
-    get("second")
-  );
-}
-
 export function startWarmupScheduler(): NodeJS.Timeout | null {
   if (STATE.timer) return STATE.timer;
   if (!isEnabled()) {
@@ -125,7 +103,7 @@ export function __resetWarmupState(): void {
 async function tick(): Promise<void> {
   if (STATE.executing) return;
   const now = new Date();
-  const ptNow = toPacificTime(now);
+  const ptNow = convertToTimeZone(now, "America/Los_Angeles");
   if (!matchesCron(getCron(), ptNow)) {
     STATE.lastFireMinute = -1;
     return;
