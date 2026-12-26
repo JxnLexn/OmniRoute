@@ -86,6 +86,13 @@ test("skillExecutor executes a registered handler and persists execution history
   const listed = skillExecutor.listExecutions("key-a");
   assert.equal(listed.length, 1);
   assert.equal(listed[0].id, execution.id);
+  assert.deepEqual(listed[0], stored);
+  assert.deepEqual(listed[0].input, { value: "hello" });
+  assert.equal(listed[0].sessionId, "session-1");
+  assert.equal(listed[0].skillId, skill.id);
+  assert.equal(listed[0].apiKeyId, "key-a");
+  assert.equal(listed[0].durationMs, execution.durationMs);
+  assert.ok(Number.isFinite(listed[0].createdAt.getTime()));
 });
 
 test("skillExecutor sanitizes failed outputs and nested error subtrees before persistence", async () => {
@@ -224,6 +231,10 @@ test("skillExecutor records handler lookup failures as errored executions", asyn
   assert.equal(executions[0].status, "error");
   assert.match(executions[0].errorMessage, /Handler not found/);
   assert.equal(executions[0].output, null);
+  assert.equal(executions[0].sessionId, "");
+  assert.deepEqual(skillExecutor.getExecution(executions[0].id), executions[0]);
+  assert.deepEqual(skillExecutor.listExecutions(), executions);
+  assert.equal(skillExecutor.getExecution("missing"), undefined);
 });
 
 test("skillExecutor records disabled skills and missing skills as direct failures", async () => {

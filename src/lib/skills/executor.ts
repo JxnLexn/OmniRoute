@@ -24,6 +24,34 @@ const SKILL_EXECUTION_MAX_ROWS = 10_000;
 const SKILL_EXECUTION_PRUNE_EVERY = 100;
 const insertsSincePrune = new WeakMap<object, number>();
 
+interface SkillExecutionRow {
+  id: string;
+  skill_id: string;
+  api_key_id: string;
+  session_id: string | null;
+  input: string;
+  output: string | null;
+  status: SkillStatus;
+  error_message: string | null;
+  duration_ms: number | null;
+  created_at: string;
+}
+
+function readSkillExecution(row: SkillExecutionRow): SkillExecution {
+  return {
+    id: row.id,
+    skillId: row.skill_id,
+    apiKeyId: row.api_key_id,
+    sessionId: row.session_id || "",
+    input: JSON.parse(row.input),
+    output: row.output ? JSON.parse(row.output) : null,
+    status: row.status,
+    errorMessage: row.error_message,
+    durationMs: row.duration_ms,
+    createdAt: new Date(row.created_at),
+  };
+}
+
 function toStoredJson(value: unknown): string {
   // History must never fail the call: a value JSON cannot represent (BigInt, a cycle, a bare
   // function) is stored as a marker instead of throwing after the handler already ran.
@@ -465,21 +493,11 @@ class SkillExecutor {
 
   getExecution(executionId: string): SkillExecution | undefined {
     const db = getDbInstance();
-    const row = db.prepare("SELECT * FROM skill_executions WHERE id = ?").get(executionId) as any;
+    const row = db.prepare("SELECT * FROM skill_executions WHERE id = ?").get(executionId) as
+      SkillExecutionRow | undefined;
     if (!row) return undefined;
 
-    return {
-      id: row.id,
-      skillId: row.skill_id,
-      apiKeyId: row.api_key_id,
-      sessionId: row.session_id || "",
-      input: JSON.parse(row.input),
-      output: row.output ? JSON.parse(row.output) : null,
-      status: row.status as SkillStatus,
-      errorMessage: row.error_message,
-      durationMs: row.duration_ms,
-      createdAt: new Date(row.created_at),
-    };
+    return readSkillExecution(row);
   }
 
   listExecutions(apiKeyId?: string, limit: number = 50, offset: number = 0): SkillExecution[] {
@@ -494,18 +512,7 @@ class SkillExecutor {
           .prepare("SELECT * FROM skill_executions ORDER BY created_at DESC LIMIT ? OFFSET ?")
           .all(limit, offset);
 
-    return (rows as any[]).map((row) => ({
-      id: row.id,
-      skillId: row.skill_id,
-      apiKeyId: row.api_key_id,
-      sessionId: row.session_id || "",
-      input: JSON.parse(row.input),
-      output: row.output ? JSON.parse(row.output) : null,
-      status: row.status as SkillStatus,
-      errorMessage: row.error_message,
-      durationMs: row.duration_ms,
-      createdAt: new Date(row.created_at),
-    }));
+    return (rows as SkillExecutionRow[]).map(readSkillExecution);
   }
 
   countExecutions(apiKeyId?: string): number {
