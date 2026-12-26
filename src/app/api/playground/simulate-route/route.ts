@@ -78,32 +78,25 @@ const simulateRequestSchema = z
     message: "Exactly one of comboId or combo is required",
   });
 
+// First match wins, so specific family names precede broader matches like "claude".
+const SIMULATED_RATES_PER_MILLION = [
+  ["sonnet", 3],
+  ["haiku", 0.25],
+  ["opus", 15],
+  ["gpt-4", 10],
+  ["gpt-3.5", 0.5],
+  ["gemini", 0.15],
+  ["claude", 3],
+  ["deepseek", 0.5],
+  ["mistral", 0.6],
+  ["llama", 0.3],
+  ["qwen", 0.4],
+] as const;
+
 function estimateCost(model: string, promptTokens: number): number {
-  // Rough cost estimates per model family
   const modelLower = model.toLowerCase();
-  const rate = modelLower.includes("sonnet")
-    ? 3
-    : modelLower.includes("haiku")
-      ? 0.25
-      : modelLower.includes("opus")
-        ? 15
-        : modelLower.includes("gpt-4")
-          ? 10
-          : modelLower.includes("gpt-3.5")
-            ? 0.5
-            : modelLower.includes("gemini")
-              ? 0.15
-              : modelLower.includes("claude")
-                ? 3
-                : modelLower.includes("deepseek")
-                  ? 0.5
-                  : modelLower.includes("mistral")
-                    ? 0.6
-                    : modelLower.includes("llama")
-                      ? 0.3
-                      : modelLower.includes("qwen")
-                        ? 0.4
-                        : 1;
+  const rate =
+    SIMULATED_RATES_PER_MILLION.find(([family]) => modelLower.includes(family))?.[1] ?? 1;
   return (rate * promptTokens) / 1_000_000;
 }
 

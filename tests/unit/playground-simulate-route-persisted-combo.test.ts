@@ -133,3 +133,41 @@ test("preserves inline combo simulation", async () => {
     [{ provider: "cc", model: "claude-opus-5" }]
   );
 });
+
+test("simulation uses the first matching family rate and scales each estimate by prompt tokens", async () => {
+  const models = [
+    "HAIKU-sonnet",
+    "claude-haiku",
+    "Claude-Opus",
+    "gpt-4o",
+    "gpt-3.5",
+    "gemini",
+    "claude",
+    "deepseek",
+    "mistral",
+    "llama",
+    "qwen",
+    "unlisted",
+  ];
+  const response = await POST(
+    request({
+      combo: {
+        name: "rates",
+        strategy: "priority",
+        targets: models.map((model) => ({ model, provider: "cc" })),
+      },
+      promptTokens: 250000,
+    })
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  const costs = [3, 0.25, 15, 10, 0.5, 0.15, 3, 0.5, 0.6, 0.3, 0.4, 1].map((rate) => rate / 4);
+  assert.deepEqual(
+    body.targets.map((target: { estimatedCost: number }) => target.estimatedCost),
+    costs
+  );
+  assert.equal(
+    body.totalEstimatedCost,
+    costs.reduce((sum, cost) => sum + cost, 0)
+  );
+});
