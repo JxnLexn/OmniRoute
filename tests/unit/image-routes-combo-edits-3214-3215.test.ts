@@ -200,3 +200,22 @@ test("resolveImageRouteModel preserves clean-room ChatGPT Web and rejects its re
   assert.equal(await resolveImageRouteModel("codex/gpt-5.6-sol"), "codex/gpt-5.6-sol");
   assert.equal(await resolveSingleImageComboTarget("definitely-not-a-combo-3215"), null);
 });
+
+test("JSON image edits count both fields and keep reference order and nullish precedence", () => {
+  const first = "data:image/png;base64,AQID";
+  const second = "data:image/jpeg;base64,BAUG";
+  const out = extractImageEditInputFromJson({
+    image: [null, first],
+    images: [
+      { image_url: "", url: second },
+      { image_url: null, url: second, b64_json: first },
+      { b64_json: first },
+    ],
+  });
+  assert.equal(out.imageInputCount, 5);
+  assert.deepEqual(
+    out.images.map((image) => image.mime),
+    ["image/png", "image/jpeg", "image/png"]
+  );
+  assert.deepEqual(out.imageBytes, Buffer.from([1, 2, 3]));
+});

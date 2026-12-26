@@ -356,23 +356,7 @@ export async function resolveRemoteImageEditReferences(
   return next;
 }
 
-/**
- * Extract an OpenAI-compatible image-edit payload from a JSON body. Some clients send
- * edit input as JSON with data-URL images instead of multipart/form-data; accept the
- * common shapes (`image: "data:..."`, `image: ["data:..."]`,
- * `images: [{ image_url: "data:..." }]` or `images: ["data:..."]`) and surface the same
- * fields the multipart reader produces. Remote http(s) references must be resolved first
- * with `resolveRemoteImageEditReferences`.
- */
-export function extractImageEditInputFromJson(body: unknown): ParsedImageEditInput {
-  const obj = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
-  const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
-
-  const prompt = typeof obj.prompt === "string" ? obj.prompt.trim() : "";
-  const model = str(obj.model);
-  const size = str(obj.size);
-  const responseFormat = str(obj.response_format);
-
+function collectImageEditCandidates(obj: Record<string, unknown>): unknown[] {
   const candidates: unknown[] = [];
   // `image` may be one reference or an array of references; count each one separately.
   if (Array.isArray(obj.image)) candidates.push(...obj.image);
@@ -392,7 +376,27 @@ export function extractImageEditInputFromJson(body: unknown): ParsedImageEditInp
   } else if (images !== undefined) {
     candidates.push(images);
   }
+  return candidates;
+}
 
+/**
+ * Extract an OpenAI-compatible image-edit payload from a JSON body. Some clients send
+ * edit input as JSON with data-URL images instead of multipart/form-data; accept the
+ * common shapes (`image: "data:..."`, `image: ["data:..."]`,
+ * `images: [{ image_url: "data:..." }]` or `images: ["data:..."]`) and surface the same
+ * fields the multipart reader produces. Remote http(s) references must be resolved first
+ * with `resolveRemoteImageEditReferences`.
+ */
+export function extractImageEditInputFromJson(body: unknown): ParsedImageEditInput {
+  const obj = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+
+  const prompt = typeof obj.prompt === "string" ? obj.prompt.trim() : "";
+  const model = str(obj.model);
+  const size = str(obj.size);
+  const responseFormat = str(obj.response_format);
+
+  const candidates = collectImageEditCandidates(obj);
   const parsedImages: Array<{ bytes: Buffer; mime: string }> = [];
   for (const candidate of candidates) {
     const parsed = parseDataUrl(candidate);
