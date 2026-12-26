@@ -36,6 +36,105 @@ type KiroToolCarrier = {
   };
 };
 
+function sanitizeKiroRequestTools(translatedBody: Record<string, unknown>): void {
+  // Kiro: sanitize tool schemas before dispatch. Kiro returns 400 "Improperly
+  // formed request" for unsupported JSON-Schema keywords (anyOf/$ref/if-then,
+  // etc.) and tool names >64 chars. Strip those keys and hash-truncate long
+  // names; merge the truncated→original nameMap into the existing
+  // `_toolNameMap` so kiro-to-openai maps streamed tool-call names back (#1375).
+  const kiroBody = translatedBody as unknown as KiroToolCarrier;
+  const kiroTools =
+    kiroBody?.conversationState?.currentMessage?.userInputMessage?.userInputMessageContext?.tools;
+  if (kiroTools) {
+    const { tools: sanitizedKiroTools, nameMap: kiroNameMap } = sanitizeKiroTools(kiroTools);
+    kiroBody.conversationState.currentMessage.userInputMessage.userInputMessageContext.tools =
+      sanitizedKiroTools;
+    if (kiroNameMap.size > 0) {
+      const existing =
+        translatedBody._toolNameMap instanceof Map
+          ? (translatedBody._toolNameMap as Map<string, string>)
+          : new Map<string, string>();
+      kiroNameMap.forEach((original, truncated) => existing.set(truncated, original));
+      translatedBody._toolNameMap = existing;
+    }
+  }
+}
+
+function normalizeDispatchTools(
+  translatedBody: Record<string, unknown>,
+  provider: string,
+  effectiveModel: string,
+  targetFormat: string,
+  log: LoggerLike
+): void {
+  // OpenRouter (→ Cohere) 400s the whole request on a malformed `pattern`
+  // regex in any tool schema; drop only those constraints before dispatch.
+  if (Array.isArray(translatedBody?.tools)) {
+    translatedBody.tools = normalizeToolSchemasForProvider(provider, translatedBody.tools, log);
+  }
+
+  // DeepSeek 400s on a repeated tool name (any endpoint); keep the first definition.
+  if (Array.isArray(translatedBody?.tools)) {
+    translatedBody.tools = dedupeDeepSeekTools(translatedBody.tools, effectiveModel);
+  }
+
+  if (targetFormat === FORMATS.KIRO) sanitizeKiroRequestTools(translatedBody);
+
+  // Claude: strict Anthropic-compatible gateways (e.g. MiniMax) reject tool
+  // definitions that omit the required `type` discriminator with HTTP 400. Default
+  // a missing `type` to "custom" before dispatch, mirroring Anthropic's own
+  // inference, so legacy Claude-format tool payloads survive strict gateways (#2195).
+  // AgentRouter is the opposite quirk: its Rust deserializer only accepts versioned
+  // tool types and 400s on `type: "custom"` — there the discriminator is stripped
+  // instead (see claudeToolDefaults.ts).
+  if (targetFormat === FORMATS.CLAUDE && Array.isArray(translatedBody.tools)) {
+    translatedBody.tools = normalizeClaudeToolsForDispatch(
+      translatedBody.tools,
+      provider
+    ) as typeof translatedBody.tools;
+  }
+}
+
+function upstreamModel(
+  effectiveModel: string,
+  provider: string,
+  alias: string | null | undefined
+): string {
+  // Internal callers can supply non-string values despite the API schema.
+  if (typeof effectiveModel !== "string") return effectiveModel;
+  if (effectiveModel.startsWith(`${provider}/`)) return effectiveModel.slice(provider.length + 1);
+  if (alias && effectiveModel.startsWith(`${alias}/`))
+    return effectiveModel.slice(alias.length + 1);
+  return effectiveModel;
+}
+
+function stripRedundantCodexEffort(
+  translatedBody: Record<string, unknown>,
+  finalModelToUpstream: string,
+  log: LoggerLike
+): void {
+  const hasEffortSuffix = finalModelToUpstream.match(/-(low|medium|high|xhigh)$/i);
+  if (
+    hasEffortSuffix &&
+    translatedBody.output_config &&
+    typeof translatedBody.output_config === "object"
+  ) {
+    const oc = translatedBody.output_config as Record<string, unknown>;
+    if (oc.effort) {
+      log?.warn?.(
+        "PARAMS",
+        `Stripped output_config.effort="${oc.effort}" because model "${finalModelToUpstream}" already encodes effort`
+      );
+      // Copy-on-write: output_config is shared with the other targets of a combo (the body is
+      // only copied one level deep), so deleting in place also removed the client's effort
+      // from the next target.
+      const { effort: _effort, ...rest } = oc;
+      if (Object.keys(rest).length === 0) delete translatedBody.output_config;
+      else translatedBody.output_config = rest;
+    }
+  }
+}
+
 /** Finalize provider metadata and continuation policy; strict mode rejects invalid tool history. */
 export function finalizeTranslatedRequest({
   translatedBody: translatedBodyInput,
@@ -87,54 +186,7 @@ export function finalizeTranslatedRequest({
   // Gemini/Antigravity pivot carries both maps, not one recoverable ledger.
   const { requestToolIdentityMap, toolNameAliasMap } = extractRequestToolMetadata(translatedBody);
 
-  // OpenRouter (→ Cohere) 400s the whole request on a malformed `pattern`
-  // regex in any tool schema; drop only those constraints before dispatch.
-  if (Array.isArray(translatedBody?.tools)) {
-    translatedBody.tools = normalizeToolSchemasForProvider(provider, translatedBody.tools, log);
-  }
-
-  // DeepSeek 400s on a repeated tool name (any endpoint); keep the first definition.
-  if (Array.isArray(translatedBody?.tools)) {
-    translatedBody.tools = dedupeDeepSeekTools(translatedBody.tools, effectiveModel);
-  }
-
-  // Kiro: sanitize tool schemas before dispatch. Kiro returns 400 "Improperly
-  // formed request" for unsupported JSON-Schema keywords (anyOf/$ref/if-then,
-  // etc.) and tool names >64 chars. Strip those keys and hash-truncate long
-  // names; merge the truncated→original nameMap into the existing
-  // `_toolNameMap` so kiro-to-openai maps streamed tool-call names back (#1375).
-  if (targetFormat === FORMATS.KIRO) {
-    const kiroBody = translatedBody as unknown as KiroToolCarrier;
-    const kiroTools =
-      kiroBody?.conversationState?.currentMessage?.userInputMessage?.userInputMessageContext?.tools;
-    if (kiroTools) {
-      const { tools: sanitizedKiroTools, nameMap: kiroNameMap } = sanitizeKiroTools(kiroTools);
-      kiroBody.conversationState.currentMessage.userInputMessage.userInputMessageContext.tools =
-        sanitizedKiroTools;
-      if (kiroNameMap.size > 0) {
-        const existing =
-          translatedBody._toolNameMap instanceof Map
-            ? (translatedBody._toolNameMap as Map<string, string>)
-            : new Map<string, string>();
-        kiroNameMap.forEach((original, truncated) => existing.set(truncated, original));
-        translatedBody._toolNameMap = existing;
-      }
-    }
-  }
-
-  // Claude: strict Anthropic-compatible gateways (e.g. MiniMax) reject tool
-  // definitions that omit the required `type` discriminator with HTTP 400. Default
-  // a missing `type` to "custom" before dispatch, mirroring Anthropic's own
-  // inference, so legacy Claude-format tool payloads survive strict gateways (#2195).
-  // AgentRouter is the opposite quirk: its Rust deserializer only accepts versioned
-  // tool types and 400s on `type: "custom"` — there the discriminator is stripped
-  // instead (see claudeToolDefaults.ts).
-  if (targetFormat === FORMATS.CLAUDE && Array.isArray(translatedBody.tools)) {
-    translatedBody.tools = normalizeClaudeToolsForDispatch(
-      translatedBody.tools,
-      provider
-    ) as typeof translatedBody.tools;
-  }
+  normalizeDispatchTools(translatedBody, provider, effectiveModel, targetFormat, log);
 
   // Extract toolNameMap for response translation (Claude OAuth)
   const translatedToolNameMap = translatedBody._toolNameMap ?? toolNameAliasMap;
@@ -152,20 +204,7 @@ export function finalizeTranslatedRequest({
   delete translatedBody._toolNameMap;
   delete translatedBody._disableToolPrefix;
 
-  // Update model in body — use resolved alias so the provider gets the correct model ID (#472)
-  // Strip provider/alias prefix if it exactly matches the routing prefix so upstream receives the raw model name (#1261)
-  let finalModelToUpstream = effectiveModel;
-  // Defense-in-depth: only string-strip when effectiveModel is actually a string.
-  // The API guards `model` via Zod (z.string()), but internal callers could pass a
-  // non-string and a bare `.startsWith` would crash with `startsWith is not a
-  // function` (same class as #2359 / #2463). Mirrors 9router's `?.startsWith?.()`.
-  if (typeof finalModelToUpstream === "string") {
-    if (finalModelToUpstream.startsWith(`${provider}/`)) {
-      finalModelToUpstream = finalModelToUpstream.slice(provider.length + 1);
-    } else if (alias && finalModelToUpstream.startsWith(`${alias}/`)) {
-      finalModelToUpstream = finalModelToUpstream.slice(alias.length + 1);
-    }
-  }
+  const finalModelToUpstream = upstreamModel(effectiveModel, provider, alias);
   translatedBody.model = finalModelToUpstream;
   // Messages and Gemini translation can drop OpenRouter's routing preferences.
   if (provider === "openrouter" && body.provider !== undefined) {
@@ -190,26 +229,7 @@ export function finalizeTranslatedRequest({
 
   // #1789: Prevent output_config.effort from overriding effort encoded in model name (Codex)
   if (provider === "codex" || provider?.startsWith("codex")) {
-    const hasEffortSuffix = finalModelToUpstream.match(/-(low|medium|high|xhigh)$/i);
-    if (
-      hasEffortSuffix &&
-      translatedBody.output_config &&
-      typeof translatedBody.output_config === "object"
-    ) {
-      const oc = translatedBody.output_config as Record<string, unknown>;
-      if (oc.effort) {
-        log?.warn?.(
-          "PARAMS",
-          `Stripped output_config.effort="${oc.effort}" because model "${finalModelToUpstream}" already encodes effort`
-        );
-        // Copy-on-write: output_config is shared with the other targets of a combo (the body is
-        // only copied one level deep), so deleting in place also removed the client's effort
-        // from the next target.
-        const { effort: _effort, ...rest } = oc;
-        if (Object.keys(rest).length === 0) delete translatedBody.output_config;
-        else translatedBody.output_config = rest;
-      }
-    }
+    stripRedundantCodexEffort(translatedBody, finalModelToUpstream, log);
   }
   return { translatedBody, requestToolIdentityMap, toolNameMap };
 }

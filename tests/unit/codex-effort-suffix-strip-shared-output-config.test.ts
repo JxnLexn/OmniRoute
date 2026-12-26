@@ -49,3 +49,26 @@ test("guard: a model without an effort suffix keeps the effort", () => {
   const { translatedBody } = run({ effort: "high" }, "gpt-5.5");
   assert.deepEqual(translatedBody.output_config, { effort: "high" });
 });
+
+test("strip one exact routing prefix before applying a case-insensitive Codex effort suffix", () => {
+  for (const [model, expected] of [
+    ["codex/cx/model-high", "cx/model-high"],
+    ["cx/model-XHIGH", "model-XHIGH"],
+    ["other/model-low", "other/model-low"],
+    ["cx-extra/model-medium", "cx-extra/model-medium"],
+  ]) {
+    const format = { type: "json_schema" };
+    const shared = { effort: "low", format };
+    const { translatedBody, comboBody } = run(shared, model);
+    assert.equal(translatedBody.model, expected);
+    assert.deepEqual(translatedBody.output_config, { format });
+    assert.equal(comboBody.output_config, shared);
+    assert.equal(shared.effort, "low");
+  }
+});
+
+test("an empty effort preserves the original config object", () => {
+  const config = { effort: "" };
+  const { translatedBody } = run(config, "cx/model-high");
+  assert.equal(translatedBody.output_config, config);
+});
