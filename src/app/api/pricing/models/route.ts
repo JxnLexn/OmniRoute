@@ -4,6 +4,19 @@ import { getAllCustomModels, getAllSyncedAvailableModels } from "@/lib/db/models
 import { getPricing } from "@/lib/db/settings";
 import { getProviderPrefixIndex } from "@/lib/providerNodePrefixes";
 
+type CatalogProvider = {
+  id: string;
+  alias: string;
+  name: string;
+  authType: string;
+  format: string;
+  models: Array<{ id: string; name: string; custom: boolean }>;
+  displayPrefix?: string;
+  modelOverrideEligible?: boolean;
+  pricingKey?: string;
+  modelCount?: number;
+};
+
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -28,7 +41,7 @@ function asModelArray(value: unknown): Array<{ id?: string; name?: string }> {
  */
 export async function GET() {
   try {
-    const catalog: Record<string, any> = {};
+    const catalog: Record<string, CatalogProvider> = {};
 
     // Pre-load compatible-provider node public prefixes and names once (shared
     // across the whole catalog build — never N lookups per model). Only
@@ -151,7 +164,7 @@ export async function GET() {
     // Pricing uses public prefixes. Resolve unique compatible prefixes back
     // to their internal node so Model Overrides can read/save/reset against it.
     // Reserved / ambiguous prefixes have no single routable node and stay as-is.
-    let pricingData: Record<string, any> = {};
+    let pricingData: Awaited<ReturnType<typeof getPricing>> = {};
     try {
       pricingData = await getPricing();
     } catch {

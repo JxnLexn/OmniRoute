@@ -544,6 +544,7 @@ describe("issue #9557: model overrides expose configured provider prefix, not no
         name: string;
         displayPrefix?: string;
         pricingKey?: string;
+        modelCount: number;
         models: Array<{ id: string }>;
       }
     >;
@@ -561,6 +562,8 @@ describe("issue #9557: model overrides expose configured provider prefix, not no
       ["priced-model"],
       "pricing-only entry must be created without relying on synced/custom models"
     );
+    assert.equal(entry.modelCount, 1);
+    assert.deepEqual(entry.models[0], { id: "priced-model", name: "priced-model", custom: true });
     // No duplicate entry keyed by the public prefix alone.
     assert.ok(
       !Object.values(catalog).some(
