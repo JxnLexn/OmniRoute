@@ -1,3 +1,5 @@
+import type { ScoringWeights } from "@omniroute/open-sse/services/autoCombo/scoring";
+
 /**
  * One-shot diagnostic: resolve every built-in auto-combo template and dump the
  * resulting candidate pool, weight pack, and config as JSON for inspection.
@@ -23,7 +25,7 @@ const results: Array<{
   template: string;
   candidateCount: number;
   models: string[];
-  weightPack: Record<string, number>;
+  weightPack: ScoringWeights | Record<string, never>;
   explorationRate: number;
 }> = [];
 
