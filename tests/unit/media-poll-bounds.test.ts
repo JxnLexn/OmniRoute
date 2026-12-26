@@ -55,6 +55,17 @@ test("clampPollBody floors the interval, caps the timeout and leaves everything 
   assert.equal(original.poll_interval_ms, 1);
 });
 
+test("clampPollBody truncates fractional milliseconds and leaves non-finite input alone", async () => {
+  const { clampPollBody } = await import("../../open-sse/utils/pollOptions.ts");
+  const body = {
+    model: "example",
+    poll_interval_ms: "750.9",
+    timeout_ms: 2500.8,
+    poll_timeout_ms: "Infinity",
+  };
+  assert.deepEqual(clampPollBody(body), { ...body, poll_interval_ms: 750, timeout_ms: 2500 });
+});
+
 test("clampPollBody leaves a poll value that is neither a number nor a string as sent", async () => {
   const { clampPollBody } = await import("../../open-sse/utils/pollOptions.ts");
   // Number() on this object throws a TypeError.
