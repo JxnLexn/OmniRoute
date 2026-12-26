@@ -116,7 +116,7 @@ test("timer mode fires exactly at stallTimeoutMs after the last chunk", (t) => {
   assert.equal(fired, 1);
 });
 
-test("a disabled budget never arms, and clear() stops a pending check", (t) => {
+test("a disabled budget never arms", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
   let fired = 0;
   const disabled = countTimers(() => {
@@ -124,12 +124,26 @@ test("a disabled budget never arms, and clear() stops a pending check", (t) => {
     createStallWatchdog(Number.NaN, () => (fired += 1), "timer").arm();
   });
   assert.deepEqual(disabled, { setTimeout: 0, setInterval: 0 });
-  const watchdog = createStallWatchdog(1_000, () => (fired += 1), "interval");
-  watchdog.arm();
-  watchdog.clear();
-  t.mock.timers.tick(10_000);
-  assert.equal(fired, 0);
 });
+
+for (const mode of ["timer", "interval"] as const) {
+  test(`${mode} mode cancels a pending check and starts a fresh deadline when rearmed`, (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+    let fired = 0;
+    const watchdog = createStallWatchdog(1_000, () => (fired += 1), mode);
+    watchdog.arm();
+    watchdog.clear();
+    t.mock.timers.tick(10_000);
+    assert.equal(fired, 0, "the cancelled check stays silent");
+
+    watchdog.arm();
+    // The first interval check coincides with the new deadline.
+    t.mock.timers.tick(999);
+    assert.equal(fired, 0);
+    t.mock.timers.tick(1);
+    assert.equal(fired, 1);
+  });
+}
 
 // Wall-clock bounds are pinned with mocked timers above; this only checks the wiring.
 test("pipeWithDisconnect still reports a stalled upstream with SSE_STALL_WATCHDOG=interval", async () => {
