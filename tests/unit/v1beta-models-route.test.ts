@@ -13,6 +13,10 @@ const modelsDb = await import("../../src/lib/db/models.ts");
 const providersDb = await import("../../src/lib/db/providers.ts");
 const v1betaModelsRoute = await import("../../src/app/api/v1beta/models/route.ts");
 
+function listModels() {
+  return v1betaModelsRoute.GET(new Request("http://localhost/v1beta/models"));
+}
+
 async function addActiveConnection(provider: string) {
   await providersDb.createProviderConnection({
     provider,
@@ -56,7 +60,7 @@ test("v1beta models route deduplicates custom models against built-in and synced
   await modelsDb.addCustomModel("openai", "review-sync-only", "Review Manual Duplicate");
   await modelsDb.addCustomModel("openai", "review-manual-only", "Review Manual Only");
 
-  const response = await v1betaModelsRoute.GET();
+  const response = await listModels();
   const body = (await response.json()) as { models: Array<{ name: string }> };
   const names = body.models.map((model) => model.name);
 
@@ -68,7 +72,7 @@ test("v1beta models route deduplicates custom models against built-in and synced
 
 test("v1beta models route excludes providers without an active connection (#2483)", async () => {
   // No connections configured at all → no built-in catalog models should leak.
-  const emptyResp = await v1betaModelsRoute.GET();
+  const emptyResp = await listModels();
   const emptyBody = (await emptyResp.json()) as { models: Array<{ name: string }> };
   assert.equal(emptyResp.status, 200);
   assert.equal(emptyBody.models.length, 0, "no active connections → empty model list");
@@ -77,7 +81,7 @@ test("v1beta models route excludes providers without an active connection (#2483
   // (kie) must NOT appear, while anthropic catalog models do.
   await addActiveConnection("anthropic");
   await modelsDb.addCustomModel("kie", "claude-opus-4-7", "Kie Claude Opus");
-  const resp = await v1betaModelsRoute.GET();
+  const resp = await listModels();
   const body = (await resp.json()) as { models: Array<{ name: string }> };
   const names = body.models.map((m) => m.name);
   assert.ok(!names.some((n) => n.startsWith("models/kie/")), "unconfigured kie must be excluded");
@@ -118,7 +122,7 @@ test("v1beta models route names compatible-node models under the configured pref
   );
   await modelsDb.addCustomModel(NODE_ID, "custom-extra", "Custom Extra");
 
-  const response = await v1betaModelsRoute.GET();
+  const response = await listModels();
   const body = (await response.json()) as { models: Array<{ name: string }> };
   assert.equal(response.status, 200);
   const names = body.models.map((m) => m.name);
@@ -134,4 +138,59 @@ test("v1beta models route names compatible-node models under the configured pref
   for (const name of names) {
     assert.equal(UUID_SHAPE_RE.test(name), false, `raw UUID leaked in /v1beta/models: ${name}`);
   }
+});
+
+test("v1beta preserves synced context limits and custom capability overrides", async () => {
+  await addActiveConnection("openai");
+  await modelsDb.replaceSyncedAvailableModelsForConnection("openai", "conn-main", [
+    {
+      id: "review-context",
+      name: "Review context",
+      source: "imported",
+      contextWindow: 4567,
+      outputTokenLimit: 0,
+      supportsThinking: true,
+      supportedEndpoints: ["chat"],
+    },
+    {
+      id: "review-override",
+      name: "Review override",
+      source: "imported",
+      inputTokenLimit: 1234,
+      supportsThinking: true,
+      supportedEndpoints: ["chat"],
+    },
+  ]);
+  await modelsDb.replaceCustomModels("openai", [
+    {
+      id: "review-override",
+      inputTokenLimit: 0,
+      outputTokenLimit: 456,
+      supportsThinking: false,
+      supportedEndpoints: ["embeddings"],
+    },
+  ]);
+  const response = await listModels();
+  assert.equal(response.status, 200);
+  const { models } = (await response.json()) as {
+    models: Array<{
+      name: string;
+      inputTokenLimit: number;
+      outputTokenLimit: number;
+      thinking?: boolean;
+      supportedGenerationMethods: string[];
+    }>;
+  };
+  const synced = models.find((m) => m.name === "models/openai/review-context");
+  assert.ok(synced);
+  assert.equal(synced.inputTokenLimit, 4567);
+  assert.equal(synced.outputTokenLimit, 0);
+  assert.equal(synced.thinking, true);
+  assert.ok(synced.supportedGenerationMethods.includes("generateContent"));
+  const custom = models.filter((m) => m.name === "models/openai/review-override");
+  assert.equal(custom.length, 1);
+  assert.equal(custom[0].inputTokenLimit, 0);
+  assert.equal(custom[0].outputTokenLimit, 456);
+  assert.equal(custom[0].thinking, false);
+  assert.deepEqual(custom[0].supportedGenerationMethods, []);
 });

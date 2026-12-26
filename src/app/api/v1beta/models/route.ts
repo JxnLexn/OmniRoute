@@ -41,6 +41,32 @@ function generationMethods(provider: string, id: string, supportedEndpoints: unk
     : [];
 }
 
+function catalogLimitsAndMethods(
+  providerId: string,
+  bareModelId: string,
+  m: {
+    supportedEndpoints?: unknown;
+    inputTokenLimit?: unknown;
+    contextWindow?: unknown;
+    outputTokenLimit?: unknown;
+  },
+  resolved: ReturnType<typeof getResolvedModelCapabilities>
+) {
+  return {
+    supportedGenerationMethods: generationMethods(providerId, bareModelId, m.supportedEndpoints),
+    inputTokenLimit:
+      typeof m.inputTokenLimit === "number"
+        ? m.inputTokenLimit
+        : typeof m.contextWindow === "number"
+          ? m.contextWindow
+          : resolved.maxInputTokens || resolved.contextWindow || 128000,
+    outputTokenLimit:
+      typeof m.outputTokenLimit === "number"
+        ? m.outputTokenLimit
+        : resolved.maxOutputTokens || 8192,
+  };
+}
+
 /**
  * Build the set of provider keys (raw id + alias) that have at least one active/validated
  * connection. Mirrors the active-provider filter used by the OpenAI-format /v1/models
@@ -226,21 +252,7 @@ export async function GET(request: Request) {
             name,
             displayName: m.name || bareModelId,
             ...(typeof m.description === "string" ? { description: m.description } : {}),
-            supportedGenerationMethods: generationMethods(
-              providerId,
-              bareModelId,
-              m.supportedEndpoints
-            ),
-            inputTokenLimit:
-              typeof m.inputTokenLimit === "number"
-                ? m.inputTokenLimit
-                : typeof m.contextWindow === "number"
-                  ? m.contextWindow
-                  : resolved.maxInputTokens || resolved.contextWindow || 128000,
-            outputTokenLimit:
-              typeof m.outputTokenLimit === "number"
-                ? m.outputTokenLimit
-                : resolved.maxOutputTokens || 8192,
+            ...catalogLimitsAndMethods(providerId, bareModelId, m, resolved),
             ...(m.supportsThinking === true || resolved.supportsThinking === true
               ? { thinking: true }
               : {}),
@@ -278,21 +290,7 @@ export async function GET(request: Request) {
             displayName: m.name || bareModelId,
             ...(typeof m.description === "string" ? { description: m.description } : {}),
             // shortcut: a custom row over a synced embedding-only row lists the custom row's methods, upgrade if that case matters
-            supportedGenerationMethods: generationMethods(
-              providerId,
-              bareModelId,
-              m.supportedEndpoints
-            ),
-            inputTokenLimit:
-              typeof m.inputTokenLimit === "number"
-                ? m.inputTokenLimit
-                : typeof m.contextWindow === "number"
-                  ? m.contextWindow
-                  : resolved.maxInputTokens || resolved.contextWindow || 128000,
-            outputTokenLimit:
-              typeof m.outputTokenLimit === "number"
-                ? m.outputTokenLimit
-                : resolved.maxOutputTokens || 8192,
+            ...catalogLimitsAndMethods(providerId, bareModelId, m, resolved),
             ...(typeof m.supportsThinking === "boolean"
               ? { thinking: m.supportsThinking }
               : resolved.supportsThinking === true
