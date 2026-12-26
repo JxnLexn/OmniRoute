@@ -1,7 +1,8 @@
 import {
-  BACKGROUND_REFRESH_RETRY_AFTER_FAILURE_MS,
-  canStartBackgroundRefresh,
-} from "@/shared/utils/backgroundRefresh";
+  compareDottedTriple,
+  nextVersionRefreshAt,
+  shouldRefreshPinnedVersion,
+} from "../../../../../utils/pinnedClientVersion.ts";
 
 export const KIMI_CODING_BASE_URL = "https://api.kimi.com/coding/v1";
 export const KIMI_CODING_MODELS_URL = `${KIMI_CODING_BASE_URL}/models`;
@@ -96,15 +97,6 @@ function parseDottedTriple(value: unknown): string | null {
   return DOTTED_TRIPLE_PATTERN.test(trimmed) ? trimmed : null;
 }
 
-function compareDottedTriple(a: string, b: string): number {
-  const aParts = a.split(".").map((part) => Number.parseInt(part, 10) || 0);
-  const bParts = b.split(".").map((part) => Number.parseInt(part, 10) || 0);
-  for (let i = 0; i < 3; i += 1) {
-    if (aParts[i] !== bParts[i]) return aParts[i] - bParts[i];
-  }
-  return 0;
-}
-
 function pickAtLeastPin(version: string | null): string {
   if (!version || compareDottedTriple(version, KIMI_CODE_CLI_VERSION) <= 0) {
     return KIMI_CODE_CLI_VERSION;
@@ -133,11 +125,9 @@ export function getKimiCodeCliVersion(): string {
   const override = readEnvOverride();
   if (override) return override;
   if (
-    canStartBackgroundRefresh() &&
-    !process.env.NODE_TEST_CONTEXT &&
-    !readFreshCache() &&
-    !inFlight &&
-    Date.now() >= nextBackgroundRefreshAt
+    shouldRefreshPinnedVersion(
+      () => !readFreshCache() && !inFlight && Date.now() >= nextBackgroundRefreshAt
+    )
   ) {
     void refreshKimiCodeCliVersion();
   }
@@ -186,9 +176,7 @@ export function refreshKimiCodeCliVersion(): Promise<string> {
       cachedVersion = resolved;
       cachedAt = Date.now();
     }
-    nextBackgroundRefreshAt =
-      Date.now() +
-      (resolved ? KIMI_CODE_VERSION_CACHE_TTL_MS : BACKGROUND_REFRESH_RETRY_AFTER_FAILURE_MS);
+    nextBackgroundRefreshAt = nextVersionRefreshAt(resolved, KIMI_CODE_VERSION_CACHE_TTL_MS);
     return pickAtLeastPin(resolved ?? readFreshCache());
   })();
 
