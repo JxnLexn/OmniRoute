@@ -171,6 +171,39 @@ export function shouldDeriveDisabledReasoningEffort(body: Record<string, unknown
   );
 }
 
+function applyReasoningEffort(
+  body: Record<string, unknown>,
+  reasoningRecord: Record<string, unknown> | null,
+  canonicalEffort: CanonicalEffort | undefined,
+  clientDisabledReasoning: boolean
+): Record<string, unknown> {
+  const clientSetReasoningEffort = body.reasoning_effort !== undefined;
+  const clientSetReasoningObjEffort = reasoningRecord?.effort !== undefined;
+  const effectiveEffort =
+    canonicalEffort ?? (shouldDeriveDisabledReasoningEffort(body) ? "none" : undefined);
+
+  const next: Record<string, unknown> = { ...body };
+  const normalizedReasoning = reasoningRecord ? { ...reasoningRecord } : null;
+  if (clientDisabledReasoning && normalizedReasoning) delete normalizedReasoning.enabled;
+
+  // Resolved effort → the fields the mappers read. Skip entirely if the client already
+  // expressed a reasoning effort (either shape) so client intent is preserved.
+  if (effectiveEffort !== undefined && !clientSetReasoningEffort && !clientSetReasoningObjEffort) {
+    next.reasoning_effort = effectiveEffort;
+    next.reasoning = {
+      ...(normalizedReasoning ?? {}),
+      effort: effectiveEffort,
+    };
+  } else if (clientDisabledReasoning) {
+    if (normalizedReasoning && Object.keys(normalizedReasoning).length > 0) {
+      next.reasoning = normalizedReasoning;
+    } else {
+      delete next.reasoning;
+    }
+  }
+  return next;
+}
+
 /**
  * Fold the canonical `effort` / `thinking` request params onto the per-provider reasoning
  * fields the existing translators already consume (`reasoning_effort`, `reasoning.effort`,
@@ -206,30 +239,12 @@ export function normalizeReasoningRequest<T>(body: T, provider?: string | null):
     return body;
   }
 
-  const clientSetReasoningEffort = body.reasoning_effort !== undefined;
-  const clientSetReasoningObjEffort = reasoningRecord?.effort !== undefined;
-  const effectiveEffort =
-    canonicalEffort ?? (shouldDeriveDisabledReasoningEffort(body) ? "none" : undefined);
-
-  const next: Record<string, unknown> = { ...body };
-  const normalizedReasoning = reasoningRecord ? { ...reasoningRecord } : null;
-  if (clientDisabledReasoning && normalizedReasoning) delete normalizedReasoning.enabled;
-
-  // Resolved effort → the fields the mappers read. Skip entirely if the client already
-  // expressed a reasoning effort (either shape) so client intent is preserved.
-  if (effectiveEffort !== undefined && !clientSetReasoningEffort && !clientSetReasoningObjEffort) {
-    next.reasoning_effort = effectiveEffort;
-    next.reasoning = {
-      ...(normalizedReasoning ?? {}),
-      effort: effectiveEffort,
-    };
-  } else if (clientDisabledReasoning) {
-    if (normalizedReasoning && Object.keys(normalizedReasoning).length > 0) {
-      next.reasoning = normalizedReasoning;
-    } else {
-      delete next.reasoning;
-    }
-  }
+  const next = applyReasoningEffort(
+    body,
+    reasoningRecord,
+    canonicalEffort,
+    clientDisabledReasoning
+  );
 
   // Canonical boolean `thinking` → keep the truthy toggle the mappers read. Only when the
   // client did NOT provide an explicit object-shaped thinking config (that always wins).

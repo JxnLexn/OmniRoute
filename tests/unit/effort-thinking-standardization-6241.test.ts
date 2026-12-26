@@ -320,3 +320,12 @@ test("enrichCatalogModelEntry exposes Max for Kiro GPT-5.6 Luna", () => {
   assert.equal(caps.supportsThinking, true);
   assert.deepEqual(caps.effort_tiers, ["none", "low", "medium", "high", "xhigh", "max"]);
 });
+
+test("disabled reasoning keeps explicit nested effort and extra fields without mutating the client object", () => {
+  const reasoning = Object.freeze({ enabled: false, effort: "medium", exclude: true });
+  const body = Object.freeze({ effort: "high", reasoning });
+  const normalized = normalizeReasoningRequest(body);
+  assert.deepEqual(normalized, { effort: "high", reasoning: { effort: "medium", exclude: true } });
+  assert.notEqual(normalized.reasoning, reasoning);
+  assert.equal(reasoning.enabled, false);
+});
