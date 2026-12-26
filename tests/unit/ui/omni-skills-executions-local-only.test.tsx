@@ -73,6 +73,16 @@ afterEach(() => {
 });
 
 describe("Skills › Executions on a remote dashboard (KEA-9359)", () => {
+  it("opens the sandbox without loading local executions on a remote dashboard", async () => {
+    const fetchMock = stubFetch(localOnlyRejection);
+    await renderPage({ locality: "remote", remoteBlockedPaths: [EXECUTIONS_PATH] });
+
+    fireEvent.click(screen.getByRole("tab", { name: messages.skills.sandboxTab }));
+
+    expect(screen.getByRole("heading", { name: messages.skills.sandboxConfig })).toBeTruthy();
+    expect(executionCalls(fetchMock)).toHaveLength(0);
+  });
+
   it("a known-remote session gets the notice and no executions request", async () => {
     const fetchMock = stubFetch(localOnlyRejection);
     await renderPage({ locality: "remote", remoteBlockedPaths: [EXECUTIONS_PATH] });

@@ -332,5 +332,3 @@ export function SkillInspectorPane({
     </div>
   );
 }
-
-export default SkillInspectorPane;

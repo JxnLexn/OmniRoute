@@ -397,5 +397,3 @@ export function OmniSkillsPageClient(): JSX.Element {
     </div>
   );
 }
-
-export default OmniSkillsPageClient;
